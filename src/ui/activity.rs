@@ -243,8 +243,9 @@ mod tests {
     #[test]
     fn terminal_activity_uses_newer_local_events_then_clocks_then_state_history() {
         let tmp = tempfile::tempdir().unwrap();
-        let pages = tmp.path().join("pages");
-        fs::create_dir(&pages).unwrap();
+        let root = tmp.path().join("graph");
+        let pages = root.join("pages");
+        fs::create_dir_all(&pages).unwrap();
         fs::write(
             pages.join("A.md"),
             concat!(
@@ -264,7 +265,7 @@ mod tests {
         )
         .unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        let tasks = TaskStore::open(tmp.path())
+        let tasks = TaskStore::open_at(&root, &tmp.path().join("index.sqlite"))
             .unwrap()
             .list(day, false)
             .unwrap();
@@ -301,11 +302,12 @@ mod tests {
     #[test]
     fn terminal_activity_sorts_across_pages_and_keeps_unknown_last() {
         let tmp = tempfile::tempdir().unwrap();
-        let pages = tmp.path().join("pages");
-        fs::create_dir(&pages).unwrap();
+        let root = tmp.path().join("graph");
+        let pages = root.join("pages");
+        fs::create_dir_all(&pages).unwrap();
         fs::write(pages.join("A.md"), "- TODO first\n- DONE unknown\n").unwrap();
         fs::write(pages.join("B.md"), "- TODO second\n").unwrap();
-        let mut store = TaskStore::open(tmp.path()).unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         let path = tmp.path().join("activity");
         let mut activity = Activity::at(path.clone()).unwrap();
@@ -428,10 +430,11 @@ mod tests {
     #[test]
     fn compaction_preserves_time_answers() {
         let tmp = tempfile::tempdir().unwrap();
-        let pages = tmp.path().join("pages");
-        fs::create_dir(&pages).unwrap();
+        let root = tmp.path().join("graph");
+        let pages = root.join("pages");
+        fs::create_dir_all(&pages).unwrap();
         fs::write(pages.join("A.md"), "- DONE finished\n").unwrap();
-        let mut store = TaskStore::open(tmp.path()).unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         let task = store
             .list(day, false)
@@ -462,10 +465,11 @@ mod tests {
     #[test]
     fn repeated_records_keep_the_log_bounded() {
         let tmp = tempfile::tempdir().unwrap();
-        let pages = tmp.path().join("pages");
-        fs::create_dir(&pages).unwrap();
+        let root = tmp.path().join("graph");
+        let pages = root.join("pages");
+        fs::create_dir_all(&pages).unwrap();
         fs::write(pages.join("A.md"), "- DONE renamed\n").unwrap();
-        let mut store = TaskStore::open(tmp.path()).unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         let find = |store: &mut TaskStore, title: &str| {
             store

@@ -64,16 +64,17 @@ mod tests {
 
     /// Mints the ids of a page of `count` tasks; `TaskId` has no public constructor.
     fn ids(count: usize) -> Vec<TaskId> {
-        let graph = tempfile::tempdir().unwrap();
-        let pages = graph.path().join("pages");
-        std::fs::create_dir(&pages).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        let pages = root.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
         let source = (0..count)
             .map(|index| {
                 format!("- TODO task {index}\n  id:: 61111111-1111-1111-1111-{index:012}\n")
             })
             .collect::<String>();
         std::fs::write(pages.join("Tasks.md"), source).unwrap();
-        let mut store = TaskStore::open(graph.path()).unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         store
             .list(today, false)

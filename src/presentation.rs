@@ -114,13 +114,14 @@ mod tests {
     /// Loads one synthetic page and returns the tasks in it. The returned directory keeps the graph
     /// alive while the tasks are used.
     fn load(source: &str) -> (tempfile::TempDir, Vec<Task>) {
-        let graph = tempfile::tempdir().unwrap();
-        let pages = graph.path().join("pages");
-        std::fs::create_dir(&pages).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        let pages = root.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
         std::fs::write(pages.join("Tasks.md"), source).unwrap();
-        let mut store = TaskStore::open(graph.path()).unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
         let tasks = store.list(today(), false).unwrap();
-        (graph, tasks)
+        (tmp, tasks)
     }
 
     fn task<'a>(tasks: &'a [Task], title: &str) -> &'a Task {

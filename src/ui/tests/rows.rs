@@ -8,9 +8,6 @@ use super::*;
 fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, ListOffset, point, px, size};
 
-    let graph = tempfile::tempdir().unwrap();
-    let pages = graph.path().join("pages");
-    std::fs::create_dir(&pages).unwrap();
     let source = (0..200)
         .map(|index| {
             let title = if index == 20 {
@@ -23,8 +20,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
             )
         })
         .collect::<String>();
-    std::fs::write(pages.join("Completed.md"), source).unwrap();
-    let mut store = TaskStore::open(graph.path()).unwrap();
+    let (_tmp, mut store) = graph(&source);
     let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let tasks = store.list(today, false).unwrap();
     cx.update(gpui_component::init);

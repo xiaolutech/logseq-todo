@@ -32,7 +32,7 @@ fn back_to_back_edits_both_take_effect(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(statuses["alpha"], TaskMarker::Done);
     assert_eq!(statuses["beta"], TaskMarker::Done);
-    let page = std::fs::read_to_string(graph.path().join("pages/Tasks.md")).unwrap();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
     assert!(
         page.contains("DONE alpha"),
         "page did not keep the first edit: {page}"
@@ -74,7 +74,7 @@ fn an_edit_issued_during_a_refresh_still_lands(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(status, Some(TaskMarker::Done));
     assert_eq!(error, None);
-    let page = std::fs::read_to_string(graph.path().join("pages/Tasks.md")).unwrap();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
     assert!(
         page.contains("DONE alpha"),
         "page did not keep the edit made during the refresh: {page}"
@@ -91,7 +91,7 @@ fn selection_survives_a_refresh_that_reorders_tasks(cx: &mut gpui::TestAppContex
         window.update(|_, cx| view.read(cx).selected.clone()),
         Some(ids["beta"].clone())
     );
-    refresh(graph.path(), &reordered_page(), &view, window);
+    refresh(&graph, &reordered_page(), &view, window);
     assert_eq!(
         window.update(|_, cx| view.read(cx).selected.clone()),
         Some(ids["beta"].clone())

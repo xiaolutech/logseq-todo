@@ -16,7 +16,7 @@ fn the_editor_stays_bound_to_its_task_across_a_refresh(cx: &mut gpui::TestAppCon
             .map(|editor| editor.task.clone())),
         Some(ids["alpha"].clone())
     );
-    refresh(graph.path(), &reordered_page(), &view, window);
+    refresh(&graph, &reordered_page(), &view, window);
     let editing = window.update(|_, cx| {
         let app = view.read(cx);
         let editor = app.editor.as_ref()?;
@@ -39,12 +39,7 @@ fn an_external_title_change_keeps_the_unsaved_draft(cx: &mut gpui::TestAppContex
                 .update(cx, |input, cx| input.set_value("unsaved draft", window, cx));
         });
     });
-    refresh(
-        graph.path(),
-        &durable_page("alpha rewritten"),
-        &view,
-        window,
-    );
+    refresh(&graph, &durable_page("alpha rewritten"), &view, window);
     assert_eq!(
         window.update(|_, cx| view.read(cx).external_draft.clone()),
         Some("unsaved draft".to_owned())

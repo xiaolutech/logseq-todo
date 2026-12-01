@@ -10,6 +10,24 @@ use gpui::Entity;
 
 use super::*;
 
+/// Writes `source` to a temporary graph and opens it. The graph lives in a `graph/`
+/// subdirectory and its SQLite index sits beside it, so an index never lands in a directory the
+/// scanner reads as a graph, nor in the user's cache directory.
+fn graph(source: &str) -> (tempfile::TempDir, TaskStore) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("graph");
+    let pages = root.join("pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(pages.join("Tasks.md"), source).unwrap();
+    let store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+    (tmp, store)
+}
+
+/// The page [`graph`] wrote, for tests that read or rewrite it.
+fn page_path(tmp: &tempfile::TempDir) -> std::path::PathBuf {
+    tmp.path().join("graph/pages/Tasks.md")
+}
+
 /// Every task in the shared test page carries a durable id, so its identity survives reorders.
 fn durable_page(alpha: &str) -> String {
     format!(
@@ -42,11 +60,7 @@ fn open_graph<'a>(
 ) {
     use gpui::{AppContext as _, point, size};
 
-    let graph = tempfile::tempdir().unwrap();
-    let pages = graph.path().join("pages");
-    std::fs::create_dir(&pages).unwrap();
-    std::fs::write(pages.join("Tasks.md"), source).unwrap();
-    let mut store = TaskStore::open(graph.path()).unwrap();
+    let (tmp, mut store) = graph(source);
     let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let tasks = store.list(today, false).unwrap();
     cx.update(gpui_component::init);
@@ -63,19 +77,19 @@ fn open_graph<'a>(
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
         view.clone()
     });
-    (graph, view, window)
+    (tmp, view, window)
 }
 
 /// Rewrites the page and pushes the reloaded tasks through the external-refresh path.
 fn refresh(
-    graph: &std::path::Path,
+    tmp: &tempfile::TempDir,
     source: &str,
     view: &Entity<TodoApp>,
     window: &mut gpui::VisualTestContext,
 ) {
     use gpui::{point, size};
 
-    std::fs::write(graph.join("pages/Tasks.md"), source).unwrap();
+    std::fs::write(page_path(tmp), source).unwrap();
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             let today = app.today;
