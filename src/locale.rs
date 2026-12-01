@@ -3,8 +3,7 @@ use std::{fmt::Display, fs, path::PathBuf};
 use anyhow::{Context as _, Result};
 use chrono::{Datelike, NaiveDate};
 use directories::ProjectDirs;
-use logseq_graph::domain::TaskMarker;
-use logseq_todo::tasks::{TaskEditError, View, status_group};
+use logseq_todo::tasks::{TaskEditError, View};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Locale {
@@ -94,21 +93,6 @@ impl Locale {
         }
     }
 
-    pub fn status(self, status: TaskMarker) -> &'static str {
-        let marker = status_group(status);
-        let zh = match marker {
-            TaskMarker::Todo => "待办",
-            TaskMarker::Doing => "正在做",
-            TaskMarker::Now => "现在做",
-            TaskMarker::Later => "稍后处理",
-            TaskMarker::Wait | TaskMarker::Waiting => "等待中",
-            TaskMarker::InProgress => "进行中",
-            TaskMarker::Done => "已完成",
-            TaskMarker::Canceled | TaskMarker::Cancelled => "已取消",
-        };
-        self.tr(marker.as_str(), zh)
-    }
-
     pub fn journal(self, date: NaiveDate) -> String {
         match self {
             Self::English => format!("Journal: {}", date.format("%b %-d, %Y")),
@@ -121,7 +105,7 @@ impl Locale {
             View::Today => self.tr("Today", "今天"),
             View::Overdue => self.tr("Overdue", "已逾期"),
             View::Upcoming => self.tr("Upcoming", "即将到期"),
-            View::Status(marker) => self.status(marker),
+            View::Status(_) => view.label(),
         }
     }
 
@@ -162,6 +146,8 @@ impl Locale {
 
 #[cfg(test)]
 mod tests {
+    use logseq_graph::domain::TaskMarker;
+
     use super::*;
 
     #[test]
@@ -173,9 +159,24 @@ mod tests {
         assert_eq!(Locale::English.date(date, true), "Tuesday, December 1");
         assert_eq!(Locale::Chinese.date(date, true), "12月1日 星期二");
         assert_eq!(Locale::Chinese.date(date, false), "12月1日");
+        assert_eq!(Locale::Chinese.view(View::Today), "今天");
+    }
+
+    #[test]
+    fn keeps_status_labels_as_logseq_markers_in_both_languages() {
+        for locale in [Locale::English, Locale::Chinese] {
+            for marker in TaskMarker::ALL {
+                let view = View::Status(marker);
+                assert_eq!(locale.view(view), view.label());
+            }
+        }
         assert_eq!(
             Locale::Chinese.view(View::Status(TaskMarker::Wait)),
-            "等待中"
+            "WAITING"
+        );
+        assert_eq!(
+            Locale::Chinese.view(View::Status(TaskMarker::Cancelled)),
+            "CANCELED"
         );
     }
 }

@@ -24,8 +24,9 @@ The app follows your system language (English or Simplified Chinese; other
 languages fall back to English). Use the **语言：简体中文** / **Language: English**
 button in the sidebar to switch and save your choice, or set
 `LOGSEQ_TODO_LANGUAGE=zh-CN` or `LOGSEQ_TODO_LANGUAGE=en` to override it at launch.
-Only statuses with tasks appear in the sidebar; all statuses remain available
-when changing a task's status.
+Status markers such as `TODO` and `DOING` are not translated. Only statuses
+with tasks appear in the sidebar; all statuses remain available when changing
+a task's status.
 
 Use `mise exec -- just check` to check the project. Repeating tasks can be
 viewed and edited but can't be marked done in this version.

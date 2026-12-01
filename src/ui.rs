@@ -479,7 +479,7 @@ impl TodoApp {
                         div().min_w_0().flex().items_center().gap_2().child(
                             chip(
                                 "status",
-                                self.locale.status(task.status),
+                                task.status.as_str(),
                                 status_color(task.status),
                                 RAIL,
                             )
@@ -647,7 +647,7 @@ impl TodoApp {
                     .children(STATUS_ORDER.map(|marker| {
                         chip(
                             marker.as_str(),
-                            self.locale.status(marker),
+                            marker.as_str(),
                             status_color(marker),
                             if status_group(task.status) == marker {
                                 TINT
