@@ -1,15 +1,18 @@
-use gpui::{AnyElement, Context, Div, Render, WeakEntity, Window, div, list, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, Render, WeakEntity, Window, div, list, prelude::*, px,
+    rgb,
+};
 use gpui_component::{
-    Icon, Sizable,
+    Icon, InteractiveElementExt as _, Sizable,
     button::{Button, ButtonVariants},
     calendar::Date,
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 
 use super::super::{Group, TodoApp};
-use super::Entry;
 use super::theme::Palette;
 use super::widgets::{button, glyph};
+use super::{Entry, MACOS_TITLEBAR, TITLEBAR_HEIGHT};
 
 impl TodoApp {
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -221,6 +224,36 @@ impl TodoApp {
                 .on_click(cx.listener(|app, _, window, cx| app.toggle_theme(window, cx))),
         )
     }
+
+    fn titlebar_drag_region(cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("titlebar-drag-region")
+            .absolute()
+            .top_0()
+            .left(px(80.))
+            .right_0()
+            .h(TITLEBAR_HEIGHT)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, _, _| app.titlebar_pressed = true),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _, _, _| app.titlebar_pressed = false),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|app, _, _, _| app.titlebar_pressed = false),
+            )
+            .on_mouse_move(cx.listener(|app, event: &gpui::MouseMoveEvent, window, _| {
+                if std::mem::take(&mut app.titlebar_pressed)
+                    && event.pressed_button == Some(MouseButton::Left)
+                {
+                    window.start_window_move();
+                }
+            }))
+            .on_double_click(|_, window, _| window.titlebar_double_click())
+    }
 }
 
 impl Render for TodoApp {
@@ -254,22 +287,41 @@ impl Render for TodoApp {
             .relative()
             .size_full()
             .flex()
+            .flex_col()
             .bg(rgb(p.canvas))
             .text_color(rgb(p.ink))
             .text_sm()
-            .child(self.sidebar(p, cx))
+            .when(MACOS_TITLEBAR, |el| {
+                el.child(
+                    div()
+                        .relative()
+                        .h(TITLEBAR_HEIGHT)
+                        .flex_shrink_0()
+                        .child(Self::sidebar_frame(p).h_full())
+                        .when(!window.is_fullscreen(), |el| {
+                            el.child(Self::titlebar_drag_region(cx))
+                        }),
+                )
+            })
             .child(
                 div()
-                    .relative()
-                    .min_w_0()
-                    .h_full()
+                    .flex()
                     .flex_1()
-                    .child(body.size_full())
-                    .when_some(self.undo_toast(p, cx), |el, toast| el.child(toast))
-                    .child(self.theme_toolbar(cx)),
+                    .min_h_0()
+                    .child(self.sidebar(p, cx))
+                    .child(
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .h_full()
+                            .flex_1()
+                            .child(body.size_full())
+                            .when_some(self.undo_toast(p, cx), |el, toast| el.child(toast))
+                            .child(self.theme_toolbar(cx)),
+                    )
+                    .when_some(self.editor.as_ref(), |el, editor| {
+                        el.child(self.details(editor, p, cx))
+                    }),
             )
-            .when_some(self.editor.as_ref(), |el, editor| {
-                el.child(self.details(editor, p, cx))
-            })
     }
 }

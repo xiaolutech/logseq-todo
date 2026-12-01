@@ -10,6 +10,9 @@ mod widgets;
 
 use super::Group;
 
+const MACOS_TITLEBAR: bool = cfg!(target_os = "macos");
+const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Entry {
     Section {

@@ -5,6 +5,7 @@ use logseq_todo::tasks::View;
 use super::super::TodoApp;
 use super::theme::{Palette, mixed_color};
 use super::widgets::{button, glyph};
+use super::{MACOS_TITLEBAR, TITLEBAR_HEIGHT};
 
 impl TodoApp {
     pub(super) fn heading(
@@ -21,7 +22,12 @@ impl TodoApp {
             .map(|_| lang.text("error-stale-task"))
             .or_else(|| self.error.clone());
         div()
-            .pt(px(67.))
+            .pt(px(67.)
+                - if MACOS_TITLEBAR {
+                    TITLEBAR_HEIGHT
+                } else {
+                    px(0.)
+                })
             .pb_8()
             .flex()
             .flex_col()

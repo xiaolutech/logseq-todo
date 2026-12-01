@@ -5,7 +5,7 @@ use std::{borrow::Cow, path::PathBuf};
 
 use gpui::{
     App, AppContext, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    WindowOptions, point, px, size,
 };
 
 struct Icons;
@@ -50,6 +50,21 @@ impl AssetSource for Icons {
     }
 }
 
+fn titlebar_options(locale: locale::Locale, macos: bool) -> TitlebarOptions {
+    if macos {
+        TitlebarOptions {
+            title: None,
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(12.), px(9.))),
+        }
+    } else {
+        TitlebarOptions {
+            title: Some(locale.text("app-name").into()),
+            ..Default::default()
+        }
+    }
+}
+
 fn main() {
     let initial = std::env::args_os()
         .nth(1)
@@ -73,10 +88,8 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(860.), px(550.))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some(locale.text("app-name").into()),
-                        ..Default::default()
-                    }),
+                    titlebar: Some(titlebar_options(locale, cfg!(target_os = "macos"))),
+                    app_owns_titlebar_drag: cfg!(target_os = "macos"),
                     ..Default::default()
                 },
                 |window, cx| {
@@ -98,4 +111,23 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_macos_replaces_the_native_titlebar_background_and_title() {
+        let locale = locale::Locale::load();
+        let macos = titlebar_options(locale, true);
+        assert!(macos.appears_transparent);
+        assert!(macos.traffic_light_position.is_some());
+        assert!(macos.title.is_none());
+
+        let other = titlebar_options(locale, false);
+        assert!(!other.appears_transparent);
+        assert!(other.traffic_light_position.is_none());
+        assert_eq!(other.title.unwrap().as_ref(), locale.text("app-name"));
+    }
 }

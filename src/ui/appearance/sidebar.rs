@@ -2,23 +2,29 @@ use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
 use logseq_todo::tasks::View;
 
 use super::super::TodoApp;
+use super::MACOS_TITLEBAR;
 use super::theme::Palette;
 use super::widgets::glyph;
 
 impl TodoApp {
-    pub(super) fn sidebar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sidebar_frame(p: Palette) -> Div {
         div()
             .w(px(224.))
             .flex_shrink_0()
-            .h_full()
-            .flex()
-            .flex_col()
             .bg(rgb(p.rail))
             .border_r_1()
             .border_color(rgb(p.rail_line))
+    }
+
+    pub(super) fn sidebar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        Self::sidebar_frame(p)
+            .h_full()
+            .flex()
+            .flex_col()
             .text_color(rgb(p.rail_ink))
             .px_3()
             .py_5()
+            .when(MACOS_TITLEBAR, |el| el.pt_2())
             .child(self.sidebar_brand(p, cx))
             .child(self.sidebar_graph(p, cx))
             .child(self.sidebar_views(p, cx))
