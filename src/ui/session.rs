@@ -150,6 +150,9 @@ impl TodoApp {
     }
 
     pub(super) fn jump_to_source(&mut self, id: TaskId, cx: &mut Context<Self>) {
+        if self.editor.as_ref().is_some_and(|editor| editor.task == id) {
+            self.save_editor(cx);
+        }
         if self.enqueue(Command::Jump(id), cx) {
             self.error = None;
         }
@@ -319,6 +322,11 @@ impl TodoApp {
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
+                if saving_title && edit_error.is_some() {
+                    app.pending.retain(
+                        |command| !matches!(command, Command::Jump(id) if id == before.id()),
+                    );
+                }
                 if saving_title
                     && edit_error.as_ref().is_some_and(|error| {
                         matches!(error.downcast_ref(), Some(TaskEditError::Stale))
