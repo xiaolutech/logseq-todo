@@ -437,7 +437,7 @@ impl TodoApp {
         let tone = task.priority().map_or(0xa49b91, priority_color);
         div()
             .id(("task", index))
-            .h(px(76.))
+            .h(px(88.))
             .w_full()
             .flex()
             .items_center()
@@ -476,33 +476,19 @@ impl TodoApp {
                     .gap_1()
                     .child(self.row_title(index, cx))
                     .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                chip(
-                                    "status",
-                                    self.locale.status(task.status),
-                                    status_color(task.status),
-                                    RAIL,
-                                )
-                                .cursor_pointer()
-                                .hover(|style| style.bg(rgb(TINT)))
-                                .on_click(
-                                    cx.listener(move |app, _, _, cx| app.show_status(index, cx)),
-                                ),
+                        div().min_w_0().flex().items_center().gap_2().child(
+                            chip(
+                                "status",
+                                self.locale.status(task.status),
+                                status_color(task.status),
+                                RAIL,
                             )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(task.page().to_owned()),
-                            ),
-                    ),
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(TINT)))
+                            .on_click(cx.listener(move |app, _, _, cx| app.show_status(index, cx))),
+                        ),
+                    )
+                    .child(self.block_context(task)),
             )
             .child(
                 div()
@@ -536,6 +522,36 @@ impl TodoApp {
                                 ))
                             }),
                     ),
+            )
+    }
+
+    fn block_context(&self, task: &Task) -> Div {
+        let location = self.locale.tr("Block", "块");
+        let page = task
+            .journal_date()
+            .map_or_else(|| task.page().to_owned(), |date| self.locale.journal(date));
+        let trail = std::iter::once(page.as_str())
+            .chain(task.ancestors().iter().map(|title| {
+                if title.is_empty() {
+                    self.locale.tr("Untitled block", "未命名块")
+                } else {
+                    title
+                }
+            }))
+            .collect::<Vec<_>>()
+            .join(" › ");
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .text_xs()
+            .text_color(rgb(MUTED))
+            .child(div().min_w_0().truncate().child(trail))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .child(format!("· {location} #{}", task.block_position())),
             )
     }
 

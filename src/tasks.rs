@@ -1,12 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use directories::ProjectDirs;
 use logseq_graph::document::{EditError, PageDocument, PageFacts};
 use logseq_graph::domain::{
-    JournalDate, PageCommit, PageOperation, PlanningKind, Priority, QueryBlock, QueryContext,
-    QueryOutcome, TaskEdit, TaskMarker,
+    BlockView, JournalDate, PageCommit, PageOperation, PlanningKind, Priority, QueryBlock,
+    QueryContext, QueryOutcome, TaskEdit, TaskMarker,
 };
 use logseq_graph::engine::{Freshness, Graph, OpenOptions, WriteError};
 use sha2::{Digest, Sha256};
@@ -57,6 +60,8 @@ impl View {
 #[derive(Clone)]
 pub struct Task {
     block: QueryBlock,
+    journal_date: Option<NaiveDate>,
+    ancestors: Vec<String>,
     pub title: String,
     pub status: TaskMarker,
 }
@@ -75,6 +80,18 @@ impl Task {
 
     pub fn page(&self) -> &str {
         self.block.page()
+    }
+
+    pub fn journal_date(&self) -> Option<NaiveDate> {
+        self.journal_date
+    }
+
+    pub fn ancestors(&self) -> &[String] {
+        &self.ancestors
+    }
+
+    pub fn block_position(&self) -> u64 {
+        u64::from(self.block.preorder()) + 1
     }
 
     pub fn date(&self, kind: PlanningKind) -> Option<NaiveDate> {
@@ -99,6 +116,8 @@ impl Task {
         .to_owned();
         Some(Self {
             block,
+            journal_date: None,
+            ancestors: Vec::new(),
             title,
             status,
         })
@@ -107,6 +126,33 @@ impl Task {
     pub fn title_text(&self) -> &str {
         title_parts(self.block.text(), self.status).1
     }
+}
+
+fn parent_titles(task: &Task, blocks: &[BlockView]) -> Vec<String> {
+    let by_position = |position| {
+        let index = blocks
+            .binary_search_by_key(&position, BlockView::preorder)
+            .ok()?;
+        blocks.get(index)
+    };
+    let Some(block) = by_position(task.block.preorder())
+        .filter(|block| block.selector() == task.block.selector())
+    else {
+        return Vec::new();
+    };
+    let mut titles = Vec::new();
+    let mut next = block.parent_preorder();
+    while let Some(parent) = next.and_then(by_position) {
+        let text = parent.text();
+        let title = TaskMarker::leading(text).map_or_else(
+            || text.lines().next().unwrap_or_default().trim(),
+            |marker| title_parts(text, marker).1,
+        );
+        titles.push(title.to_owned());
+        next = parent.parent_preorder();
+    }
+    titles.reverse();
+    titles
 }
 
 fn title_parts(text: &str, status: TaskMarker) -> (&str, &str, &str) {
@@ -204,11 +250,42 @@ impl TaskStore {
         let QueryOutcome::Blocks(blocks) = answer.outcome() else {
             anyhow::bail!("Task query did not return blocks");
         };
-        Ok(blocks
+        let mut tasks: Vec<_> = blocks
             .iter()
             .cloned()
             .filter_map(Task::from_block)
-            .collect())
+            .collect();
+        if tasks.is_empty() {
+            return Ok(tasks);
+        }
+        let mut reads = self.graph.reads(Freshness::LastScan);
+        let journals: HashMap<_, _> = reads
+            .pages()?
+            .into_value()
+            .into_iter()
+            .filter_map(|page| Some((page.name().to_owned(), page.journal_date()?)))
+            .collect();
+        let mut nested = HashMap::<String, Vec<usize>>::new();
+        for (index, task) in tasks.iter_mut().enumerate() {
+            if let Some(&day) = journals.get(task.page()) {
+                task.journal_date =
+                    NaiveDate::from_ymd_opt(day.year() as i32, day.month(), day.day());
+            }
+            if task.block.depth() > 0 {
+                nested
+                    .entry(task.page().to_owned())
+                    .or_default()
+                    .push(index);
+            }
+        }
+        for (page, indices) in nested {
+            if let Some(blocks) = reads.page_blocks(&page)?.into_value() {
+                for index in indices {
+                    tasks[index].ancestors = parent_titles(&tasks[index], &blocks);
+                }
+            }
+        }
+        Ok(tasks)
     }
 
     pub fn edit(&mut self, task: &Task, change: Change) -> Result<()> {
@@ -315,6 +392,34 @@ mod tests {
         fs::write(&file, include_str!("../fixtures/demo/pages/Studio.md")).unwrap();
         let store = TaskStore::open_index(root, &tmp.path().join("index.sqlite")).unwrap();
         (tmp, store, file)
+    }
+
+    #[test]
+    fn reports_nested_block_context_and_journal_date() {
+        let (_tmp, mut store, _) = fixture();
+        let journals = store.root().join("journals");
+        fs::create_dir(&journals).unwrap();
+        fs::write(
+            journals.join("2026_12_01.md"),
+            "- Design notes\n  - DOING [#B] Homepage\n    - TODO Share mockups\n",
+        )
+        .unwrap();
+        let tasks = store.list(date(1), true).unwrap();
+        let nested = tasks
+            .iter()
+            .find(|task| task.title == "Share mockups")
+            .unwrap();
+        assert_eq!(nested.journal_date(), Some(date(1)));
+        assert_eq!(nested.ancestors(), ["Design notes", "Homepage"]);
+        assert_eq!(nested.block_position(), 3);
+        let top = tasks
+            .iter()
+            .find(|task| task.title == "Send the homepage mockups")
+            .unwrap();
+        assert_eq!(top.page(), "Studio");
+        assert_eq!(top.journal_date(), None);
+        assert!(top.ancestors().is_empty());
+        assert_eq!(top.block_position(), 1);
     }
 
     #[test]

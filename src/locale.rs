@@ -109,6 +109,13 @@ impl Locale {
         self.tr(marker.as_str(), zh)
     }
 
+    pub fn journal(self, date: NaiveDate) -> String {
+        match self {
+            Self::English => format!("Journal: {}", date.format("%b %-d, %Y")),
+            Self::Chinese => format!("日记：{}", date.format("%Y年%-m月%-d日")),
+        }
+    }
+
     pub fn view(self, view: View) -> &'static str {
         match view {
             View::Today => self.tr("Today", "今天"),

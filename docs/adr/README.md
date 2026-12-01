@@ -1,0 +1,11 @@
+# Architecture decisions
+
+ADRs record settled architectural decisions, one cohesive decision per file.
+Use the title, status, date, context, decision, and consequences format below.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-markdown-graphs-only.md) | Support file-based Markdown graphs only | Accepted |
+| [0002](0002-embed-logseq-graph.md) | Embed logseq-graph for all graph access | Accepted |
+| [0003](0003-limit-task-writes.md) | Limit writes to existing task status and content | Accepted |
+| [0004](0004-keep-graph-logic-out-of-gpui.md) | Keep graph logic out of GPUI | Accepted |
