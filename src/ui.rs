@@ -1,5 +1,6 @@
 mod activity;
 mod appearance;
+mod watch;
 
 use std::{
     collections::HashMap,
@@ -9,7 +10,7 @@ use std::{
 
 use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListState,
+    Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState,
     PathPromptOptions, Pixels, Subscription, Timer, Window, prelude::*, px,
 };
 use gpui_component::{
@@ -23,6 +24,23 @@ use logseq_todo::tasks::{Change, StatusUndo, Task, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
+
+fn find_external_task(tasks: &[Task], previous: &Task) -> Option<usize> {
+    if previous.durable() {
+        return tasks.iter().position(|task| previous.same_position(task));
+    }
+    if let Some(index) = tasks
+        .iter()
+        .position(|task| previous.same_position(task) && previous.same_text(task))
+    {
+        return Some(index);
+    }
+    let mut matches = tasks.iter().enumerate().filter(|(_, task)| {
+        !task.durable() && task.page() == previous.page() && previous.same_text(task)
+    });
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
 
 const STATUS_ORDER: [TaskMarker; 8] = [
     TaskMarker::Todo,
@@ -128,6 +146,10 @@ pub struct TodoApp {
     completed: Vec<(View, Task)>,
     show_completed: bool,
     entries: Vec<appearance::Entry>,
+    watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
+    external_anchor: Option<(ListOffset, Option<(usize, bool)>)>,
+    external_draft: Option<String>,
+    sync_title: bool,
 }
 
 impl TodoApp {
@@ -156,6 +178,10 @@ impl TodoApp {
             completed: Vec::new(),
             show_completed: false,
             entries: Vec::new(),
+            watcher: None,
+            external_anchor: None,
+            external_draft: None,
+            sync_title: false,
         }
     }
 
@@ -170,17 +196,29 @@ impl TodoApp {
         self.list.reset(0);
         let today = Local::now().date_naive();
         let operation = cx.background_executor().spawn(async move {
+            let path = path.canonicalize()?;
+            let watcher = watch::watch(&path);
             let mut store = TaskStore::open(&path)?;
             let tasks = store.list(today, false)?;
             let activity = Activity::open(store.root());
-            Ok::<_, anyhow::Error>((store, tasks, activity))
+            Ok::<_, anyhow::Error>((store, tasks, activity, watcher))
         });
         cx.spawn(async move |this, cx| {
             let result = operation.await;
             this.update(cx, |app, cx| {
                 app.busy = false;
                 match result {
-                    Ok((store, tasks, activity)) => {
+                    Ok((store, tasks, activity, watcher)) => {
+                        app.watcher = None;
+                        let root = store.root().to_owned();
+                        match watcher {
+                            Ok((watcher, events)) => {
+                                app.watcher = Some((watcher, watch::listen(root, events, cx)));
+                            }
+                            Err(error) => {
+                                app.error = Some(app.locale.error("error-watch-graph", error));
+                            }
+                        }
                         app.root = Some(store.root().to_owned());
                         app.store = Some(store);
                         app.tasks = tasks;
@@ -273,6 +311,7 @@ impl TodoApp {
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
                 match tasks {
+                    Ok(tasks) if !editing => app.apply_external(tasks, today, cx),
                     Ok(tasks) => {
                         app.today = today;
                         app.sync_dates = true;
@@ -326,6 +365,87 @@ impl TodoApp {
         })
         .detach();
         cx.notify();
+    }
+
+    fn refresh_external(&mut self, changes: watch::FileChanges, cx: &mut Context<Self>) {
+        let Some(mut store) = self.store.take() else {
+            return;
+        };
+        self.busy = true;
+        let today = Local::now().date_naive();
+        let operation = cx.background_executor().spawn(async move {
+            let tasks = if changes.full {
+                store.list(today, true).map(Some)
+            } else {
+                store.reload_paths(today, &changes.paths.into_iter().collect::<Vec<_>>())
+            };
+            (store, tasks)
+        });
+        cx.spawn(async move |this, cx| {
+            let (store, tasks) = operation.await;
+            this.update(cx, |app, cx| {
+                app.busy = false;
+                app.store = Some(store);
+                match tasks {
+                    Ok(Some(tasks)) => app.apply_external(tasks, today, cx),
+                    Ok(None) => {}
+                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_external(&mut self, tasks: Vec<Task>, today: NaiveDate, cx: &mut Context<Self>) {
+        let remap = |index: usize| {
+            let previous = &self.tasks[index];
+            find_external_task(&tasks, previous)
+                .or_else(|| tasks.iter().position(|task| previous.same_position(task)))
+        };
+        let offset = self.list.logical_scroll_top();
+        let anchor = offset
+            .item_ix
+            .checked_sub(1)
+            .and_then(|index| self.entries.get(index))
+            .and_then(|entry| match *entry {
+                appearance::Entry::Task { index, .. } => remap(index).map(|index| (index, false)),
+                appearance::Entry::Section { first, .. } => remap(first).map(|index| (index, true)),
+                _ => None,
+            });
+        let selected = self.selected.and_then(|selected| {
+            self.entries.iter().find_map(|entry| match *entry {
+                appearance::Entry::Task { index, ordinal } if ordinal == selected => remap(index),
+                _ => None,
+            })
+        });
+        if let Some(editor) = &mut self.editor {
+            let previous = &self.tasks[editor.task];
+            let index = find_external_task(&tasks, previous);
+            let draft = editor.input.read(cx).value();
+            let dirty = draft.trim() != previous.editable_text();
+            let changed = index.is_none_or(|index| !previous.same_text(&tasks[index]));
+            if dirty && changed {
+                self.external_draft = Some(draft.to_string());
+                self.editor = None;
+            } else if let Some(index) = index {
+                editor.task = index;
+                self.sync_title = changed;
+            } else {
+                self.editor = None;
+            }
+        }
+        self.tasks = tasks;
+        self.today = today;
+        self.sync_dates = true;
+        self.external_anchor = Some((offset, anchor));
+        self.selected = selected.and_then(|selected| {
+            self.groups()
+                .into_iter()
+                .flat_map(|(_, indices)| indices)
+                .position(|index| index == selected)
+        });
     }
 
     fn animate_status(

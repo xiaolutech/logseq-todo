@@ -63,11 +63,13 @@ error-open-graph = Could not open graph: { $detail }
 error-folder-picker = Could not open the folder picker. You can pass the graph folder on the command line: { $detail }
 error-record-activity = Task saved, but activity could not be recorded: { $detail }
 error-refresh = Could not refresh tasks: { $detail }
+error-watch-graph = Could not watch graph files. Use Refresh to load external changes: { $detail }
 error-save-language = Could not save language preference: { $detail }
 error-startup = Cannot open Logseq Todo: { $detail }
 error-edit-task = Could not edit task: { $detail }
 error-invalid-title = Enter non-empty task text.
 error-stale-task = This task changed in Logseq. Refresh the graph before editing it again.
+copy-draft = Copy unsaved draft
 error-task-metadata = Change priority or dates with the dedicated controls, not in task text.
 
 task-count = { $count ->

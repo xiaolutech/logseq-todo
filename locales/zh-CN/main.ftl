@@ -63,11 +63,13 @@ error-open-graph = 无法打开图谱：{ $detail }
 error-folder-picker = 无法打开文件夹选择器。你可以通过命令行指定图谱文件夹：{ $detail }
 error-record-activity = 已保存任务，但无法记录操作时间：{ $detail }
 error-refresh = 无法刷新任务：{ $detail }
+error-watch-graph = 无法监控图谱文件。请手动刷新以加载外部更改：{ $detail }
 error-save-language = 无法保存语言设置：{ $detail }
 error-startup = 无法打开 Logseq Todo：{ $detail }
 error-edit-task = 无法修改任务：{ $detail }
 error-invalid-title = 请输入非空的任务内容。
 error-stale-task = 此任务已在 Logseq 中更改，请刷新图谱后重试。
+copy-draft = 复制未保存的草稿
 error-task-metadata = 请使用专用控件修改优先级或日期，而不是在任务内容中修改。
 
 task-count = { $count } 项任务

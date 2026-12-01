@@ -3425,6 +3425,7 @@ name = "logseq-todo"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel 2.5.0",
  "chrono",
  "directories",
  "fluent-bundle",
@@ -3434,6 +3435,7 @@ dependencies = [
  "include_dir",
  "libc",
  "logseq-graph",
+ "notify",
  "sha2 0.10.9",
  "sys-locale",
  "tempfile",

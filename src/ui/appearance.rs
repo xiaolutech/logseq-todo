@@ -2,8 +2,9 @@ use std::ops::Range;
 
 use chrono::{DateTime, Datelike, Days, Local};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, HighlightStyle, Render,
-    Stateful, StyledText, Svg, WeakEntity, Window, div, list, prelude::*, px, relative, rgb, svg,
+    Animation, AnimationExt as _, AnyElement, ClipboardItem, Context, Div, FontWeight,
+    HighlightStyle, Render, Stateful, StyledText, Svg, WeakEntity, Window, div, list, prelude::*,
+    px, relative, rgb, svg,
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
@@ -1144,33 +1145,71 @@ impl TodoApp {
                     )
                 },
             )
-            .when_some(self.error.clone(), |el, error| {
-                el.child(
-                    div()
-                        .mt_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(mixed_color(p.canvas, p.red, 0.25)))
-                        .p_3()
-                        .flex()
-                        .items_start()
-                        .gap_3()
-                        .text_sm()
-                        .text_color(rgb(p.red))
-                        .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
-                        .child(glyph("icons/circle-alert.svg", 16., p.red))
-                        .child(div().min_w_0().flex_1().child(error).when(
-                            self.store.is_some() && !self.busy,
-                            |el| {
-                                el.child(div().mt_2().child(
-                                    button("error-refresh", lang.text("refresh"), p).on_click(
-                                        cx.listener(|app, _, _, cx| app.update_graph(None, cx)),
+            .when_some(
+                self.external_draft
+                    .as_ref()
+                    .map(|_| lang.text("error-stale-task"))
+                    .or_else(|| self.error.clone()),
+                |el, error| {
+                    el.child(
+                        div()
+                            .mt_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(mixed_color(p.canvas, p.red, 0.25)))
+                            .p_3()
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .text_sm()
+                            .text_color(rgb(p.red))
+                            .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
+                            .child(glyph("icons/circle-alert.svg", 16., p.red))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(error)
+                                    .when(self.external_draft.is_some(), |el| {
+                                        el.child(
+                                            div().mt_2().child(
+                                                button("copy-draft", lang.text("copy-draft"), p)
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        if let Some(draft) =
+                                                            app.external_draft.take()
+                                                        {
+                                                            cx.write_to_clipboard(
+                                                                ClipboardItem::new_string(draft),
+                                                            );
+                                                            cx.notify();
+                                                        }
+                                                    })),
+                                            ),
+                                        )
+                                    })
+                                    .when(
+                                        self.external_draft.is_none()
+                                            && self.store.is_some()
+                                            && !self.busy,
+                                        |el| {
+                                            el.child(
+                                                div().mt_2().child(
+                                                    button(
+                                                        "error-refresh",
+                                                        lang.text("refresh"),
+                                                        p,
+                                                    )
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.update_graph(None, cx)
+                                                    })),
+                                                ),
+                                            )
+                                        },
                                     ),
-                                ))
-                            },
-                        )),
-                )
-            })
+                            ),
+                    )
+                },
+            )
             .when(self.store.is_none() && !self.busy, |el| {
                 el.child(
                     div()
@@ -1208,6 +1247,14 @@ impl TodoApp {
 
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.sync_title)
+            && let Some(editor) = &self.editor
+        {
+            let title = self.tasks[editor.task].editable_text();
+            editor
+                .input
+                .update(cx, |input, cx| input.set_value(title, window, cx));
+        }
         if std::mem::take(&mut self.sync_dates)
             && let Some(editor) = &self.editor
         {
@@ -1262,7 +1309,19 @@ impl Render for TodoApp {
         }
         let len = entries.len() + 1;
         let old_len = self.entries.len() + 1;
-        if self.list.item_count() != old_len {
+        if let Some((mut offset, anchor)) = self.external_anchor.take() {
+            if let Some((task, section)) = anchor
+                && let Some(index) = entries.iter().position(|entry| match *entry {
+                    Entry::Task { index, .. } => !section && task == index,
+                    Entry::Section { first, .. } => section && task == first,
+                    _ => false,
+                })
+            {
+                offset.item_ix = index + 1;
+            }
+            self.list.splice(0..self.list.item_count(), len);
+            self.list.scroll_to(offset);
+        } else if self.list.item_count() != old_len {
             self.list.splice(0..self.list.item_count(), len);
         } else if self.entries != entries {
             let prefix = self

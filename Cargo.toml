@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+async-channel = "2"
 chrono = "0.4"
 directories = "6"
 fluent-bundle = "0.16"
@@ -15,6 +16,7 @@ include_dir = "0.7"
 # GPUI 0.2.2 pulls in xattr 0.2, which still needs ENOATTR on Linux.
 libc = "=0.2.188"
 logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "093f34f65965978cedafdbf84bb6f863e5489a9a" }
+notify = "7"
 sha2 = "0.10"
 sys-locale = "0.3"
 umol-edn = "0.11"

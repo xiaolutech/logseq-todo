@@ -210,6 +210,14 @@ impl Task {
         }
     }
 
+    pub fn same_text(&self, other: &Self) -> bool {
+        self.block.text() == other.block.text()
+    }
+
+    pub fn durable(&self) -> bool {
+        self.block.selector().durable_id().is_some()
+    }
+
     pub fn date(&self, kind: PlanningKind) -> Option<NaiveDate> {
         let day = self.block.planning(kind)?.day();
         NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)
@@ -485,6 +493,24 @@ impl TaskStore {
         Ok(tasks)
     }
 
+    pub fn reload_paths(
+        &mut self,
+        today: NaiveDate,
+        paths: &[PathBuf],
+    ) -> Result<Option<Vec<Task>>> {
+        let mut paths = paths.to_vec();
+        paths.sort_by_key(|path| self.root.join(path).exists());
+        match self.graph.refresh_paths(&paths) {
+            Ok(report)
+                if report.projected() == report.baseline_refreshed() && report.removed() == 0 =>
+            {
+                Ok(None)
+            }
+            Ok(_) => self.list(today, false).map(Some),
+            Err(_) => self.list(today, true).map(Some),
+        }
+    }
+
     pub fn edit(&mut self, task: &Task, change: Change) -> Result<Option<StatusUndo>> {
         let edit = match change {
             Change::Status(status) if status_group(status) == status_group(task.status) => {
@@ -741,6 +767,42 @@ mod tests {
         assert_eq!(top.journal_date(), None);
         assert!(top.ancestors().is_empty());
         assert_eq!(top.block_position(), 1);
+    }
+
+    #[test]
+    fn reloads_external_edits_renames_and_deletions_but_not_own_writes() {
+        let (_tmp, mut store, file) = fixture();
+        let today = date(1);
+        let original = PathBuf::from("pages/Studio.md");
+        let renamed = PathBuf::from("pages/Renamed.md");
+        let tasks = store.list(today, false).unwrap();
+        store.edit(&tasks[0], Change::Priority(None)).unwrap();
+        assert!(
+            store
+                .reload_paths(today, std::slice::from_ref(&original))
+                .unwrap()
+                .is_none()
+        );
+        fs::write(&file, "- TODO External edit\n").unwrap();
+        let tasks = store
+            .reload_paths(today, std::slice::from_ref(&original))
+            .unwrap()
+            .unwrap();
+        assert_eq!(tasks[0].title, "External edit");
+        fs::rename(&file, store.root().join(&renamed)).unwrap();
+        let tasks = store
+            .reload_paths(today, &[renamed.clone(), original])
+            .unwrap()
+            .unwrap();
+        assert_eq!(tasks[0].page(), "Renamed");
+        fs::remove_file(store.root().join(&renamed)).unwrap();
+        assert!(
+            store
+                .reload_paths(today, &[renamed])
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
