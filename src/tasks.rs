@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate, NaiveTime, TimeZone as _};
 use directories::ProjectDirs;
 use logseq_graph::document::{PageDocument, PageFacts};
 use logseq_graph::domain::{
@@ -152,6 +152,7 @@ pub struct Task {
     block: QueryBlock,
     journal_date: Option<NaiveDate>,
     ancestors: Vec<String>,
+    logbook_time: Option<i64>,
     pub title: String,
     pub status: TaskMarker,
 }
@@ -218,6 +219,10 @@ impl Task {
         self.block.selector().durable_id().is_some()
     }
 
+    pub fn logbook_time(&self) -> Option<i64> {
+        self.logbook_time
+    }
+
     pub fn date(&self, kind: PlanningKind) -> Option<NaiveDate> {
         let day = self.block.planning(kind)?.day();
         NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)
@@ -232,6 +237,13 @@ impl Task {
 
     fn from_block(block: QueryBlock) -> Option<Self> {
         let status = block.task_marker()?;
+        let logbook_time = (!active(status)
+            && block
+                .text()
+                .lines()
+                .any(|line| line.trim().eq_ignore_ascii_case(":LOGBOOK:")))
+        .then(|| terminal_logbook_time(block.text()))
+        .flatten();
         let (_, title, _) = title_parts(block.text(), status);
         let title = if title.is_empty() {
             "Untitled task"
@@ -243,6 +255,7 @@ impl Task {
             block,
             journal_date: None,
             ancestors: Vec::new(),
+            logbook_time,
             title,
             status,
         })
@@ -301,6 +314,39 @@ fn title_parts(text: &str, status: TaskMarker) -> (&str, &str, &str) {
 fn editable_facts(text: &str) -> PageFacts {
     let source = format!("- {}\n", text.replace('\n', "\n  "));
     PageFacts::extract(&PageDocument::parse(&source))
+}
+
+fn terminal_logbook_time(text: &str) -> Option<i64> {
+    fn instant(stamp: &str) -> Option<i64> {
+        let mut parts = stamp.split_ascii_whitespace();
+        let day = NaiveDate::parse_from_str(parts.next()?, "%Y-%m-%d").ok()?;
+        parts.next()?;
+        let time = parts.next()?;
+        let time = NaiveTime::parse_from_str(time, "%H:%M:%S")
+            .or_else(|_| NaiveTime::parse_from_str(time, "%H:%M"))
+            .ok()?;
+        Some(
+            Local
+                .from_local_datetime(&day.and_time(time))
+                .earliest()?
+                .timestamp_micros(),
+        )
+    }
+
+    let facts = editable_facts(text);
+    let block = facts.blocks().first()?;
+    block
+        .clock_entries()
+        .into_iter()
+        .filter_map(|clock| clock.end.and_then(instant))
+        .max()
+        .or_else(|| {
+            block
+                .completion_stamps()
+                .into_iter()
+                .filter_map(instant)
+                .max()
+        })
 }
 
 struct EditableParts<'a> {

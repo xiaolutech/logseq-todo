@@ -51,6 +51,10 @@ impl Activity {
     }
 
     pub(super) fn time(&self, task: &Task) -> Option<i64> {
+        self.local_time(task).max(task.logbook_time())
+    }
+
+    fn local_time(&self, task: &Task) -> Option<i64> {
         let (marker, instant) = self.events.get(&task.activity_key())?;
         (status_group(task.status).as_str() == marker && *instant > 0).then_some(*instant)
     }
@@ -64,7 +68,7 @@ impl Activity {
             (false, TaskMarker::Done | TaskMarker::Canceled)
                 if before.activity_key() != after.activity_key() =>
             {
-                let Some(instant) = self.time(before) else {
+                let Some(instant) = self.local_time(before) else {
                     return Ok(());
                 };
                 instant
@@ -114,10 +118,68 @@ impl Activity {
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
+    use chrono::{NaiveDate, TimeZone as _};
     use logseq_todo::tasks::{Change, TaskStore};
 
     use super::*;
+
+    #[test]
+    fn terminal_activity_uses_newer_local_events_then_clocks_then_state_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pages = tmp.path().join("pages");
+        fs::create_dir(&pages).unwrap();
+        fs::write(
+            pages.join("A.md"),
+            concat!(
+                "- DONE clock\n  :logbook:\n",
+                "  CLOCK: [2026-12-01 Tue 09:00]--[2026-12-01 Tue 10:00] => 01:00\n",
+                "  CLOCK: [2026-12-01 Tue 09:00]--[2026-12-01 Tue 12:00:30] => 03:00:30\n",
+                "  CLOCK: [2026-12-01 Tue 14:00]\n",
+                "  * State \"DONE\" from \"DOING\" [2026-12-01 Tue 15:00]\n  :end:\n",
+                "- DONE state\n  :LOGBOOK:\n",
+                "  CLOCK: [2026-12-01 Tue 11:00]\n",
+                "  * State \"DONE\" from \"DOING\" [2026-12-01 Tue 11:01]\n",
+                "  * State \"DONE\" from \"TODO\" [2026-12-01 Tue 10:00]\n  :END:\n",
+                "- DONE unknown\n",
+                "- CANCELED canceled clock\n  :LOGBOOK:\n",
+                "  CLOCK: [2026-12-01 Tue 11:00]--[2026-12-01 Tue 12:00] => 01:00\n  :END:\n",
+            ),
+        )
+        .unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let tasks = TaskStore::open(tmp.path())
+            .unwrap()
+            .list(day, false)
+            .unwrap();
+        let find = |title| tasks.iter().find(|task| task.title == title).unwrap();
+        let at = |hour, minute, second| {
+            Local
+                .from_local_datetime(&day.and_hms_opt(hour, minute, second).unwrap())
+                .earliest()
+                .unwrap()
+                .timestamp_micros()
+        };
+        let mut activity = Activity::default();
+        let clock = find("clock");
+        activity
+            .events
+            .insert(clock.activity_key(), ("DONE".to_owned(), at(11, 0, 0)));
+        assert_eq!(activity.time(clock), Some(at(12, 0, 30)));
+        assert_eq!(activity.time(find("state")), Some(at(11, 1, 0)));
+        assert_eq!(activity.time(find("canceled clock")), Some(at(12, 0, 0)));
+        assert_eq!(activity.time(find("unknown")), None);
+        activity
+            .events
+            .insert(clock.activity_key(), ("DONE".to_owned(), at(13, 0, 0)));
+        assert_eq!(activity.time(clock), Some(at(13, 0, 0)));
+        assert_eq!(
+            tasks
+                .iter()
+                .filter(|task| task.status == TaskMarker::Done && activity.time(task).is_none())
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn terminal_activity_sorts_across_pages_and_keeps_unknown_last() {

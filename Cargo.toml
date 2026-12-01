@@ -15,7 +15,7 @@ gpui-component = "0.5.1"
 include_dir = "0.7"
 # GPUI 0.2.2 pulls in xattr 0.2, which still needs ENOATTR on Linux.
 libc = "=0.2.188"
-logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "093f34f65965978cedafdbf84bb6f863e5489a9a" }
+logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "7498a510f5592f7a0c9ba711540f09f8cb133c40" }
 notify = "7"
 sha2 = "0.10"
 sys-locale = "0.3"
