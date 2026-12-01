@@ -5,20 +5,20 @@ edition = "2024"
 publish = false
 
 [dependencies]
-anyhow = "1"
-async-channel = "2"
-chrono = "0.4"
+anyhow = "1.0.104"
+async-channel = "2.5.0"
+chrono = "0.4.45"
 directories = "6"
 fluent-bundle = "0.16"
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
-gpui-component = "0.5.1"
-include_dir = "0.7"
+gpui-component = "0.10.0"
+include_dir = "0.7.4"
 # GPUI 0.2.2 pulls in xattr 0.2, which still needs ENOATTR on Linux.
 libc = "=0.2.188"
 logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "c68ac8bd8af74d725c4fb552571ba11124de2c26" }
 notify = "7"
-sha2 = "0.10"
-sys-locale = "0.3"
+sha2 = "0.11.1"
+sys-locale = "0.3.2"
 umol-edn = "0.11"
 
 [dev-dependencies]
