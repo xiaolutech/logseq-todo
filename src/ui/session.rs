@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use chrono::{Local, NaiveDate};
 use gpui::Context;
-use logseq_todo::tasks::{Change, StatusUndo, Task, TaskStore, View};
+use logseq_graph::engine::WriteError;
+use logseq_todo::tasks::{Change, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View};
 
 use super::{TodoApp, activity::Activity, command, command::Command, watch};
 
@@ -117,14 +118,22 @@ impl TodoApp {
 
     /// Queues an edit of the task at `index`, or a full refresh when no change is given.
     pub(super) fn update_graph(&mut self, change: Option<(usize, Change)>, cx: &mut Context<Self>) {
-        let change =
-            change.and_then(|(index, change)| Some((self.tasks.get(index)?.id().clone(), change)));
-        let command = match change {
-            Some((id, change)) => Command::Edit { id, change },
-            None => Command::Refresh(watch::FileChanges::everything()),
-        };
-        // Only an action that is actually queued clears a message the user has not read yet.
-        if self.enqueue(command, cx) {
+        match change {
+            Some((index, change)) => {
+                if let Some(task) = self.tasks.get(index) {
+                    self.queue_edit(task.id().clone(), change, cx);
+                }
+            }
+            None => {
+                if self.enqueue(Command::Refresh(watch::FileChanges::everything()), cx) {
+                    self.error = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn queue_edit(&mut self, id: TaskId, change: Change, cx: &mut Context<Self>) {
+        if self.enqueue(Command::Edit { id, change }, cx) {
             self.error = None;
         }
     }
@@ -176,6 +185,7 @@ impl TodoApp {
     ) {
         let today = Local::now().date_naive();
         let before = target.clone();
+        let saving_title = matches!(change, Change::Title(_));
         let operation = cx.background_executor().spawn(async move {
             let (edited, error) = match store.edit(&target, change) {
                 Ok(undo) => (Some((target, undo)), None),
@@ -192,6 +202,22 @@ impl TodoApp {
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
+                if saving_title
+                    && edit_error.as_ref().is_some_and(|error| {
+                        matches!(error.downcast_ref(), Some(TaskEditError::Stale))
+                            || matches!(error.downcast_ref(), Some(WriteError::StaleVersion { .. }))
+                    })
+                    && let Some(editor) = app
+                        .editor
+                        .as_ref()
+                        .filter(|editor| &editor.task == before.id())
+                {
+                    app.hold_conflicting_draft(
+                        before.id(),
+                        editor.input.read(cx).value().to_string(),
+                    );
+                    app.error = None;
+                }
                 match tasks {
                     Ok(tasks) => {
                         app.apply_edit(tasks, today, &before, edited, edit_error.is_none(), cx);
@@ -258,6 +284,14 @@ impl TodoApp {
         }
     }
 
+    fn hold_conflicting_draft(&mut self, id: &TaskId, draft: String) {
+        self.external_draft = Some(draft);
+        self.editor = None;
+        self.pending.retain(|command| {
+            !matches!(command, Command::Edit { id: target, change: Change::Title(_) } if target == id)
+        });
+    }
+
     pub(super) fn apply_external(
         &mut self,
         tasks: Vec<Task>,
@@ -282,8 +316,8 @@ impl TodoApp {
             let changed = found.is_none_or(|task| !previous.same_text(task));
             if changed && draft.trim() != previous.editable_text() {
                 // An external rewrite must not swallow the user's unsaved text.
-                self.external_draft = Some(draft);
-                self.editor = None;
+                let id = previous.id().clone();
+                self.hold_conflicting_draft(&id, draft);
             } else if found.is_none() {
                 self.editor = None;
             } else {

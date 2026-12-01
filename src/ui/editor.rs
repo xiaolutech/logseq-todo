@@ -29,7 +29,10 @@ impl TodoApp {
         let Some(id) = self.tasks.get(index).map(|task| task.id().clone()) else {
             return;
         };
-        if self.busy() || self.editor.as_ref().is_some_and(|editor| editor.task == id) {
+        if self.busy()
+            || self.external_draft.is_some()
+            || self.editor.as_ref().is_some_and(|editor| editor.task == id)
+        {
             return;
         }
         if self.save_editor(cx) {

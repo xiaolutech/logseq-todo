@@ -22,19 +22,19 @@ app="$out_dir/Logseq Todo.app"
 binary=logseq-todo
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-echo "Building $binary $version"
-cargo build --release --locked
+build_app() {
+  echo "Building $binary $version"
+  cargo build --release --locked
 
-echo "Assembling $app"
-mkdir -p "$app/Contents/MacOS"
-cp "$out_dir/$binary" "$app/Contents/MacOS/"
-cp packaging/Info.plist "$app/Contents/"
-for key in CFBundleShortVersionString CFBundleVersion; do
-  /usr/libexec/PlistBuddy -c "Set :$key $version" "$app/Contents/Info.plist"
-done
+  echo "Assembling $app"
+  mkdir -p "$app/Contents/MacOS"
+  cp "$out_dir/$binary" "$app/Contents/MacOS/"
+  cp packaging/Info.plist "$app/Contents/"
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    /usr/libexec/PlistBuddy -c "Set :$key $version" "$app/Contents/Info.plist"
+  done
+}
 
-keychain=
-search_list=
 cleanup() {
   if [[ -n $search_list ]]; then
     printf '%s\n' "$search_list" | xargs security list-keychains -d user -s || true
@@ -43,10 +43,7 @@ cleanup() {
     security delete-keychain "$keychain" || true
   fi
 }
-trap cleanup EXIT
-
-identity=${APPLE_SIGNING_IDENTITY:-}
-if [[ -n $identity && -n ${APPLE_CERTIFICATE:-} && -n ${APPLE_CERTIFICATE_PASSWORD:-} ]]; then
+import_certificate() {
   echo "Importing the Developer ID certificate into a temporary keychain"
   keychain=$(mktemp -d)/signing.keychain
   security create-keychain -p "$APPLE_CERTIFICATE_PASSWORD" "$keychain"
@@ -61,15 +58,7 @@ if [[ -n $identity && -n ${APPLE_CERTIFICATE:-} && -n ${APPLE_CERTIFICATE_PASSWO
   # Put the new keychain first so codesign finds the identity before any other keychain.
   search_list=$(security list-keychains -d user)
   { printf '"%s"\n' "$keychain"; printf '%s\n' "$search_list"; } | xargs security list-keychains -d user -s
-fi
-
-if [[ -n $identity ]]; then
-  echo "Signing with Developer ID: $identity"
-  sign_args=(--force --options runtime --timestamp --sign "$identity")
-else
-  echo "Signing ad-hoc; set APPLE_SIGNING_IDENTITY for a Developer ID signature"
-  sign_args=(--force --sign -)
-fi
+}
 
 # codesign occasionally fails against a keychain that is still being written; retry before
 # giving up.
@@ -86,12 +75,28 @@ sign() {
   return 1
 }
 
-sign "$app/Contents/MacOS/$binary"
-sign "$app"
-codesign --verify --strict --verbose=2 "$app/Contents/MacOS/$binary"
-codesign --verify --strict --verbose=2 "$app"
+sign_app() (
+  keychain=
+  search_list=
+  trap cleanup EXIT
+  identity=${APPLE_SIGNING_IDENTITY:-}
+  if [[ -n $identity && -n ${APPLE_CERTIFICATE:-} && -n ${APPLE_CERTIFICATE_PASSWORD:-} ]]; then
+    import_certificate
+  fi
+  if [[ -n $identity ]]; then
+    echo "Signing with Developer ID: $identity"
+    sign_args=(--force --options runtime --timestamp --sign "$identity")
+  else
+    echo "Signing ad-hoc; set APPLE_SIGNING_IDENTITY for a Developer ID signature"
+    sign_args=(--force --sign -)
+  fi
+  sign "$app/Contents/MacOS/$binary"
+  sign "$app"
+  codesign --verify --strict --verbose=2 "$app/Contents/MacOS/$binary"
+  codesign --verify --strict --verbose=2 "$app"
+)
 
-if [[ ${NOTARIZE:-false} == true ]]; then
+notarize_app() {
   echo "Notarizing with Apple"
   submission="$out_dir/submission.zip"
   key=$(mktemp)
@@ -105,8 +110,29 @@ if [[ ${NOTARIZE:-false} == true ]]; then
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"
   rm -f "$key" "$submission"
-fi
+}
 
-zip="$out_dir/Logseq-Todo-v$version.zip"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
-echo "Built $zip"
+archive_app() {
+  zip="$out_dir/Logseq-Todo-v$version.zip"
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+  echo "Built $zip"
+}
+
+case ${1:-all} in
+  all)
+    build_app
+    sign_app
+    if [[ ${NOTARIZE:-false} == true ]]; then
+      notarize_app
+    fi
+    archive_app
+    ;;
+  build) build_app ;;
+  sign) sign_app ;;
+  notarize) notarize_app ;;
+  archive) archive_app ;;
+  *)
+    echo "Usage: $0 [build|sign|notarize|archive]" >&2
+    exit 2
+    ;;
+esac

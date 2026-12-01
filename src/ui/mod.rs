@@ -31,6 +31,7 @@ pub struct TodoApp {
     locale: Locale,
     store: Option<TaskStore>,
     root: Option<PathBuf>,
+    graph_generation: u64,
     tasks: Vec<Task>,
     view: View,
     today: NaiveDate,
@@ -64,6 +65,7 @@ impl TodoApp {
             locale,
             store: None,
             root: None,
+            graph_generation: 0,
             tasks: Vec::new(),
             view: View::Today,
             today: Local::now().date_naive(),
@@ -91,6 +93,7 @@ impl TodoApp {
     }
 
     pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.graph_generation += 1;
         self.error = None;
         self.editor = None;
         self.selected = None;

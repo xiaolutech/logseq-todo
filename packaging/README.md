@@ -8,9 +8,9 @@ builds the release binary, wraps it in `Logseq Todo.app` (stamped with the crate
 `Cargo.toml`), signs it and zips it to `target/release/Logseq-Todo-v<version>.zip`. Everything
 below is driven by environment variables, so the same script runs locally and in the
 [Release macOS workflow](../.github/workflows/release-macos.yml), which feeds it the
-repository secrets and uploads the zip as the workflow artifact. The workflow runs on every
-`main` push, on `v*` tags and on manual runs; it notarizes only on a tag or when a manual run
-enables **Notarize and staple the macOS app**.
+repository secrets only in the signing and notarizing steps and uploads the zip as the workflow
+artifact. The workflow runs on every `main` push, on `v*` tags and on manual runs; it notarizes
+only on a tag or when a manual run enables **Notarize and staple the macOS app**.
 
 | Variable | Effect |
 | --- | --- |

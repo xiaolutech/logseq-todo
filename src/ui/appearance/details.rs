@@ -226,6 +226,7 @@ impl TodoApp {
 
     fn status_menu(&self, index: usize, id: &'static str, cx: &Context<Self>) -> impl IntoElement {
         let status = self.tasks[index].status;
+        let target = (self.graph_generation, self.tasks[index].id().clone());
         let this = cx.weak_entity();
         let busy = self.busy();
         Button::new(id)
@@ -236,16 +237,13 @@ impl TodoApp {
             .dropdown_menu(move |menu, _, _| {
                 STATUS_ORDER.into_iter().fold(menu, |menu, marker| {
                     let this = this.clone();
-                    menu.item(
-                        PopupMenuItem::new(marker.as_str())
-                            .checked(status_group(status) == marker)
-                            .on_click(move |_, _, cx| {
-                                this.update(cx, |app, cx| {
-                                    app.update_graph(Some((index, Change::Status(marker))), cx);
-                                })
-                                .ok();
-                            }),
-                    )
+                    menu.item(Self::task_menu_item(
+                        marker.as_str().to_owned(),
+                        status_group(status) == marker,
+                        this,
+                        target.clone(),
+                        move || Change::Status(marker),
+                    ))
                 })
             })
     }
@@ -257,6 +255,7 @@ impl TodoApp {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let priority = self.tasks[index].priority();
+        let target = (self.graph_generation, self.tasks[index].id().clone());
         let this = cx.weak_entity();
         let none = self.locale.text("no-priority");
         trigger.dropdown_menu(move |menu, _, _| {
@@ -269,20 +268,36 @@ impl TodoApp {
             .into_iter()
             .fold(menu, |menu, choice| {
                 let this = this.clone();
-                menu.item(
-                    PopupMenuItem::new(choice.map_or_else(
+                menu.item(Self::task_menu_item(
+                    choice.map_or_else(
                         || none.to_owned(),
                         |priority| format!("⚑ {}", priority.as_str()),
-                    ))
-                    .checked(choice == priority)
-                    .on_click(move |_, _, cx| {
-                        this.update(cx, |app, cx| {
-                            app.update_graph(Some((index, Change::Priority(choice))), cx);
-                        })
-                        .ok();
-                    }),
-                )
+                    ),
+                    choice == priority,
+                    this,
+                    target.clone(),
+                    move || Change::Priority(choice),
+                ))
             })
         })
+    }
+
+    pub(in crate::ui) fn task_menu_item(
+        label: String,
+        checked: bool,
+        this: gpui::WeakEntity<Self>,
+        (generation, id): (u64, logseq_todo::tasks::TaskId),
+        change: impl Fn() -> Change + 'static,
+    ) -> PopupMenuItem {
+        PopupMenuItem::new(label)
+            .checked(checked)
+            .on_click(move |_, _, cx| {
+                this.update(cx, |app, cx| {
+                    if generation == app.graph_generation {
+                        app.queue_edit(id.clone(), change(), cx);
+                    }
+                })
+                .ok();
+            })
     }
 }
