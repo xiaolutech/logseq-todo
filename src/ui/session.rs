@@ -4,7 +4,9 @@ use std::{path::PathBuf, time::Duration};
 
 use gpui::Context;
 use logseq_graph::engine::WriteError;
-use logseq_todo::tasks::{Change, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View};
+use logseq_todo::tasks::{
+    Change, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View,
+};
 
 use super::{TodoApp, activity::Activity, command, command::Command, watch};
 
@@ -157,8 +159,9 @@ impl TodoApp {
         let today = (self.clock)().date_naive();
         let generation = self.graph_generation;
         let operation = cx.background_executor().spawn(async move {
-            let result = store.source_link(&target).map(|(url, id)| {
-                let tasks = id.map(|id| store.list(today, false).map(|tasks| (id, tasks)));
+            let result = store.source_link(&target).map(|(url, assignment)| {
+                let tasks = assignment
+                    .map(|assignment| store.list(today, false).map(|tasks| (assignment, tasks)));
                 (url, tasks)
             });
             (store, target, result)
@@ -172,7 +175,9 @@ impl TodoApp {
                     Ok((url, tasks)) => {
                         let assigned_id = tasks.is_some();
                         match tasks {
-                            Some(Ok((id, tasks))) => app.apply_jump(&target, &id, tasks, cx),
+                            Some(Ok((assignment, tasks))) => {
+                                app.apply_jump(&target, &assignment, tasks, cx);
+                            }
                             Some(Err(error)) => {
                                 app.error = Some(app.locale.error("error-refresh", error));
                             }
@@ -209,7 +214,14 @@ impl TodoApp {
         .detach();
     }
 
-    fn apply_jump(&mut self, target: &Task, id: &TaskId, tasks: Vec<Task>, cx: &mut Context<Self>) {
+    fn apply_jump(
+        &mut self,
+        target: &Task,
+        assignment: &SourceAssignment,
+        tasks: Vec<Task>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = &assignment.id;
         if let Some(after) = tasks.iter().find(|task| task.id() == id) {
             let old_id = target.id();
             if let Err(error) = self.activity.record(target, after) {
@@ -220,6 +232,10 @@ impl TodoApp {
             }
             if let Some(editor) = self.editor.as_mut().filter(|editor| &editor.task == old_id) {
                 editor.task = id.clone();
+            }
+            if let Some(undo) = self.undo.as_mut().filter(|undo| undo.task.id() == old_id) {
+                undo.task = after.clone();
+                assignment.rebase_undo(&mut undo.undo);
             }
             for command in &mut self.pending {
                 match command {

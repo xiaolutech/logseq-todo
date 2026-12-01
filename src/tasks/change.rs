@@ -1,5 +1,7 @@
 use chrono::NaiveDate;
-use logseq_graph::domain::{PlanningKind, Priority, RootedSnapshot, TaskMarker};
+use logseq_graph::domain::{PageVersion, PlanningKind, Priority, RootedSnapshot, TaskMarker};
+
+use super::TaskId;
 
 /// A single edit a caller asks [`super::TaskStore`] to apply to a task.
 pub enum Change {
@@ -16,6 +18,24 @@ pub enum Change {
 pub struct StatusUndo {
     pub(super) before: String,
     pub(super) after: RootedSnapshot,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SourceAssignment {
+    pub id: TaskId,
+    pub(super) undo_rebase: Option<(PageVersion, RootedSnapshot)>,
+}
+
+impl SourceAssignment {
+    pub fn rebase_undo(&self, undo: &mut StatusUndo) {
+        if let Some((before, after)) = &self.undo_rebase
+            && undo.after.version() == before
+            && undo.after.page() == after.page()
+            && undo.after.root().child_path() == after.root().child_path()
+        {
+            undo.after = after.clone();
+        }
+    }
 }
 
 #[derive(Debug)]

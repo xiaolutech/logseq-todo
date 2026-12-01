@@ -91,7 +91,7 @@ fn source_link_assigns_one_id_to_the_nested_task() {
         .find(|task| task.title == "Nested")
         .unwrap();
 
-    let (url, new_id) = store.source_link(&task).unwrap();
+    let (url, assignment) = store.source_link(&task).unwrap();
     let id = url.strip_prefix("logseq://graph/graph?block-id=").unwrap();
     assert_eq!(Uuid::parse_str(id).unwrap().get_version_num(), 4);
     assert_eq!(
@@ -102,7 +102,7 @@ fn source_link_assigns_one_id_to_the_nested_task() {
     );
     let tasks = store.list(date(1), false).unwrap();
     let fresh = tasks.iter().find(|task| task.title == "Nested").unwrap();
-    assert_eq!(new_id.as_ref(), Some(fresh.id()));
+    assert_eq!(&assignment.unwrap().id, fresh.id());
     assert_ne!(task.id(), fresh.id());
     assert_eq!(store.source_link(fresh).unwrap(), (url, None));
 }
