@@ -15,7 +15,7 @@ gpui-component = "0.10.0"
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["runtime_shaders"] }
 hex = "0.4"
 include_dir = "0.7.4"
-logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "c68ac8bd8af74d725c4fb552571ba11124de2c26" }
+logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "a836bc47e7d89b48d867b82790230104a8c6c502" }
 notify = "7"
 sha2 = "0.11.1"
 sys-locale = "0.3.2"
