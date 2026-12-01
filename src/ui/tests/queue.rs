@@ -64,15 +64,17 @@ fn jumping_from_a_deadline_task_saves_the_draft_and_leaves_it_editable(
     let (graph, view, window) = open_graph(cx, &format!("- DOING alpha\n{deadline}"));
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("e");
-    window.update(|window, cx| {
+    let original = window.update(|window, cx| {
         view.update(cx, |app, cx| {
             let editor = app.editor.as_ref().unwrap();
             let id = editor.task.clone();
+            assert_eq!(app.selected.as_ref(), Some(&id));
             editor.input.update(cx, |input, cx| {
                 input.set_value("draft title", window, cx);
             });
-            app.jump_to_source(id, cx);
-        });
+            app.jump_to_source(id.clone(), cx);
+            id
+        })
     });
     window.run_until_parked();
     let path = page_path(&graph);
@@ -82,6 +84,10 @@ fn jumping_from_a_deadline_task_saves_the_draft_and_leaves_it_editable(
     );
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
+            let id = app.tasks[0].id();
+            assert_ne!(id, &original);
+            assert_eq!(&app.editor.as_ref().unwrap().task, id);
+            assert_eq!(app.selected.as_ref(), Some(id));
             app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
         });
     });
