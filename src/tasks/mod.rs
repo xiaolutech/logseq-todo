@@ -9,7 +9,7 @@ mod store;
 mod task;
 mod view;
 
-pub use change::{Change, StatusUndo, TaskEditError};
+pub use change::{Change, SourceAssignment, StatusUndo, TaskEditError};
 pub use store::TaskStore;
 pub use task::{Tag, Task, TaskId, TaskSearch};
 pub use view::{View, deadline_soon, status_group};

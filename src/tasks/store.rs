@@ -15,7 +15,7 @@ use logseq_graph::engine::{Freshness, Graph, OpenOptions};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use uuid::Uuid;
 
-use super::change::{Change, StatusUndo, TaskEditError};
+use super::change::{Change, SourceAssignment, StatusUndo, TaskEditError};
 use super::task::{Task, TaskId, editable_facts, editable_parts, parent_title};
 use super::view::status_group;
 
@@ -104,7 +104,7 @@ impl TaskStore {
     }
 
     /// Resolve a Logseq URL and report the new task identity if this call assigned a block id.
-    pub fn source_link(&mut self, task: &Task) -> Result<(String, Option<TaskId>)> {
+    pub fn source_link(&mut self, task: &Task) -> Result<(String, Option<SourceAssignment>)> {
         let name = self
             .root
             .file_name()
@@ -142,13 +142,19 @@ impl TaskStore {
         let Ok(edited) = self.graph.upsert_block_property(selector, "id", &uuid) else {
             return Ok(page());
         };
+        let revision = edited.meta().revision();
         let edited = edited.into_value();
         let id = edited
             .durable_id()
             .context("The saved block does not have a UUID")?;
         Ok((
             format!("logseq://graph/{graph}?block-id={id}"),
-            Some(TaskId::durable(id)),
+            Some(SourceAssignment {
+                id: TaskId::durable(id),
+                undo_rebase: self
+                    .status_snapshot_at(edited.selector(), edited.page(), Some(revision))
+                    .map(|after| (snapshot.version().clone(), after)),
+            }),
         ))
     }
 
@@ -350,7 +356,20 @@ impl TaskStore {
         selector: &logseq_graph::domain::BlockSelector,
         page: &str,
     ) -> Option<RootedSnapshot> {
-        let version = self.graph.page_versions(page).ok()?.into_value()?;
+        self.status_snapshot_at(selector, page, None)
+    }
+
+    fn status_snapshot_at(
+        &mut self,
+        selector: &logseq_graph::domain::BlockSelector,
+        page: &str,
+        revision: Option<u64>,
+    ) -> Option<RootedSnapshot> {
+        let version = self.graph.page_versions(page).ok()?;
+        if revision.is_some_and(|expected| expected != version.meta().revision()) {
+            return None;
+        }
+        let version = version.into_value()?;
         let snapshot = self.graph.block_snapshot(selector).ok()?.into_value()?;
         (snapshot.version() == version.index()).then_some(snapshot)
     }

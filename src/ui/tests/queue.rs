@@ -55,6 +55,35 @@ fn jump_keeps_the_editor_and_queued_edit_on_the_new_id(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn status_undo_survives_a_jump_that_assigns_an_id(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            assert!(app.undo.is_some());
+            app.jump_to_source(app.tasks[0].id().clone(), cx);
+        });
+    });
+    window.run_until_parked();
+    let durable = ids_by_title(window, &view)["alpha"].clone();
+    let block_id = durable.as_ref().strip_prefix("id:").unwrap();
+    window.update(|_, cx| view.update(cx, |app, cx| app.undo_status(cx)));
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        format!("- DOING alpha\n  id:: {block_id}\n")
+    );
+    assert_eq!(ids_by_title(window, &view)["alpha"], durable);
+}
+
+#[gpui::test]
 fn back_to_back_edits_both_take_effect(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
