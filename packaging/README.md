@@ -1,11 +1,10 @@
 # Packaging
 
-`macos-app.sh` builds `Logseq Todo.app` from the release binary, signs it with a
-Developer ID certificate, and notarizes it. CI runs it in the macOS job.
+The [CI macOS job](../.github/workflows/ci.yml) builds `Logseq Todo.app` from the
+release binary, signs it with a Developer ID certificate, and notarizes it.
 
-Both steps are opt-in. A build without the repository secrets — a pull request
-from a fork, or a local run — is ad-hoc signed and not notarized, which is why
-CI still produces an artifact there.
+Both steps are opt-in. CI builds without signing secrets, such as pull requests
+from forks, still produce an ad-hoc-signed artifact and skip notarization.
 
 ## Repository secrets
 
