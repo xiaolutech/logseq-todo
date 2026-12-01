@@ -19,6 +19,7 @@ fn jump_shortcut_opens_the_selected_blocks_logseq_url(cx: &mut gpui::TestAppCont
 fn jump_keeps_the_editor_and_queued_edit_on_the_new_id(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
+    let executor = cx.executor();
     let (_graph, view, window) = open_graph(cx, "- DOING alpha\n");
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("e");
@@ -44,6 +45,9 @@ fn jump_keeps_the_editor_and_queued_edit_on_the_new_id(cx: &mut gpui::TestAppCon
     });
     let id = ids_by_title(window, &view)["alpha"].clone();
     let block_id = id.as_ref().strip_prefix("id:").unwrap();
+    assert_eq!(cx.opened_url(), None);
+    executor.advance_clock(std::time::Duration::from_millis(2500));
+    executor.run_until_parked();
     assert_eq!(
         cx.opened_url().as_deref(),
         Some(format!("logseq://graph/graph?block-id={block_id}").as_str())

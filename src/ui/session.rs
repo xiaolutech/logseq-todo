@@ -1,6 +1,6 @@
 //! The graph session: the store, its watcher and the single work queue that edits it.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use gpui::Context;
 use logseq_graph::engine::WriteError;
@@ -155,6 +155,7 @@ impl TodoApp {
 
     fn spawn_jump(&mut self, mut store: TaskStore, target: Task, cx: &mut Context<Self>) {
         let today = (self.clock)().date_naive();
+        let generation = self.graph_generation;
         let operation = cx.background_executor().spawn(async move {
             let result = store.source_link(&target).map(|(url, id)| {
                 let tasks = id.map(|id| store.list(today, false).map(|tasks| (id, tasks)));
@@ -169,6 +170,7 @@ impl TodoApp {
                 app.store = Some(store);
                 match result {
                     Ok((url, tasks)) => {
+                        let assigned_id = tasks.is_some();
                         match tasks {
                             Some(Ok((id, tasks))) => app.apply_jump(&target, &id, tasks, cx),
                             Some(Err(error)) => {
@@ -176,8 +178,24 @@ impl TodoApp {
                             }
                             None => {}
                         }
-                        if !matches!(app.pending.front(), Some(Command::Open(_))) {
-                            cx.open_url(&url);
+                        if generation == app.graph_generation {
+                            if assigned_id {
+                                // Logseq waits for the file to settle before indexing its new ID.
+                                let timer =
+                                    cx.background_executor().timer(Duration::from_millis(2500));
+                                cx.spawn(async move |this, cx| {
+                                    timer.await;
+                                    this.update(cx, |app, cx| {
+                                        if generation == app.graph_generation {
+                                            cx.open_url(&url);
+                                        }
+                                    })
+                                    .ok();
+                                })
+                                .detach();
+                            } else {
+                                cx.open_url(&url);
+                            }
                         }
                     }
                     Err(error) => app.error = Some(app.locale.error("error-open-logseq", error)),
