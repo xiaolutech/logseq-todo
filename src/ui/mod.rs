@@ -3,6 +3,7 @@
 mod activity;
 mod appearance;
 mod command;
+mod day;
 mod editor;
 mod motion;
 mod session;
@@ -11,7 +12,7 @@ mod watch;
 
 use std::{collections::VecDeque, path::PathBuf};
 
-use chrono::{Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate};
 use gpui::{
     Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, PathPromptOptions,
     Window, px,
@@ -35,6 +36,9 @@ pub struct TodoApp {
     tasks: Vec<Task>,
     view: View,
     today: NaiveDate,
+    clock: Box<dyn Fn() -> DateTime<Local>>,
+    _day_timer: gpui::Task<()>,
+    _day_activation: gpui::Subscription,
     pending: VecDeque<Command>,
     in_flight: bool,
     error: Option<String>,
@@ -59,8 +63,18 @@ pub struct TodoApp {
 
 impl TodoApp {
     pub fn new(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_clock(locale, Local::now, window, cx)
+    }
+
+    fn with_clock(
+        locale: Locale,
+        clock: impl Fn() -> DateTime<Local> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let (_day_timer, _day_activation) = day::observe(window, cx);
         Self {
             locale,
             store: None,
@@ -68,7 +82,10 @@ impl TodoApp {
             graph_generation: 0,
             tasks: Vec::new(),
             view: View::Today,
-            today: Local::now().date_naive(),
+            today: clock().date_naive(),
+            clock: Box::new(clock),
+            _day_timer,
+            _day_activation,
             pending: VecDeque::new(),
             in_flight: false,
             error: None,

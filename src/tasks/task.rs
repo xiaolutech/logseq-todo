@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
 use logseq_graph::document::{PageDocument, PageFacts};
 use logseq_graph::domain::{BlockView, PlanningKind, Priority, QueryBlock, TaskMarker};
@@ -44,7 +46,7 @@ pub struct Task {
     id: TaskId,
     pub(super) block: QueryBlock,
     pub(super) journal_date: Option<NaiveDate>,
-    pub(super) ancestors: Vec<String>,
+    pub(super) ancestors: Arc<[String]>,
     logbook_time: Option<i64>,
     pub title: String,
     pub status: TaskMarker,
@@ -141,7 +143,7 @@ impl Task {
             id,
             block,
             journal_date: None,
-            ancestors: Vec::new(),
+            ancestors: Arc::default(),
             logbook_time,
             title,
             status,

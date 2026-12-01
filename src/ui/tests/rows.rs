@@ -132,7 +132,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
 
     let tasks = window.update(|_, cx| view.read(cx).tasks.clone());
     window.update(|_, cx| {
-        view.update(cx, |app, cx| app.apply_external(tasks, today, cx));
+        view.update(cx, |app, cx| app.apply_external(tasks, cx));
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
         view.clone().into_any_element()

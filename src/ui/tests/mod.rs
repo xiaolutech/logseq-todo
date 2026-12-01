@@ -1,8 +1,11 @@
 //! App-level tests: the work queue, the editor lifecycle and the rows a view shows.
 
 mod editor;
+mod performance;
 mod queue;
+mod rollover;
 mod rows;
+mod watcher;
 
 use std::collections::HashMap;
 
@@ -91,7 +94,7 @@ fn refresh(
         view.update(cx, |app, cx| {
             let today = app.today;
             let tasks = app.store.as_mut().unwrap().list(today, true).unwrap();
-            app.apply_external(tasks, today, cx);
+            app.apply_external(tasks, cx);
         });
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
