@@ -13,19 +13,8 @@ use super::widgets::{button, glyph};
 use super::{MACOS_TITLEBAR, TITLEBAR_HEIGHT};
 
 impl TodoApp {
-    pub(super) fn heading(
-        &self,
-        total: usize,
-        completed: usize,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn heading(&self, total: usize, p: Palette, cx: &Context<Self>) -> Div {
         let lang = self.locale;
-        let error = self
-            .external_draft
-            .as_ref()
-            .map(|_| lang.text("error-stale-task"))
-            .or_else(|| self.error.clone());
         div()
             .pt(px(67.)
                 - if MACOS_TITLEBAR {
@@ -33,7 +22,6 @@ impl TodoApp {
                 } else {
                     px(0.)
                 })
-            .pb_8()
             .flex()
             .flex_col()
             .gap_1()
@@ -60,6 +48,26 @@ impl TodoApp {
             .when(self.store.is_some(), |el| {
                 el.child(self.filter_controls(cx))
             })
+    }
+
+    pub(super) fn heading_notices(
+        &self,
+        total: usize,
+        completed: usize,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let lang = self.locale;
+        let error = self
+            .external_draft
+            .as_ref()
+            .map(|_| lang.text("error-stale-task"))
+            .or_else(|| self.error.clone());
+        div()
+            .pb_8()
+            .flex()
+            .flex_col()
+            .gap_1()
             .when(self.busy(), |el| {
                 el.child(
                     div()

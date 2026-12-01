@@ -89,6 +89,42 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
 }
 
 #[gpui::test]
+fn search_stays_keyboard_accessible_when_task_rows_scroll(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let source: String = (0..100)
+        .map(|index| format!("- DOING Journal {index}\n"))
+        .collect();
+    let (_tmp, view, window) = open_graph(cx, &source);
+    let scroll = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| view.read(cx).list.scroll_to_end());
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone().into_element()
+        });
+        window.update(|_, cx| {
+            assert!(view.read(cx).list.logical_scroll_top().item_ix > 0);
+        });
+    };
+
+    window.simulate_keystrokes("/ j");
+    scroll(window);
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert!(app.filters.input.read(cx).value().is_empty());
+    });
+    window.simulate_keystrokes("escape");
+    scroll(window);
+    window.simulate_keystrokes("/");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert!(app.list.logical_scroll_top().item_ix > 0);
+    });
+}
+
+#[gpui::test]
 fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{ListOffset, point, px, size};
 

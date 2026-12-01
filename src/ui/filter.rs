@@ -70,7 +70,6 @@ impl TodoApp {
     }
 
     pub(super) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.list.scroll_to_reveal_item(0);
         self.filters
             .input
             .read(cx)
