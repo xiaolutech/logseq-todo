@@ -3,6 +3,54 @@
 use super::*;
 
 #[gpui::test]
+fn jump_shortcut_opens_the_selected_blocks_logseq_url(cx: &mut gpui::TestAppContext) {
+    let (_graph, _view, window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j");
+    window.simulate_keystrokes("j");
+    window.simulate_keystrokes("o");
+    window.run_until_parked();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("logseq://graph/graph?block-id=62222222-2222-2222-2222-222222222222")
+    );
+}
+
+#[gpui::test]
+fn jump_keeps_the_editor_and_queued_edit_on_the_new_id(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (_graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    window.simulate_keystrokes("j");
+    window.simulate_keystrokes("e");
+    let original = window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let id = app.editor.as_ref().unwrap().task.clone();
+            app.jump_to_source(id.clone(), cx);
+            app.queue_edit(id.clone(), Change::Status(TaskMarker::Todo), cx);
+            id
+        })
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let task = &app.tasks[0];
+        assert_ne!(task.id(), &original);
+        assert_eq!(
+            app.editor.as_ref().map(|editor| &editor.task),
+            Some(task.id())
+        );
+        assert_eq!(app.selected.as_ref(), Some(task.id()));
+        assert_eq!(task.status, TaskMarker::Todo);
+    });
+    let id = ids_by_title(window, &view)["alpha"].clone();
+    let block_id = id.as_ref().strip_prefix("id:").unwrap();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some(format!("logseq://graph/graph?block-id={block_id}").as_str())
+    );
+}
+
+#[gpui::test]
 fn back_to_back_edits_both_take_effect(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 

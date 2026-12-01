@@ -6,7 +6,7 @@ use std::{
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
 use logseq_graph::document::{PageDocument, PageFacts, PropertyRules};
 use logseq_graph::domain::{
-    PlanningKind, Priority, PropertyValue, QueryBlock, TaskMarker, page_name_key,
+    BlockId, PlanningKind, Priority, PropertyValue, QueryBlock, TaskMarker, page_name_key,
 };
 use sha2::{Digest, Sha256};
 
@@ -23,7 +23,7 @@ pub struct TaskId(String);
 impl TaskId {
     fn of(block: &QueryBlock) -> Self {
         if let Some(id) = block.selector().durable_id() {
-            return Self(format!("id:{id}"));
+            return Self::durable(id);
         }
         let mut hash = Sha256::new();
         hash.update((u64::from(block.preorder()) + 1).to_be_bytes());
@@ -31,6 +31,10 @@ impl TaskId {
         hash.update([0]);
         hash.update(block.text().as_bytes());
         Self(format!("block:{}", hex::encode(hash.finalize())))
+    }
+
+    pub(super) fn durable(id: &BlockId) -> Self {
+        Self(format!("id:{id}"))
     }
 }
 

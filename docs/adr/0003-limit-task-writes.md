@@ -11,6 +11,8 @@ The companion app needs quick edits without owning task placement or rewriting M
 
 Use logseq-graph's conflict-checked task write API for completion, status, priority, and planning date changes, and its versioned page commit API for text changes. Task and subtask creation remain in Logseq.
 
+An explicit jump to Logseq may assign a UUID to the existing task block using logseq-graph's conflict-checked property API. Existing IDs are not rewritten. If the block cannot be linked directly, open its page instead.
+
 ## Consequences
 
 Scheduled and deadline fields can be cleared independently. Changing a date preserves the existing time range and repeater. Conflicting writes are reported instead of silently overwriting external changes.

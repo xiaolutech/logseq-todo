@@ -52,6 +52,16 @@ impl TodoApp {
                     self.in_flight = true;
                     self.spawn_edit(store, target, change, cx);
                 }
+                Command::Jump(id) => {
+                    let Some(index) = self.task_index(&id) else {
+                        continue;
+                    };
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    self.in_flight = true;
+                    self.spawn_jump(store, self.tasks[index].clone(), cx);
+                }
                 Command::Refresh(changes) => {
                     let Some(store) = self.store.take() else {
                         continue;
@@ -135,6 +145,79 @@ impl TodoApp {
         if self.enqueue(Command::Edit { id, change }, cx) {
             self.error = None;
         }
+    }
+
+    pub(super) fn jump_to_source(&mut self, id: TaskId, cx: &mut Context<Self>) {
+        if self.enqueue(Command::Jump(id), cx) {
+            self.error = None;
+        }
+    }
+
+    fn spawn_jump(&mut self, mut store: TaskStore, target: Task, cx: &mut Context<Self>) {
+        let today = (self.clock)().date_naive();
+        let operation = cx.background_executor().spawn(async move {
+            let result = store.source_link(&target).map(|(url, id)| {
+                let tasks = id.map(|id| store.list(today, false).map(|tasks| (id, tasks)));
+                (url, tasks)
+            });
+            (store, target, result)
+        });
+        cx.spawn(async move |this, cx| {
+            let (store, target, result) = operation.await;
+            this.update(cx, |app, cx| {
+                app.in_flight = false;
+                app.store = Some(store);
+                match result {
+                    Ok((url, tasks)) => {
+                        match tasks {
+                            Some(Ok((id, tasks))) => app.apply_jump(&target, &id, tasks, cx),
+                            Some(Err(error)) => {
+                                app.error = Some(app.locale.error("error-refresh", error));
+                            }
+                            None => {}
+                        }
+                        if !matches!(app.pending.front(), Some(Command::Open(_))) {
+                            cx.open_url(&url);
+                        }
+                    }
+                    Err(error) => app.error = Some(app.locale.error("error-open-logseq", error)),
+                }
+                app.pump(cx);
+                app.refresh_day(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_jump(&mut self, target: &Task, id: &TaskId, tasks: Vec<Task>, cx: &mut Context<Self>) {
+        if let Some(after) = tasks.iter().find(|task| task.id() == id) {
+            let old_id = target.id();
+            if let Err(error) = self.activity.record(target, after) {
+                self.error = Some(self.locale.error("error-record-activity", error));
+            }
+            if self.selected.as_ref() == Some(old_id) {
+                self.selected = Some(id.clone());
+            }
+            if let Some(editor) = self.editor.as_mut().filter(|editor| &editor.task == old_id) {
+                editor.task = id.clone();
+            }
+            for command in &mut self.pending {
+                match command {
+                    Command::Edit { id: queued, .. } | Command::Jump(queued)
+                        if queued == old_id =>
+                    {
+                        *queued = id.clone();
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(index) = self.task_index(old_id) {
+                self.tasks[index] = after.clone();
+            }
+        }
+        self.apply_external(tasks, cx);
     }
 
     /// Queues a reload after the file watcher reported external changes.
@@ -245,6 +328,15 @@ impl TodoApp {
         self.sync_dates = true;
         let after = tasks.iter().find(|task| target.same_position(task));
         let edited_id = after.map(|task| task.id().clone());
+        if let Some(id) = edited_id.as_ref().filter(|id| *id != target.id()) {
+            for command in &mut self.pending {
+                if let Command::Jump(queued) = command
+                    && queued == target.id()
+                {
+                    *queued = id.clone();
+                }
+            }
+        }
         if let Some((before, undo)) = edited
             && let Some(after) = after
         {

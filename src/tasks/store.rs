@@ -12,9 +12,11 @@ use logseq_graph::domain::{
     RootedSnapshot, TaskEdit, TaskMarker,
 };
 use logseq_graph::engine::{Freshness, Graph, OpenOptions};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use uuid::Uuid;
 
 use super::change::{Change, StatusUndo, TaskEditError};
-use super::task::{Task, editable_facts, editable_parts, parent_title};
+use super::task::{Task, TaskId, editable_facts, editable_parts, parent_title};
 use super::view::status_group;
 
 fn reopen_marker(root: &Path) -> TaskMarker {
@@ -31,6 +33,15 @@ fn reopen_marker(root: &Path) -> TaskMarker {
     } else {
         TaskMarker::Todo
     }
+}
+
+fn encode_component(value: &str) -> impl std::fmt::Display {
+    const RESERVED: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    utf8_percent_encode(value, RESERVED)
 }
 
 pub struct TaskStore {
@@ -77,6 +88,55 @@ impl TaskStore {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Resolve a Logseq URL and report the new task identity if this call assigned a block id.
+    pub fn source_link(&mut self, task: &Task) -> Result<(String, Option<TaskId>)> {
+        let name = self
+            .root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("Graph folder has no valid name")?;
+        let graph = encode_component(name);
+        let page = || {
+            (
+                format!(
+                    "logseq://graph/{graph}?page={}",
+                    encode_component(task.page())
+                ),
+                None,
+            )
+        };
+        let selector = task.block.selector();
+        let Ok(snapshot) = self.graph.block_snapshot(selector) else {
+            return Ok(page());
+        };
+        let Some(snapshot) = snapshot.into_value() else {
+            return Ok(page());
+        };
+        if let Some(id) = selector.durable_id() {
+            return Ok((format!("logseq://graph/{graph}?block-id={id}"), None));
+        }
+        if snapshot
+            .root()
+            .properties()
+            .iter()
+            .any(|property| property.normalized_key() == "id")
+        {
+            return Ok(page());
+        }
+        let uuid = Uuid::new_v4().to_string();
+        let Ok(edited) = self.graph.upsert_block_property(selector, "id", &uuid) else {
+            return Ok(page());
+        };
+        let edited = edited.into_value();
+        let id = edited
+            .durable_id()
+            .context("The saved block does not have a UUID")?;
+        Ok((
+            format!("logseq://graph/{graph}?block-id={id}"),
+            Some(TaskId::durable(id)),
+        ))
     }
 
     pub fn list(&mut self, today: NaiveDate, refresh: bool) -> Result<Vec<Task>> {

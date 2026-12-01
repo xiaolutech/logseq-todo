@@ -227,7 +227,7 @@ impl TodoApp {
                     self.switch_view(view, window, cx);
                 }
             }
-            key @ ("j" | "k" | "e" | "x" | "w") => {
+            key @ ("j" | "k" | "e" | "x" | "w" | "o") => {
                 let rows = self
                     .entries
                     .iter()
@@ -257,6 +257,7 @@ impl TodoApp {
                         cx.notify();
                     }
                     "e" => self.show_editor(index, window, cx),
+                    "o" => self.jump_to_source(self.tasks[index].id().clone(), cx),
                     "x" => self.update_graph(Some((index, Change::Complete)), cx),
                     "w" => {
                         if let Some(next) = work_status(self.tasks[index].status) {
