@@ -50,7 +50,7 @@ if [[ -n $identity && -n ${APPLE_CERTIFICATE:-} && -n ${APPLE_CERTIFICATE_PASSWO
   security set-keychain-settings "$keychain"
   security unlock-keychain -p "$APPLE_CERTIFICATE_PASSWORD" "$keychain"
   certificate=$(mktemp)
-  printf '%s' "$APPLE_CERTIFICATE" | openssl base64 -d -A -out "$certificate"
+  printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
   security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
   rm -f "$certificate"
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_CERTIFICATE_PASSWORD" "$keychain"
@@ -88,7 +88,7 @@ if [[ ${NOTARIZE:-false} == true ]]; then
   echo "Notarizing with Apple"
   submission="$out_dir/submission.zip"
   key=$(mktemp)
-  printf '%s' "$APPLE_NOTARY_KEY_P8" | openssl base64 -d -A -out "$key"
+  printf '%s' "$APPLE_NOTARY_KEY_P8" | base64 --decode > "$key"
   notary=(--key "$key" --key-id "$APPLE_NOTARY_KEY_ID")
   if [[ -n ${APPLE_NOTARY_ISSUER_ID:-} ]]; then
     notary+=(--issuer "$APPLE_NOTARY_ISSUER_ID")
