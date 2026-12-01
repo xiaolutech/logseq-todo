@@ -1,0 +1,18 @@
+[package]
+name = "logseq-todo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+directories = "6"
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+# GPUI 0.2.2 pulls in xattr 0.2, which still needs ENOATTR on Linux.
+libc = "=0.2.188"
+logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "0ceccc80b467470c97d3425b5171dd1310e7cb03" }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
