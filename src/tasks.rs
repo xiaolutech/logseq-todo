@@ -134,6 +134,31 @@ pub enum Change {
     Text(String),
 }
 
+#[derive(Debug)]
+pub enum TaskEditError {
+    Repeating,
+    InvalidTitle,
+    Stale,
+    Metadata,
+}
+
+impl std::fmt::Display for TaskEditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Repeating => {
+                "This version can't complete repeating tasks yet. No changes were made."
+            }
+            Self::InvalidTitle => "Enter one non-empty line of task text.",
+            Self::Stale => {
+                "This task changed in Logseq. Refresh the graph before editing it again."
+            }
+            Self::Metadata => "Change priority or dates in Logseq, not in the task text editor.",
+        })
+    }
+}
+
+impl std::error::Error for TaskEditError {}
+
 pub struct TaskStore {
     graph: Graph,
     root: PathBuf,
@@ -199,11 +224,7 @@ impl TaskStore {
         };
         match self.graph.edit_task(task.block.selector(), edit) {
             Ok(_) => Ok(()),
-            Err(WriteError::Edit(EditError::RepeatingTask)) => {
-                anyhow::bail!(
-                    "This version can't complete repeating tasks yet. No changes were made."
-                )
-            }
+            Err(WriteError::Edit(EditError::RepeatingTask)) => Err(TaskEditError::Repeating.into()),
             Err(err) => Err(err.into()),
         }
     }
@@ -212,34 +233,37 @@ impl TaskStore {
         let title = title.trim();
         ensure!(
             !title.is_empty() && !title.contains(['\r', '\n']),
-            "Enter one non-empty line of task text."
+            TaskEditError::InvalidTitle
         );
         if title == task.title_text() {
             return Ok(());
         }
-        let stale = "This task changed in Logseq. Refresh the graph before editing it again.";
+        let stale = TaskEditError::Stale;
         let current = self
             .graph
             .reads(Freshness::LastScan)
             .block(task.block.selector())?
             .into_value()
-            .context(stale)?;
-        ensure!(current.text() == task.block.text(), "{stale}");
+            .context(TaskEditError::Stale)?;
+        ensure!(current.text() == task.block.text(), stale);
         let versions = self
             .graph
             .page_versions(task.page())?
             .into_value()
-            .context(stale)?;
+            .context(TaskEditError::Stale)?;
         let snapshot = self
             .graph
             .block_snapshot(task.block.selector())?
             .into_value()
-            .context(stale)?;
-        ensure!(snapshot.version() == versions.index(), "{stale}");
+            .context(TaskEditError::Stale)?;
+        ensure!(snapshot.version() == versions.index(), TaskEditError::Stale);
         let before = snapshot.root().text();
-        ensure!(TaskMarker::leading(before) == Some(task.status), "{stale}");
+        ensure!(
+            TaskMarker::leading(before) == Some(task.status),
+            TaskEditError::Stale
+        );
         let (prefix, old_title, tail) = title_parts(before, task.status);
-        ensure!(old_title == task.title_text(), "{stale}");
+        ensure!(old_title == task.title_text(), TaskEditError::Stale);
         let separator = if prefix.ends_with(char::is_whitespace) {
             ""
         } else {
@@ -258,7 +282,7 @@ impl TaskStore {
             .context("Couldn't read the edited task text.")?;
         ensure!(
             old.priority() == new.priority() && old.timestamps() == new.timestamps(),
-            "Change priority or dates in Logseq, not in the task text editor."
+            TaskEditError::Metadata
         );
         self.graph.commit_page(&PageCommit::new(
             snapshot.page(),

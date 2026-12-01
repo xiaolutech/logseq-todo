@@ -9,6 +9,8 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use logseq_todo::tasks::{Change, Task, TaskStore, View, status_group};
 
+use crate::locale::Locale;
+
 const INK: u32 = 0x272522;
 const MUTED: u32 = 0x6c6660;
 const LINE: u32 = 0xede8e3;
@@ -28,6 +30,15 @@ const STATUS_ORDER: [TaskMarker; 8] = [
     TaskMarker::Canceled,
 ];
 
+fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
+    STATUS_ORDER
+        .into_iter()
+        .map(View::Status)
+        .map(|view| (view, count(view)))
+        .filter(|&(_, count)| count > 0)
+        .collect()
+}
+
 struct TextEditor {
     task: usize,
     input: Entity<InputState>,
@@ -35,6 +46,7 @@ struct TextEditor {
 }
 
 pub struct TodoApp {
+    locale: Locale,
     store: Option<TaskStore>,
     root: Option<PathBuf>,
     tasks: Vec<Task>,
@@ -47,8 +59,9 @@ pub struct TodoApp {
 }
 
 impl TodoApp {
-    pub fn new() -> Self {
+    pub fn new(locale: Locale) -> Self {
         Self {
+            locale,
             store: None,
             root: None,
             tasks: Vec::new(),
@@ -87,7 +100,13 @@ impl TodoApp {
                         app.view = View::Today;
                         app.today = today;
                     }
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => {
+                        app.error = Some(app.locale.error(
+                            "Could not open graph",
+                            "无法打开图谱",
+                            error,
+                        ));
+                    }
                 }
                 cx.notify();
             })
@@ -105,7 +124,7 @@ impl TodoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open graph".into()),
+            prompt: Some(self.locale.tr("Open graph", "打开图谱").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = picker.await;
@@ -116,8 +135,10 @@ impl TodoApp {
                     }
                 }
                 Ok(Err(error)) => {
-                    app.error = Some(format!(
-                        "Could not open the folder picker: {error}. You can pass the graph folder on the command line."
+                    app.error = Some(app.locale.error(
+                        "Could not open the folder picker. You can pass the graph folder on the command line",
+                        "无法打开文件夹选择器。你可以通过命令行指定图谱文件夹",
+                        error,
                     ));
                     cx.notify();
                 }
@@ -151,14 +172,21 @@ impl TodoApp {
             this.update(cx, |app, cx| {
                 app.busy = false;
                 app.store = Some(store);
-                app.error = edit_error.as_ref().map(|error| format!("{error:#}"));
+                app.error = edit_error
+                    .as_ref()
+                    .map(|error| app.locale.edit_error(error));
                 match tasks {
                     Ok(tasks) => {
                         app.today = today;
                         app.tasks = tasks;
+                        if matches!(app.view, View::Status(_)) && app.view_count(app.view) == 0 {
+                            app.view = View::Today;
+                        }
                     }
                     Err(error) => {
-                        let refresh = format!("Could not refresh tasks: {error:#}");
+                        let refresh =
+                            app.locale
+                                .error("Could not refresh tasks", "无法刷新任务", error);
                         app.error = Some(match app.error.take() {
                             Some(edit_error) => format!("{edit_error} {refresh}"),
                             None => refresh,
@@ -210,7 +238,14 @@ impl TodoApp {
         };
         let text = editor.input.read(cx).value();
         if text.trim().is_empty() {
-            self.error = Some("Enter one non-empty line of task text.".into());
+            self.error = Some(
+                self.locale
+                    .tr(
+                        "Enter one non-empty line of task text.",
+                        "请输入一行非空的任务内容。",
+                    )
+                    .into(),
+            );
             cx.notify();
             return;
         }
@@ -223,12 +258,35 @@ impl TodoApp {
         cx.notify();
     }
 
-    fn nav(&self, view: View, cx: &mut Context<Self>) -> Stateful<Div> {
-        let count = self
-            .tasks
+    fn view_count(&self, view: View) -> usize {
+        self.tasks
             .iter()
             .filter(|task| view.includes(task, self.today))
-            .count();
+            .count()
+    }
+
+    fn switch_language(&mut self, cx: &mut Context<Self>) {
+        self.locale = self.locale.other();
+        gpui_component::set_locale(self.locale.code());
+        self.error = self.locale.save().err().map(|error| {
+            self.locale.error(
+                "Could not save language preference",
+                "无法保存语言设置",
+                error,
+            )
+        });
+        cx.notify();
+    }
+
+    fn task_title<'a>(&self, task: &'a Task) -> &'a str {
+        if task.title_text().is_empty() {
+            self.locale.tr("Untitled task", "未命名任务")
+        } else {
+            &task.title
+        }
+    }
+
+    fn nav(&self, view: View, count: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = self.view == view;
         let (icon, tone) = match view {
             View::Today => ("◉", ACCENT),
@@ -256,7 +314,7 @@ impl TodoApp {
                 cx.notify();
             }))
             .child(div().w_5().text_center().text_color(rgb(tone)).child(icon))
-            .child(div().flex_1().child(view.label()))
+            .child(div().flex_1().child(self.locale.view(view)))
             .child(
                 div()
                     .text_xs()
@@ -266,6 +324,8 @@ impl TodoApp {
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        let status_views = populated_statuses(|view| self.view_count(view));
         div()
             .w(px(228.))
             .flex_shrink_0()
@@ -304,7 +364,7 @@ impl TodoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(MUTED))
-                                    .child("Graph workspace"),
+                                    .child(lang.tr("Graph workspace", "图谱工作区")),
                             ),
                     ),
             )
@@ -319,15 +379,23 @@ impl TodoApp {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(section_label("PLANNING"))
+                            .child(section_label(lang.tr("PLANNING", "计划")))
                             .children(
                                 [View::Today, View::Overdue, View::Upcoming]
-                                    .map(|view| self.nav(view, cx)),
+                                    .map(|view| self.nav(view, self.view_count(view), cx)),
                             )
-                            .child(div().mt_4().child(section_label("BY STATUS")))
-                            .children(
-                                STATUS_ORDER.map(|marker| self.nav(View::Status(marker), cx)),
-                            ),
+                            .when(!status_views.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .mt_4()
+                                        .child(section_label(lang.tr("BY STATUS", "按状态"))),
+                                )
+                                .children(
+                                    status_views
+                                        .into_iter()
+                                        .map(|(view, count)| self.nav(view, count, cx)),
+                                )
+                            }),
                     ),
             )
             .child(
@@ -340,7 +408,7 @@ impl TodoApp {
                     .gap_2()
                     .child(div().text_sm().truncate().text_color(rgb(MUTED)).child(
                         self.root.as_ref().map_or_else(
-                            || "No graph selected".to_owned(),
+                            || lang.tr("No graph selected", "未选择图谱").to_owned(),
                             |root| {
                                 root.file_name()
                                     .unwrap_or(root.as_os_str())
@@ -350,8 +418,15 @@ impl TodoApp {
                         ),
                     ))
                     .child(
-                        button("open-graph", "Open graph…")
+                        button("open-graph", lang.tr("Open graph…", "打开图谱…"))
                             .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
+                    )
+                    .child(
+                        button(
+                            "switch-language",
+                            lang.tr("语言：简体中文", "Language: English"),
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| app.switch_language(cx))),
                     ),
             )
     }
@@ -409,7 +484,7 @@ impl TodoApp {
                             .child(
                                 chip(
                                     "status",
-                                    status_group(task.status).as_str(),
+                                    self.locale.status(task.status),
                                     status_color(task.status),
                                     RAIL,
                                 )
@@ -444,14 +519,18 @@ impl TodoApp {
                             .into_iter()
                             .filter_map(|kind| {
                                 let date = task.date(kind)?;
-                                let prefix = match kind {
-                                    PlanningKind::Scheduled => "S",
-                                    PlanningKind::Deadline => "D",
+                                let (id, prefix) = match kind {
+                                    PlanningKind::Scheduled => {
+                                        ("scheduled", self.locale.tr("S", "计划"))
+                                    }
+                                    PlanningKind::Deadline => {
+                                        ("deadline", self.locale.tr("D", "截止"))
+                                    }
                                 };
                                 let overdue = task.is_active() && date < self.today;
                                 Some(chip(
-                                    prefix,
-                                    format!("{prefix} {}", date.format("%b %-d")),
+                                    id,
+                                    format!("{prefix} {}", self.locale.date(date, false)),
                                     if overdue { ACCENT } else { MUTED },
                                     if overdue { TINT } else { RAIL },
                                 ))
@@ -480,11 +559,11 @@ impl TodoApp {
                 }))
                 .child(div().flex_1().min_w_0().child(Input::new(&editor.input)))
                 .child(
-                    button("save-text", "Save")
+                    button("save-text", self.locale.tr("Save", "保存"))
                         .on_click(cx.listener(|app, _, _, cx| app.save_text(cx))),
                 )
                 .child(
-                    button("cancel-text", "Cancel")
+                    button("cancel-text", self.locale.tr("Cancel", "取消"))
                         .on_click(cx.listener(|app, _, _, cx| app.cancel_text(cx))),
                 );
         }
@@ -501,7 +580,7 @@ impl TodoApp {
                         app.show_text_editor(index, window, cx)
                     }))
             })
-            .child(task.title.clone())
+            .child(self.task_title(task).to_owned())
     }
 
     fn status_picker(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -525,14 +604,16 @@ impl TodoApp {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Change status"),
+                            .child(self.locale.tr("Change status", "更改状态")),
                     )
-                    .child(button("close-status-picker", "Close").on_click(cx.listener(
-                        |app, _, _, cx| {
-                            app.status_task = None;
-                            cx.notify();
-                        },
-                    ))),
+                    .child(
+                        button("close-status-picker", self.locale.tr("Close", "关闭")).on_click(
+                            cx.listener(|app, _, _, cx| {
+                                app.status_task = None;
+                                cx.notify();
+                            }),
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -540,7 +621,7 @@ impl TodoApp {
                     .mb_5()
                     .text_sm()
                     .text_color(rgb(MUTED))
-                    .child(task.title.clone()),
+                    .child(self.task_title(task).to_owned()),
             )
             .child(
                 div()
@@ -550,7 +631,7 @@ impl TodoApp {
                     .children(STATUS_ORDER.map(|marker| {
                         chip(
                             marker.as_str(),
-                            marker.as_str(),
+                            self.locale.status(marker),
                             status_color(marker),
                             if status_group(task.status) == marker {
                                 TINT
@@ -571,6 +652,7 @@ impl TodoApp {
 impl Render for TodoApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.view;
+        let lang = self.locale;
         let matching: Vec<_> = self
             .tasks
             .iter()
@@ -578,10 +660,22 @@ impl Render for TodoApp {
             .filter_map(|(index, task)| view.includes(task, self.today).then_some(index))
             .collect();
         let summary = match view {
-            View::Today => self.today.format("%A, %B %-d").to_string(),
-            View::Overdue => "Past scheduled dates and deadlines".into(),
-            View::Upcoming => "Future scheduled dates and deadlines".into(),
-            View::Status(_) => "Tasks with this Logseq status".into(),
+            View::Today => lang.date(self.today, true),
+            View::Overdue => lang
+                .tr(
+                    "Past scheduled dates and deadlines",
+                    "已过计划日期或截止日期的任务",
+                )
+                .into(),
+            View::Upcoming => lang
+                .tr(
+                    "Future scheduled dates and deadlines",
+                    "计划日期或截止日期在未来的任务",
+                )
+                .into(),
+            View::Status(_) => lang
+                .tr("Tasks with this Logseq status", "处于此 Logseq 状态的任务")
+                .into(),
         };
         let heading = div()
             .flex()
@@ -598,7 +692,7 @@ impl Render for TodoApp {
                         div()
                             .text_3xl()
                             .font_weight(FontWeight::BOLD)
-                            .child(view.label()),
+                            .child(lang.view(view)),
                     )
                     .child(div().text_sm().text_color(rgb(MUTED)).child(summary)),
             )
@@ -608,11 +702,16 @@ impl Render for TodoApp {
                     .items_center()
                     .gap_2()
                     .when(self.busy, |el| {
-                        el.child(div().text_xs().text_color(rgb(MUTED)).child("Working…"))
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(lang.tr("Working…", "处理中…")),
+                        )
                     })
                     .when(self.root.is_some(), |el| {
                         el.child(
-                            button("refresh", "Refresh")
+                            button("refresh", lang.tr("Refresh", "刷新"))
                                 .on_click(cx.listener(|app, _, _, cx| app.update_graph(None, cx))),
                         )
                     }),
@@ -641,20 +740,29 @@ impl Render for TodoApp {
             })
             .when(self.root.is_none(), |el| {
                 el.child(empty(
-                    "Open a Logseq graph",
-                    "Choose your graph folder to see and manage its tasks.",
+                    lang.tr("Open a Logseq graph", "打开 Logseq 图谱"),
+                    lang.tr(
+                        "Choose your graph folder to see and manage its tasks.",
+                        "选择图谱文件夹以查看和管理任务。",
+                    ),
                 ))
                 .child(
                     div().mt_4().child(
-                        button("open-first", "Choose graph folder…")
-                            .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
+                        button(
+                            "open-first",
+                            lang.tr("Choose graph folder…", "选择图谱文件夹…"),
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
                     ),
                 )
             })
             .when(self.root.is_some() && matching.is_empty(), |el| {
                 el.child(empty(
-                    "Nothing here yet",
-                    "Tasks that match this view will appear here.",
+                    lang.tr("Nothing here yet", "暂无任务"),
+                    lang.tr(
+                        "Tasks that match this view will appear here.",
+                        "符合当前视图条件的任务将显示在这里。",
+                    ),
                 ))
             })
             .when(!matching.is_empty(), |el| {
@@ -672,10 +780,7 @@ impl Render for TodoApp {
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(MUTED))
-                                .child(format!(
-                                    "{total} {}",
-                                    if total == 1 { "TASK" } else { "TASKS" }
-                                )),
+                                .child(lang.count(total)),
                         )
                         .child(div().flex_1().h(px(1.)).bg(rgb(LINE))),
                 )
@@ -784,5 +889,25 @@ fn status_color(status: TaskMarker) -> u32 {
         TaskMarker::Done => 0x44765f,
         TaskMarker::Wait | TaskMarker::Waiting => 0x985017,
         _ => MUTED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_omits_zero_count_statuses() {
+        let todo = View::Status(TaskMarker::Todo);
+        let canceled = View::Status(TaskMarker::Canceled);
+        assert_eq!(
+            populated_statuses(|view| match view {
+                view if view == todo => 3,
+                view if view == canceled => 1,
+                _ => 0,
+            }),
+            [(todo, 3), (canceled, 1)]
+        );
+        assert!(populated_statuses(|_| 0).is_empty());
     }
 }

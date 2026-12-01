@@ -1,3 +1,4 @@
+mod locale;
 mod ui;
 
 use std::path::PathBuf;
@@ -13,7 +14,9 @@ fn main() {
         .map(PathBuf::from);
 
     Application::new().run(move |cx: &mut App| {
+        let locale = locale::Locale::load();
         gpui_component::init(cx);
+        gpui_component::set_locale(locale.code());
         let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
@@ -33,7 +36,7 @@ fn main() {
             },
             |window, cx| {
                 let view = cx.new(|cx| {
-                    let mut app = ui::TodoApp::new();
+                    let mut app = ui::TodoApp::new(locale);
                     if let Some(path) = initial {
                         app.open(path, cx);
                     }
@@ -45,7 +48,10 @@ fn main() {
         match window {
             Ok(_) => cx.activate(true),
             Err(error) => {
-                eprintln!("Cannot open Logseq Todo: {error}");
+                eprintln!(
+                    "{}",
+                    locale.error("Cannot open Logseq Todo", "无法打开 Logseq Todo", error)
+                );
                 cx.quit();
             }
         }
