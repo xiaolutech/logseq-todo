@@ -35,14 +35,27 @@ fn reopen_marker(root: &Path) -> TaskMarker {
     }
 }
 
-fn encode_component(value: &str) -> impl std::fmt::Display {
-    const RESERVED: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'.')
-        .remove(b'_')
-        .remove(b'~');
-    utf8_percent_encode(value, RESERVED)
-}
+const URL_COMPONENT: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+// Logseq 0.10.15 uses decodeURI for the graph path, so reserved path characters must stay literal.
+const GRAPH_PATH: &percent_encoding::AsciiSet = &URL_COMPONENT
+    .remove(b'!')
+    .remove(b'$')
+    .remove(b'&')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')')
+    .remove(b'*')
+    .remove(b'+')
+    .remove(b',')
+    .remove(b':')
+    .remove(b';')
+    .remove(b'=')
+    .remove(b'@');
 
 pub struct TaskStore {
     graph: Graph,
@@ -97,12 +110,12 @@ impl TaskStore {
             .file_name()
             .and_then(|name| name.to_str())
             .context("Graph folder has no valid name")?;
-        let graph = encode_component(name);
+        let graph = utf8_percent_encode(name, GRAPH_PATH);
         let page = || {
             (
                 format!(
                     "logseq://graph/{graph}?page={}",
-                    encode_component(task.page())
+                    utf8_percent_encode(task.page(), URL_COMPONENT)
                 ),
                 None,
             )
