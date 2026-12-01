@@ -61,7 +61,7 @@ fn searches_titles_and_pages_and_reads_logseq_task_tags() {
 #[test]
 fn source_link_reuses_existing_id_and_encodes_graph_name() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("Notes + 中文#1");
+    let root = tmp.path().join("Notes & + 中文");
     fs::create_dir_all(root.join("pages")).unwrap();
     let file = root.join("pages/Tasks.md");
     let source = "- TODO Original\n  id:: 61111111-1111-1111-1111-111111111111\n";
@@ -72,7 +72,7 @@ fn source_link_reuses_existing_id_and_encodes_graph_name() {
     assert_eq!(
         store.source_link(&tasks[0]).unwrap(),
         (
-            "logseq://graph/Notes%20%2B%20%E4%B8%AD%E6%96%87%231?block-id=61111111-1111-1111-1111-111111111111".into(),
+            "logseq://graph/Notes%20&%20+%20%E4%B8%AD%E6%96%87?block-id=61111111-1111-1111-1111-111111111111".into(),
             None,
         )
     );
