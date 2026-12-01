@@ -16,20 +16,17 @@ use super::theme::{Palette, mix, mixed_color};
 use super::widgets::{ease_out, glyph};
 
 impl TodoApp {
-    pub(super) fn task_row(
-        &self,
-        index: usize,
-        ordinal: usize,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn task_row(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let task = &self.tasks[index];
         let motion = self
             .motion
             .as_ref()
             .filter(|motion| motion.before.same_position(task));
         let can_edit = !self.busy && !self.motion.as_ref().is_some_and(|motion| motion.leaving);
-        let selected = self.selected == Some(ordinal);
+        let selected = self
+            .selected
+            .as_ref()
+            .is_some_and(|selected| selected == task.id());
         let circle = self.status_circle(index, motion, can_edit, p, cx);
         let pill = self.status_pill(index, motion, can_edit, p, cx);
         let priority = task.priority();
@@ -48,7 +45,7 @@ impl TodoApp {
             .when_some(priority, |el, priority| {
                 el.child(self.priority_control(index, priority, can_edit, p, cx))
             })
-            .child(self.edit_area(index, ordinal, p, cx));
+            .child(self.edit_area(index, p, cx));
         if let Some(motion) = motion.filter(|motion| motion.collapsing) {
             let height = motion
                 .height
@@ -235,13 +232,7 @@ impl TodoApp {
         )
     }
 
-    fn edit_area(
-        &self,
-        index: usize,
-        ordinal: usize,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn edit_area(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let task = &self.tasks[index];
         let done = task.status == TaskMarker::Done;
         div()
@@ -249,7 +240,7 @@ impl TodoApp {
             .flex_1()
             .cursor_pointer()
             .on_click(cx.listener(move |app, _, window, cx| {
-                app.selected = Some(ordinal);
+                app.selected = Some(app.tasks[index].id().clone());
                 app.show_editor(index, window, cx);
             }))
             .min_w_0()

@@ -147,8 +147,43 @@ fn working(status: TaskMarker) -> bool {
     matches!(status, TaskMarker::Doing | TaskMarker::Now)
 }
 
+/// A task's identity, stable across graph refreshes.
+///
+/// A Logseq block with an `id::` property keeps that id; every other block is identified by a hash
+/// of its page, position and text. The value is computed once, when the task is parsed, so `Vec`
+/// positions never have to be remapped after a refresh.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct TaskId(String);
+
+impl TaskId {
+    fn of(block: &QueryBlock) -> Self {
+        if let Some(id) = block.selector().durable_id() {
+            return Self(format!("id:{id}"));
+        }
+        let mut hash = Sha256::new();
+        hash.update((u64::from(block.preorder()) + 1).to_be_bytes());
+        hash.update(block.page().as_bytes());
+        hash.update([0]);
+        hash.update(block.text().as_bytes());
+        Self(format!("block:{:x}", hash.finalize()))
+    }
+}
+
+impl AsRef<str> for TaskId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for TaskId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[derive(Clone)]
 pub struct Task {
+    id: TaskId,
     block: QueryBlock,
     journal_date: Option<NaiveDate>,
     ancestors: Vec<String>,
@@ -186,16 +221,12 @@ impl Task {
         u64::from(self.block.preorder()) + 1
     }
 
+    pub fn id(&self) -> &TaskId {
+        &self.id
+    }
+
     pub fn activity_key(&self) -> String {
-        if let Some(id) = self.block.selector().durable_id() {
-            return format!("id:{id}");
-        }
-        let mut hash = Sha256::new();
-        hash.update(self.block_position().to_be_bytes());
-        hash.update(self.page().as_bytes());
-        hash.update([0]);
-        hash.update(self.block.text().as_bytes());
-        format!("block:{:x}", hash.finalize())
+        self.id.0.clone()
     }
 
     pub fn same_position(&self, other: &Self) -> bool {
@@ -213,10 +244,6 @@ impl Task {
 
     pub fn same_text(&self, other: &Self) -> bool {
         self.block.text() == other.block.text()
-    }
-
-    pub fn durable(&self) -> bool {
-        self.block.selector().durable_id().is_some()
     }
 
     pub fn logbook_time(&self) -> Option<i64> {
@@ -251,7 +278,9 @@ impl Task {
             title
         }
         .to_owned();
+        let id = TaskId::of(&block);
         Some(Self {
+            id,
             block,
             journal_date: None,
             ancestors: Vec::new(),

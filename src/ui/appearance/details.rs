@@ -22,6 +22,9 @@ impl TodoApp {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let Some(index) = self.task_index(&editor.task) else {
+            return div().id("task-details-missing");
+        };
         div()
             .id("task-details")
             .w(relative(0.40))
@@ -39,7 +42,7 @@ impl TodoApp {
             .child(self.details_header(p, cx))
             .child(self.details_text(editor, p))
             .child(self.details_schedule(editor, p, cx))
-            .child(self.details_source(&self.tasks[editor.task], p))
+            .child(self.details_source(&self.tasks[index], p))
     }
 
     fn details_header(&self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -99,7 +102,9 @@ impl TodoApp {
 
     fn details_schedule(&self, editor: &Editor, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
-        let idx = editor.task;
+        let Some(idx) = self.task_index(&editor.task) else {
+            return div();
+        };
         let priority_menu = self.priority_menu(
             idx,
             Button::new("detail-priority")

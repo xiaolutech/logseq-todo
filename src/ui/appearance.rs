@@ -24,7 +24,6 @@ pub(super) enum Entry {
     },
     Task {
         index: usize,
-        ordinal: usize,
     },
     Completed(usize),
 }
@@ -32,7 +31,16 @@ pub(super) enum Entry {
 impl Entry {
     pub(super) fn task_index(self) -> Option<usize> {
         match self {
-            Self::Task { index, .. } => Some(index),
+            Self::Task { index } => Some(index),
+            _ => None,
+        }
+    }
+
+    /// The task index this entry stands for, and whether it stands for a section header.
+    pub(super) fn anchor(self) -> Option<(usize, bool)> {
+        match self {
+            Self::Task { index } => Some((index, false)),
+            Self::Section { first, .. } => Some((first, true)),
             _ => None,
         }
     }

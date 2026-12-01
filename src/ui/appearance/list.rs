@@ -13,18 +13,22 @@ use super::widgets::{button, glyph};
 
 impl TodoApp {
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self
+            .editor
+            .as_ref()
+            .and_then(|editor| self.task_index(&editor.task));
         if std::mem::take(&mut self.sync_title)
-            && let Some(editor) = &self.editor
+            && let Some((editor, index)) = self.editor.as_ref().zip(index)
         {
-            let title = self.tasks[editor.task].editable_text();
+            let title = self.tasks[index].editable_text();
             editor
                 .input
                 .update(cx, |input, cx| input.set_value(title, window, cx));
         }
         if std::mem::take(&mut self.sync_dates)
-            && let Some(editor) = &self.editor
+            && let Some((editor, index)) = self.editor.as_ref().zip(index)
         {
-            let task = &self.tasks[editor.task];
+            let task = &self.tasks[index];
             for (picker, kind) in editor
                 .dates
                 .iter()
@@ -41,7 +45,6 @@ impl TodoApp {
     }
 
     fn prepare_entries(&mut self) -> (Vec<Entry>, usize, usize) {
-        let mut total = 0;
         let mut entries = Vec::new();
         for (group, (section, tasks)) in self.groups().into_iter().enumerate() {
             entries.push(if section == Group::Activity {
@@ -57,33 +60,29 @@ impl TodoApp {
                     gap: group != 0,
                 }
             });
-            entries.extend(tasks.into_iter().map(|index| {
-                let ordinal = total;
-                total += 1;
-                Entry::Task { index, ordinal }
-            }));
+            entries.extend(tasks.into_iter().map(|index| Entry::Task { index }));
         }
         let completed = self.completed_indices().collect::<Vec<_>>();
         let completed_count = completed.len();
         if !completed.is_empty() {
             entries.push(Entry::Completed(completed.len()));
             if self.show_completed {
-                entries.extend(completed.into_iter().enumerate().map(|(ordinal, index)| {
-                    Entry::Task {
-                        index,
-                        ordinal: total + ordinal,
-                    }
-                }));
+                entries.extend(completed.into_iter().map(|index| Entry::Task { index }));
             }
         }
+        let total = entries
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Task { .. }))
+            .count();
         let len = entries.len() + 1;
         let old_len = self.entries.len() + 1;
         if let Some((mut offset, anchor)) = self.external_anchor.take() {
-            if let Some((task, section)) = anchor
-                && let Some(index) = entries.iter().position(|entry| match *entry {
-                    Entry::Task { index, .. } => !section && task == index,
-                    Entry::Section { first, .. } => section && task == first,
-                    _ => false,
+            // The anchor was captured from the old entries as a task id; find its new row.
+            if let Some((id, section)) = anchor
+                && let Some(index) = entries.iter().position(|entry| {
+                    entry.anchor().is_some_and(|(index, entry_section)| {
+                        entry_section == section && self.tasks[index].id() == &id
+                    })
                 })
             {
                 offset.item_ix = index + 1;
@@ -123,7 +122,7 @@ impl TodoApp {
             } => self
                 .section_header(section, &self.tasks[first], count, gap, p)
                 .into_any_element(),
-            Entry::Task { index, ordinal } => self.task_row(index, ordinal, p, cx),
+            Entry::Task { index } => self.task_row(index, p, cx),
             Entry::Completed(count) => div()
                 .id("completed")
                 .mt_10()

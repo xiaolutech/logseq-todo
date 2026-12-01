@@ -21,10 +21,10 @@ use gpui_component::{
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::presentation::{
-    Group, STATUS_ORDER, completed_in_view, find_external_task, populated_statuses, task_group,
-    terminal_view, work_status,
+    Group, STATUS_ORDER, completed_in_view, populated_statuses, task_group, terminal_view,
+    work_status,
 };
-use logseq_todo::tasks::{Change, StatusUndo, Task, TaskStore, View};
+use logseq_todo::tasks::{Change, StatusUndo, Task, TaskId, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
@@ -49,7 +49,7 @@ struct UndoStatus {
 }
 
 struct Editor {
-    task: usize,
+    task: TaskId,
     input: Entity<InputState>,
     dates: [Entity<DatePickerState>; 2],
     close_after_save: bool,
@@ -68,7 +68,7 @@ pub struct TodoApp {
     editor: Option<Editor>,
     focus: FocusHandle,
     list: ListState,
-    selected: Option<usize>,
+    selected: Option<TaskId>,
     dark: bool,
     compact: bool,
     activity: Activity,
@@ -79,7 +79,7 @@ pub struct TodoApp {
     show_completed: bool,
     entries: Vec<appearance::Entry>,
     watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
-    external_anchor: Option<(ListOffset, Option<(usize, bool)>)>,
+    external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
     external_draft: Option<String>,
     sync_title: bool,
 }
@@ -218,10 +218,7 @@ impl TodoApp {
         self.busy = true;
         self.error = None;
         let today = Local::now().date_naive();
-        let editor_task = self
-            .editor
-            .as_ref()
-            .map(|editor| self.tasks[editor.task].clone());
+        let target = change.as_ref().map(|(task, _)| task.clone());
         let editing = change.is_some();
         let operation = cx.background_executor().spawn(async move {
             let (edited, error) = match change {
@@ -247,9 +244,12 @@ impl TodoApp {
                     Ok(tasks) => {
                         app.today = today;
                         app.sync_dates = true;
+                        let after = target.as_ref().and_then(|before| {
+                            tasks.iter().find(|task| before.same_position(task))
+                        });
+                        let edited_id = after.map(|task| task.id().clone());
                         if let Some((before, undo)) = edited
-                            && let Some(after) =
-                                tasks.iter().find(|task| before.same_position(task))
+                            && let Some(after) = after
                         {
                             if let Err(error) = app.activity.record(&before, after) {
                                 app.error = Some(app.locale.error("error-record-activity", error));
@@ -260,24 +260,29 @@ impl TodoApp {
                                 app.show_undo(after, undo, cx);
                             }
                         }
-                        if let (Some(editor), Some(previous)) = (&mut app.editor, &editor_task) {
-                            if let Some(index) = tasks.iter().position(|task| {
-                                previous.activity_key() == task.activity_key()
-                                    || (edit_error.is_none()
-                                        && editing
-                                        && previous.same_position(task))
-                            }) {
-                                editor.task = index;
-                            } else {
-                                app.editor = None;
-                            }
-                        }
                         app.tasks = tasks;
+                        // A title edit rewrites an idless task's text, so it gets a new id.
+                        if let Some(editor) = &mut app.editor
+                            && target
+                                .as_ref()
+                                .is_some_and(|before| *before.id() == editor.task)
+                            && let Some(after) = edited_id
+                        {
+                            editor.task = after;
+                        }
+                        if app
+                            .editor
+                            .as_ref()
+                            .is_some_and(|editor| app.task_index(&editor.task).is_none())
+                        {
+                            app.editor = None;
+                        }
                         if edit_error.is_none()
-                            && app.editor.as_ref().is_some_and(|editor| {
-                                editor.close_after_save
-                                    && editor.input.read(cx).value().trim()
-                                        == app.tasks[editor.task].editable_text()
+                            && let Some(editor) = &app.editor
+                            && editor.close_after_save
+                            && app.task_index(&editor.task).is_some_and(|index| {
+                                editor.input.read(cx).value().trim()
+                                    == app.tasks[index].editable_text()
                             })
                         {
                             app.editor = None;
@@ -331,53 +336,36 @@ impl TodoApp {
     }
 
     fn apply_external(&mut self, tasks: Vec<Task>, today: NaiveDate, cx: &mut Context<Self>) {
-        let remap = |index: usize| {
-            let previous = &self.tasks[index];
-            find_external_task(&tasks, previous)
-                .or_else(|| tasks.iter().position(|task| previous.same_position(task)))
-        };
         let offset = self.list.logical_scroll_top();
+        // Entries are rebuilt from fresh indexes, so the anchor row travels as a task id.
         let anchor = offset
             .item_ix
             .checked_sub(1)
             .and_then(|index| self.entries.get(index))
-            .and_then(|entry| match *entry {
-                appearance::Entry::Task { index, .. } => remap(index).map(|index| (index, false)),
-                appearance::Entry::Section { first, .. } => remap(first).map(|index| (index, true)),
-                _ => None,
+            .and_then(|entry| {
+                let (index, section) = entry.anchor()?;
+                Some((self.tasks.get(index)?.id().clone(), section))
             });
-        let selected = self.selected.and_then(|selected| {
-            self.entries.iter().find_map(|entry| match *entry {
-                appearance::Entry::Task { index, ordinal } if ordinal == selected => remap(index),
-                _ => None,
-            })
-        });
-        if let Some(editor) = &mut self.editor {
-            let previous = &self.tasks[editor.task];
-            let index = find_external_task(&tasks, previous);
-            let draft = editor.input.read(cx).value();
-            let dirty = draft.trim() != previous.editable_text();
-            let changed = index.is_none_or(|index| !previous.same_text(&tasks[index]));
-            if dirty && changed {
-                self.external_draft = Some(draft.to_string());
+        if let Some(editor) = &self.editor
+            && let Some(previous) = self.tasks.iter().find(|task| task.id() == &editor.task)
+        {
+            let found = tasks.iter().find(|task| task.id() == &editor.task);
+            let draft = editor.input.read(cx).value().to_string();
+            let changed = found.is_none_or(|task| !previous.same_text(task));
+            if changed && draft.trim() != previous.editable_text() {
+                // An external rewrite must not swallow the user's unsaved text.
+                self.external_draft = Some(draft);
                 self.editor = None;
-            } else if let Some(index) = index {
-                editor.task = index;
-                self.sync_title = changed;
+            } else if found.is_none() {
+                self.editor = None;
             } else {
-                self.editor = None;
+                self.sync_title = changed;
             }
         }
         self.tasks = tasks;
         self.today = today;
         self.sync_dates = true;
         self.external_anchor = Some((offset, anchor));
-        self.selected = selected.and_then(|selected| {
-            self.groups()
-                .into_iter()
-                .flat_map(|(_, indices)| indices)
-                .position(|index| index == selected)
-        });
     }
 
     fn animate_status(
@@ -489,12 +477,10 @@ impl TodoApp {
     }
 
     fn show_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy
-            || self
-                .editor
-                .as_ref()
-                .is_some_and(|editor| editor.task == index)
-        {
+        let Some(id) = self.tasks.get(index).map(|task| task.id().clone()) else {
+            return;
+        };
+        if self.busy || self.editor.as_ref().is_some_and(|editor| editor.task == id) {
             return;
         }
         if self.save_editor(cx) {
@@ -525,9 +511,10 @@ impl TodoApp {
                 cx.subscribe_in(&picker, window, move |app, _, event, _, cx| {
                     if let DatePickerEvent::Change(Date::Single(day)) = event
                         && let Some(editor) = &app.editor
-                        && app.tasks[editor.task].date(kind) != *day
+                        && let Some(index) = app.task_index(&editor.task)
+                        && app.tasks[index].date(kind) != *day
                     {
-                        app.update_graph(Some((editor.task, Change::Planning(kind, *day))), cx);
+                        app.update_graph(Some((index, Change::Planning(kind, *day))), cx);
                     }
                 }),
             );
@@ -535,7 +522,7 @@ impl TodoApp {
         });
         self.error = None;
         self.editor = Some(Editor {
-            task: index,
+            task: id,
             input,
             dates,
             close_after_save: false,
@@ -549,13 +536,18 @@ impl TodoApp {
             return false;
         };
         let title = editor.input.read(cx).value().to_string();
-        let task = &self.tasks[editor.task];
-        if title.trim() == task.editable_text() {
+        let Some(index) = self.task_index(&editor.task) else {
+            return false;
+        };
+        if title.trim() == self.tasks[index].editable_text() {
             return false;
         }
-        let index = editor.task;
         self.update_graph(Some((index, Change::Title(title))), cx);
         true
+    }
+
+    fn task_index(&self, id: &TaskId) -> Option<usize> {
+        self.tasks.iter().position(|task| task.id() == id)
     }
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -780,39 +772,37 @@ impl TodoApp {
                 }
             }
             key @ ("j" | "k" | "e" | "x" | "w") => {
-                let rows: Vec<_> = self
+                let rows = self
                     .entries
                     .iter()
                     .enumerate()
-                    .filter_map(|(list_index, entry)| match *entry {
-                        appearance::Entry::Task { index, ordinal } => {
-                            Some((ordinal, index, list_index + 1))
-                        }
-                        _ => None,
+                    .filter_map(|(list_index, entry)| {
+                        entry.task_index().map(|index| (index, list_index + 1))
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
                 let Some(last) = rows.len().checked_sub(1) else {
                     return;
                 };
-                let current = self.selected.unwrap_or(0).min(last);
+                let selected = self.selected.as_ref().and_then(|selected| {
+                    rows.iter()
+                        .position(|(index, _)| self.tasks[*index].id() == selected)
+                });
+                let position = match (key, selected) {
+                    ("j", Some(current)) => (current + 1).min(last),
+                    ("k", Some(current)) => current.saturating_sub(1),
+                    (_, Some(current)) => current,
+                    _ => 0,
+                };
+                let index = rows[position].0;
                 match key {
                     "j" | "k" => {
-                        let selected = match (key, self.selected) {
-                            ("j", Some(_)) => (current + 1).min(last),
-                            ("k", Some(_)) => current.saturating_sub(1),
-                            _ => 0,
-                        };
-                        self.selected = Some(rows[selected].0);
-                        self.list.scroll_to_reveal_item(rows[selected].2);
+                        self.selected = Some(self.tasks[index].id().clone());
+                        self.list.scroll_to_reveal_item(rows[position].1);
                         cx.notify();
                     }
-                    "e" => self.show_editor(rows[current].1, window, cx),
-                    "x" => {
-                        let index = rows[current].1;
-                        self.update_graph(Some((index, Change::Complete)), cx);
-                    }
+                    "e" => self.show_editor(index, window, cx),
+                    "x" => self.update_graph(Some((index, Change::Complete)), cx),
                     "w" => {
-                        let index = rows[current].1;
                         if let Some(next) = work_status(self.tasks[index].status) {
                             self.update_graph(Some((index, Change::Status(next))), cx);
                         }
@@ -828,7 +818,179 @@ impl TodoApp {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+
+    /// Every task in the shared test page carries a durable id, so its identity survives reorders.
+    fn durable_page(alpha: &str) -> String {
+        format!(
+            concat!(
+                "- DOING {alpha}\n  id:: 61111111-1111-1111-1111-111111111111\n",
+                "- DOING beta\n  id:: 62222222-2222-2222-2222-222222222222\n",
+                "- DOING gamma\n  id:: 63333333-3333-3333-3333-333333333333\n",
+            ),
+            alpha = alpha
+        )
+    }
+
+    fn reordered_page() -> String {
+        concat!(
+            "- DOING gamma\n  id:: 63333333-3333-3333-3333-333333333333\n",
+            "- DOING alpha\n  id:: 61111111-1111-1111-1111-111111111111\n",
+            "- DOING beta\n  id:: 62222222-2222-2222-2222-222222222222\n",
+        )
+        .to_owned()
+    }
+
+    /// Loads `source` into a temporary graph and opens it in the app, rendering once.
+    fn open_graph<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        source: &str,
+    ) -> (
+        tempfile::TempDir,
+        Entity<TodoApp>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        use gpui::{AppContext as _, point, size};
+
+        let graph = tempfile::tempdir().unwrap();
+        let pages = graph.path().join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        std::fs::write(pages.join("Tasks.md"), source).unwrap();
+        let mut store = TaskStore::open(graph.path()).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let tasks = store.list(today, false).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_empty_window();
+        let view = window.update(|window, cx| {
+            cx.new(|cx| {
+                let mut app = TodoApp::new(Locale::load(), window, cx);
+                app.store = Some(store);
+                app.tasks = tasks;
+                app.today = today;
+                app
+            })
+        });
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone()
+        });
+        (graph, view, window)
+    }
+
+    /// Rewrites the page and pushes the reloaded tasks through the external-refresh path.
+    fn refresh(
+        graph: &std::path::Path,
+        source: &str,
+        view: &Entity<TodoApp>,
+        window: &mut gpui::VisualTestContext,
+    ) {
+        use gpui::{point, size};
+
+        std::fs::write(graph.join("pages/Tasks.md"), source).unwrap();
+        window.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                let today = app.today;
+                let tasks = app.store.as_mut().unwrap().list(today, true).unwrap();
+                app.apply_external(tasks, today, cx);
+            });
+        });
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone()
+        });
+    }
+
+    fn ids_by_title(
+        window: &mut gpui::VisualTestContext,
+        view: &Entity<TodoApp>,
+    ) -> HashMap<String, TaskId> {
+        window.update(|_, cx| {
+            view.read(cx)
+                .tasks
+                .iter()
+                .map(|task| (task.title.clone(), task.id().clone()))
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn selection_survives_a_refresh_that_reorders_tasks(cx: &mut gpui::TestAppContext) {
+        let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+        let ids = ids_by_title(window, &view);
+        window.simulate_keystrokes("j");
+        window.simulate_keystrokes("j");
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).selected.clone()),
+            Some(ids["beta"].clone())
+        );
+        refresh(graph.path(), &reordered_page(), &view, window);
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).selected.clone()),
+            Some(ids["beta"].clone())
+        );
+        // j/k continue from the selected task's new row: gamma, alpha, beta.
+        window.simulate_keystrokes("k");
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).selected.clone()),
+            Some(ids["alpha"].clone())
+        );
+        window.simulate_keystrokes("j");
+        window.simulate_keystrokes("j");
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).selected.clone()),
+            Some(ids["beta"].clone())
+        );
+    }
+
+    #[gpui::test]
+    fn the_editor_stays_bound_to_its_task_across_a_refresh(cx: &mut gpui::TestAppContext) {
+        let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+        let ids = ids_by_title(window, &view);
+        window.simulate_keystrokes("j");
+        window.simulate_keystrokes("e");
+        assert_eq!(
+            window.update(|_, cx| view
+                .read(cx)
+                .editor
+                .as_ref()
+                .map(|editor| editor.task.clone())),
+            Some(ids["alpha"].clone())
+        );
+        refresh(graph.path(), &reordered_page(), &view, window);
+        let editing = window.update(|_, cx| {
+            let app = view.read(cx);
+            let editor = app.editor.as_ref()?;
+            let index = app.task_index(&editor.task)?;
+            Some((app.tasks[index].title.clone(), editor.task.clone()))
+        });
+        assert_eq!(editing, Some(("alpha".to_owned(), ids["alpha"].clone())));
+    }
+
+    #[gpui::test]
+    fn an_external_title_change_keeps_the_unsaved_draft(cx: &mut gpui::TestAppContext) {
+        let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+        window.simulate_keystrokes("j");
+        window.simulate_keystrokes("e");
+        window.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                let editor = app.editor.as_ref().unwrap();
+                editor
+                    .input
+                    .update(cx, |input, cx| input.set_value("unsaved draft", window, cx));
+            });
+        });
+        refresh(
+            graph.path(),
+            &durable_page("alpha rewritten"),
+            &view,
+            window,
+        );
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).external_draft.clone()),
+            Some("unsaved draft".to_owned())
+        );
+        assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
+    }
 
     #[gpui::test]
     fn expanded_completed_rows_keep_their_content_height_at_the_bottom(
@@ -876,12 +1038,30 @@ mod tests {
         window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
             view.clone()
         });
+        let ids = window.update(|_, cx| {
+            let app = view.read(cx);
+            app.entries
+                .iter()
+                .filter_map(|entry| entry.task_index())
+                .map(|index| app.tasks[index].id().clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 200);
         window.simulate_keystrokes("j");
-        assert_eq!(window.update(|_, cx| view.read(cx).selected), Some(0));
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).selected.clone()),
+            Some(ids[0].clone())
+        );
         window.simulate_keystrokes("j");
-        assert_eq!(window.update(|_, cx| view.read(cx).selected), Some(1));
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).selected.clone()),
+            Some(ids[1].clone())
+        );
         window.simulate_keystrokes("k");
-        assert_eq!(window.update(|_, cx| view.read(cx).selected), Some(0));
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).selected.clone()),
+            Some(ids[0].clone())
+        );
         let count = window.update(|_, cx| view.read(cx).list.item_count());
         window.update(|_, cx| {
             view.read(cx).list.scroll_to(ListOffset {
@@ -904,34 +1084,23 @@ mod tests {
             heights.iter().all(|height| *height <= px(200.)),
             "unexpected completed row heights: {heights:?}"
         );
-        let ordinals = window.update(|_, cx| {
-            view.read(cx)
-                .entries
-                .iter()
-                .filter_map(|entry| match *entry {
-                    appearance::Entry::Task { ordinal, .. } => Some(ordinal),
-                    _ => None,
-                })
-                .collect::<std::collections::HashSet<_>>()
-        });
-        assert_eq!(ordinals.len(), 200);
 
         let selected = window.update(|window, cx| {
-            let (index, ordinal) = view
-                .read(cx)
-                .entries
-                .iter()
-                .rev()
-                .find_map(|entry| match *entry {
-                    appearance::Entry::Task { index, ordinal } => Some((index, ordinal)),
-                    _ => None,
-                })
-                .unwrap();
+            let (index, id) = {
+                let app = view.read(cx);
+                let index = app
+                    .entries
+                    .iter()
+                    .rev()
+                    .find_map(|entry| entry.task_index())
+                    .unwrap();
+                (index, app.tasks[index].id().clone())
+            };
             view.update(cx, |app, cx| {
-                app.selected = Some(ordinal);
+                app.selected = Some(id.clone());
                 app.show_editor(index, window, cx);
             });
-            index
+            id
         });
         window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
             view.clone()
@@ -944,8 +1113,12 @@ mod tests {
                 .collect::<Vec<_>>()
         });
         assert_eq!(
-            window.update(|_, cx| view.read(cx).editor.as_ref().map(|_| selected)),
-            Some(selected)
+            window.update(|_, cx| view
+                .read(cx)
+                .editor
+                .as_ref()
+                .map(|editor| editor.task.clone())),
+            Some(selected.clone())
         );
         assert!(
             heights.iter().all(|height| *height <= px(200.)),

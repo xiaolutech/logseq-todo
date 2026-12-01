@@ -96,24 +96,6 @@ pub fn terminal_view(view: View) -> bool {
     )
 }
 
-/// The task in `tasks` that corresponds to `previous` after an external refresh.
-pub fn find_external_task(tasks: &[Task], previous: &Task) -> Option<usize> {
-    if previous.durable() {
-        return tasks.iter().position(|task| previous.same_position(task));
-    }
-    if let Some(index) = tasks
-        .iter()
-        .position(|task| previous.same_position(task) && previous.same_text(task))
-    {
-        return Some(index);
-    }
-    let mut matches = tasks.iter().enumerate().filter(|(_, task)| {
-        !task.durable() && task.page() == previous.page() && previous.same_text(task)
-    });
-    let (index, _) = matches.next()?;
-    matches.next().is_none().then_some(index)
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone as _;
@@ -470,60 +452,5 @@ mod tests {
         assert!(!terminal_view(View::Status(building.status)));
         assert_eq!(work_status(blocked.status), None);
         assert_eq!(work_status(building.status), None);
-    }
-
-    #[test]
-    fn find_external_task_tracks_moved_durable_and_ambiguous_tasks() {
-        let graph = tempfile::tempdir().unwrap();
-        let pages = graph.path().join("pages");
-        std::fs::create_dir(&pages).unwrap();
-        let page = pages.join("Tasks.md");
-        std::fs::write(&page, "- TODO alpha\n- TODO beta\n- TODO gamma\n").unwrap();
-        let mut store = TaskStore::open(graph.path()).unwrap();
-        let previous = store.list(today(), false).unwrap();
-        let alpha = task(&previous, "alpha");
-        // Reordering keeps every text unique, so the unique-text fallback finds the task.
-        std::fs::write(&page, "- TODO gamma\n- TODO alpha\n- TODO beta\n").unwrap();
-        let tasks = store.list(today(), true).unwrap();
-        assert_eq!(find_external_task(&tasks, alpha), Some(1));
-
-        // A durable task is found by position even when its text changed.
-        std::fs::write(
-            &page,
-            concat!(
-                "- TODO renamed\n",
-                "  id:: 61111111-1111-1111-1111-111111111111\n",
-                "- TODO other\n",
-            ),
-        )
-        .unwrap();
-        let before = store.list(today(), true).unwrap();
-        let durable = &before[0];
-        assert!(durable.durable());
-        std::fs::write(
-            &page,
-            concat!(
-                "- TODO other\n",
-                "- DONE renamed\n",
-                "  id:: 61111111-1111-1111-1111-111111111111\n",
-            ),
-        )
-        .unwrap();
-        let after = store.list(today(), true).unwrap();
-        assert_eq!(find_external_task(&after, durable), Some(1));
-
-        // Duplicate text at another position is ambiguous, so nothing is matched.
-        std::fs::write(&page, "- TODO x\n- TODO dup\n- TODO dup\n").unwrap();
-        let duplicate = store
-            .list(today(), true)
-            .unwrap()
-            .into_iter()
-            .enumerate()
-            .find(|(index, task)| *index == 1 && task.title == "dup")
-            .map(|(_, task)| task)
-            .unwrap();
-        std::fs::write(&page, "- TODO dup\n- TODO y\n- TODO dup\n").unwrap();
-        let tasks = store.list(today(), true).unwrap();
-        assert_eq!(find_external_task(&tasks, &duplicate), None);
     }
 }
