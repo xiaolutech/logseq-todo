@@ -1,0 +1,187 @@
+use gpui::{ClipboardItem, Context, Div, FontWeight, div, prelude::*, px, rgb};
+use gpui_component::button::{Button, ButtonVariants};
+use logseq_todo::tasks::View;
+
+use super::super::TodoApp;
+use super::theme::{Palette, mixed_color};
+use super::widgets::{button, glyph};
+
+impl TodoApp {
+    pub(super) fn heading(
+        &self,
+        total: usize,
+        completed: usize,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let lang = self.locale;
+        let error = self
+            .external_draft
+            .as_ref()
+            .map(|_| lang.text("error-stale-task"))
+            .or_else(|| self.error.clone());
+        div()
+            .pt(px(67.))
+            .pb_8()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_size(px(26.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(lang.view(self.view)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_sm()
+                    .text_color(rgb(p.muted))
+                    .child(if self.view == View::Upcoming {
+                        lang.text("upcoming-range")
+                    } else {
+                        lang.heading_date(self.today)
+                    })
+                    .child(lang.count("task-count", total)),
+            )
+            .when(self.busy, |el| {
+                el.child(
+                    div()
+                        .mt_6()
+                        .text_sm()
+                        .text_color(rgb(p.muted))
+                        .child(lang.text("loading")),
+                )
+            })
+            .when(
+                self.store.is_some()
+                    && !self.busy
+                    && total + completed == 0
+                    && self.error.is_none(),
+                |el| el.child(self.empty_state(p)),
+            )
+            .when_some(error, |el, error| el.child(self.error_banner(error, p, cx)))
+            .when(self.store.is_none() && !self.busy, |el| {
+                el.child(self.no_graph(p, cx))
+            })
+    }
+
+    fn empty_state(&self, p: Palette) -> Div {
+        let lang = self.locale;
+        div()
+            .py(px(96.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .when(self.view == View::Today, |empty| {
+                empty
+                    .child(
+                        div()
+                            .size(px(64.))
+                            .rounded_full()
+                            .bg(rgb(p.blue_tint))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .mb_5()
+                            .child(glyph("icons/sun.svg", 28., p.blue)),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(lang.text("empty-today")),
+                    )
+                    .child(
+                        div()
+                            .mt(px(6.))
+                            .max_w(px(320.))
+                            .text_color(rgb(p.muted))
+                            .child(lang.text("empty-today-hint")),
+                    )
+            })
+            .when(self.view != View::Today, |empty| {
+                empty.text_color(rgb(p.muted)).child(lang.text("no-tasks"))
+            })
+    }
+
+    fn error_banner(&self, error: String, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        div()
+            .mt_2()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(mixed_color(p.canvas, p.red, 0.25)))
+            .p_3()
+            .flex()
+            .items_start()
+            .gap_3()
+            .text_sm()
+            .text_color(rgb(p.red))
+            .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
+            .child(glyph("icons/circle-alert.svg", 16., p.red))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(error)
+                    .when(self.external_draft.is_some(), |el| {
+                        el.child(div().mt_2().child(
+                            button("copy-draft", lang.text("copy-draft"), p).on_click(cx.listener(
+                                |app, _, _, cx| {
+                                    if let Some(draft) = app.external_draft.take() {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(draft));
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        ))
+                    })
+                    .when(
+                        self.external_draft.is_none() && self.store.is_some() && !self.busy,
+                        |el| {
+                            el.child(div().mt_2().child(
+                                button("error-refresh", lang.text("refresh"), p).on_click(
+                                    cx.listener(|app, _, _, cx| app.update_graph(None, cx)),
+                                ),
+                            ))
+                        },
+                    ),
+            )
+    }
+
+    fn no_graph(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        div()
+            .py(px(80.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .gap_2()
+            .child(glyph("icons/folder-open.svg", 40., p.muted))
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(lang.text("no-graph-title")),
+            )
+            .child(
+                div()
+                    .max_w(px(320.))
+                    .text_color(rgb(p.muted))
+                    .child(lang.text("open-graph-hint")),
+            )
+            .child(
+                div().mt_4().child(
+                    Button::new("open-empty")
+                        .primary()
+                        .label(lang.text("open-graph-action"))
+                        .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
+                ),
+            )
+    }
+}

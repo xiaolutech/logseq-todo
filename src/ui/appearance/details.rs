@@ -1,0 +1,283 @@
+use chrono::{Datelike, Days};
+use gpui::{Context, Div, FontWeight, div, prelude::*, px, relative, rgb};
+use gpui_component::{
+    Disableable, Sizable,
+    button::Button,
+    date_picker::{DatePicker, DateRangePreset},
+    input::Input,
+    menu::{DropdownMenu, PopupMenuItem},
+};
+use logseq_graph::document::{extract_page_refs, extract_tags};
+use logseq_graph::domain::Priority;
+use logseq_todo::tasks::{Change, Task, status_group};
+
+use super::super::{Editor, STATUS_ORDER, TodoApp};
+use super::theme::Palette;
+use super::widgets::{button, glyph};
+
+impl TodoApp {
+    pub(super) fn details(
+        &self,
+        editor: &Editor,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id("task-details")
+            .w(relative(0.40))
+            .max_w(px(360.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex_shrink_0()
+            .border_l_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.canvas))
+            .p_6()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(self.details_header(p, cx))
+            .child(self.details_text(editor, p))
+            .child(self.details_schedule(editor, p, cx))
+            .child(self.details_source(&self.tasks[editor.task], p))
+    }
+
+    fn details_header(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .pb_3()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(p.muted))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(lang.text("task-details")),
+            )
+            .child(
+                button("close-details", "×", p)
+                    .on_click(cx.listener(|app, _, window, cx| app.close_editor(window, cx))),
+            )
+    }
+
+    fn details_text(&self, editor: &Editor, p: Palette) -> Div {
+        let lang = self.locale;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(p.muted))
+                    .child(lang.text("task-text")),
+            )
+            .child(
+                Input::new(&editor.input)
+                    .appearance(false)
+                    .h(px(92.))
+                    .text_lg(),
+            )
+            .when_some(self.error.clone(), |el, error| {
+                el.child(div().text_xs().text_color(rgb(p.red)).child(error))
+            })
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(p.faint))
+                    .child(if self.busy {
+                        lang.text("saving")
+                    } else {
+                        lang.text("save-hint")
+                    }),
+            )
+    }
+
+    fn details_schedule(&self, editor: &Editor, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        let idx = editor.task;
+        let priority_menu = self.priority_menu(
+            idx,
+            Button::new("detail-priority")
+                .small()
+                .outline()
+                .label(self.tasks[idx].priority().map_or_else(
+                    || format!("{}  ▾", lang.text("no-priority")),
+                    |priority| format!("⚑ {}  ▾", priority.as_str()),
+                ))
+                .disabled(self.busy),
+            cx,
+        );
+        let next_week =
+            self.today + Days::new(7 - u64::from(self.today.weekday().num_days_from_monday()));
+        let presets = [
+            (lang.text("today"), self.today),
+            (lang.text("tomorrow"), self.today + Days::new(1)),
+            (lang.text("next-week"), next_week),
+        ];
+        let field = |label: String| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(div().text_color(rgb(p.muted)).child(label))
+        };
+        let option = |label: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_xs().text_color(rgb(p.muted)).child(label))
+        };
+        div()
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .pt_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .gap_5()
+                    .child(option(lang.text("status")).child(self.status_menu(
+                        idx,
+                        "detail-status",
+                        cx,
+                    )))
+                    .child(option(lang.text("priority")).child(priority_menu)),
+            )
+            .children(
+                editor
+                    .dates
+                    .iter()
+                    .zip([lang.text("scheduled"), lang.text("deadline")])
+                    .map(|(state, label)| {
+                        field(label).child(
+                            div().w(px(162.)).flex_shrink_0().child(
+                                DatePicker::new(state)
+                                    .placeholder(lang.text("no-date"))
+                                    .cleanable(true)
+                                    .disabled(self.busy)
+                                    .presets(
+                                        presets
+                                            .iter()
+                                            .map(|(label, day)| {
+                                                DateRangePreset::single(label.clone(), *day)
+                                            })
+                                            .collect(),
+                                    ),
+                            ),
+                        )
+                    }),
+            )
+    }
+
+    fn details_source(&self, task: &Task, p: Palette) -> Div {
+        let lang = self.locale;
+        let breadcrumb = std::iter::once(self.page_label(task))
+            .chain(task.ancestors().iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" › ");
+        let tags = extract_tags(task.title_text())
+            .into_iter()
+            .map(|tag| format!("#{tag}"));
+        let refs = extract_page_refs(task.title_text())
+            .into_iter()
+            .map(|target| format!("[[{target}]]"));
+        let mentions = tags.chain(refs).collect::<Vec<_>>().join("  ");
+        div()
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .pt_3()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_xs()
+            .text_color(rgb(p.muted))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .mb_2()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(glyph("icons/file-text.svg", 14., p.muted))
+                    .child(lang.text("source")),
+            )
+            .child(div().text_sm().text_color(rgb(p.link)).child(breadcrumb))
+            .child(lang.count("block-number", task.block_position() as usize))
+            .when(!mentions.is_empty(), |el| {
+                el.child(div().text_color(rgb(p.blue)).child(mentions))
+            })
+    }
+
+    fn status_menu(&self, index: usize, id: &'static str, cx: &Context<Self>) -> impl IntoElement {
+        let status = self.tasks[index].status;
+        let this = cx.weak_entity();
+        let busy = self.busy;
+        Button::new(id)
+            .small()
+            .outline()
+            .label(format!("{}  ▾", status.as_str()))
+            .disabled(busy)
+            .dropdown_menu(move |menu, _, _| {
+                STATUS_ORDER.into_iter().fold(menu, |menu, marker| {
+                    let this = this.clone();
+                    menu.item(
+                        PopupMenuItem::new(marker.as_str())
+                            .checked(status_group(status) == marker)
+                            .on_click(move |_, _, cx| {
+                                this.update(cx, |app, cx| {
+                                    app.update_graph(Some((index, Change::Status(marker))), cx);
+                                })
+                                .ok();
+                            }),
+                    )
+                })
+            })
+    }
+
+    pub(super) fn priority_menu(
+        &self,
+        index: usize,
+        trigger: Button,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let priority = self.tasks[index].priority();
+        let this = cx.weak_entity();
+        let none = self.locale.text("no-priority");
+        trigger.dropdown_menu(move |menu, _, _| {
+            [
+                None,
+                Some(Priority::A),
+                Some(Priority::B),
+                Some(Priority::C),
+            ]
+            .into_iter()
+            .fold(menu, |menu, choice| {
+                let this = this.clone();
+                menu.item(
+                    PopupMenuItem::new(choice.map_or_else(
+                        || none.to_owned(),
+                        |priority| format!("⚑ {}", priority.as_str()),
+                    ))
+                    .checked(choice == priority)
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |app, cx| {
+                            app.update_graph(Some((index, Change::Priority(choice))), cx);
+                        })
+                        .ok();
+                    }),
+                )
+            })
+        })
+    }
+}

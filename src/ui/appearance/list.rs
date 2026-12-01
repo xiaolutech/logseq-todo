@@ -1,0 +1,276 @@
+use gpui::{AnyElement, Context, Div, Render, WeakEntity, Window, div, list, prelude::*, px, rgb};
+use gpui_component::{
+    Icon, Sizable,
+    button::{Button, ButtonVariants},
+    calendar::Date,
+};
+use logseq_graph::domain::{PlanningKind, TaskMarker};
+
+use super::super::{Group, TodoApp};
+use super::Entry;
+use super::theme::Palette;
+use super::widgets::{button, glyph};
+
+impl TodoApp {
+    fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.sync_title)
+            && let Some(editor) = &self.editor
+        {
+            let title = self.tasks[editor.task].editable_text();
+            editor
+                .input
+                .update(cx, |input, cx| input.set_value(title, window, cx));
+        }
+        if std::mem::take(&mut self.sync_dates)
+            && let Some(editor) = &self.editor
+        {
+            let task = &self.tasks[editor.task];
+            for (picker, kind) in editor
+                .dates
+                .iter()
+                .zip([PlanningKind::Scheduled, PlanningKind::Deadline])
+            {
+                let day = Date::Single(task.date(kind));
+                picker.update(cx, |picker, cx| {
+                    if picker.date() != day {
+                        picker.set_date(day, window, cx);
+                    }
+                });
+            }
+        }
+    }
+
+    fn prepare_entries(&mut self) -> (Vec<Entry>, usize, usize) {
+        let mut total = 0;
+        let mut entries = Vec::new();
+        for (group, (section, tasks)) in self.groups().into_iter().enumerate() {
+            entries.push(if section == Group::Activity {
+                Entry::Activity {
+                    known: self.activity.time(&self.tasks[tasks[0]]).is_some(),
+                    gap: group != 0,
+                }
+            } else {
+                Entry::Section {
+                    section,
+                    first: tasks[0],
+                    count: tasks.len(),
+                    gap: group != 0,
+                }
+            });
+            entries.extend(tasks.into_iter().map(|index| {
+                let ordinal = total;
+                total += 1;
+                Entry::Task { index, ordinal }
+            }));
+        }
+        let completed = self.completed_indices().collect::<Vec<_>>();
+        let completed_count = completed.len();
+        if !completed.is_empty() {
+            entries.push(Entry::Completed(completed.len()));
+            if self.show_completed {
+                entries.extend(completed.into_iter().enumerate().map(|(ordinal, index)| {
+                    Entry::Task {
+                        index,
+                        ordinal: total + ordinal,
+                    }
+                }));
+            }
+        }
+        let len = entries.len() + 1;
+        let old_len = self.entries.len() + 1;
+        if let Some((mut offset, anchor)) = self.external_anchor.take() {
+            if let Some((task, section)) = anchor
+                && let Some(index) = entries.iter().position(|entry| match *entry {
+                    Entry::Task { index, .. } => !section && task == index,
+                    Entry::Section { first, .. } => section && task == first,
+                    _ => false,
+                })
+            {
+                offset.item_ix = index + 1;
+            }
+            self.list.splice(0..self.list.item_count(), len);
+            self.list.scroll_to(offset);
+        } else if self.list.item_count() != old_len {
+            self.list.splice(0..self.list.item_count(), len);
+        } else if self.entries != entries {
+            let prefix = self
+                .entries
+                .iter()
+                .zip(&entries)
+                .take_while(|(old, new)| old == new)
+                .count();
+            let suffix = self.entries[prefix..]
+                .iter()
+                .rev()
+                .zip(entries[prefix..].iter().rev())
+                .take_while(|(old, new)| old == new)
+                .count();
+            self.list
+                .splice(prefix + 1..old_len - suffix, len - prefix - suffix - 1);
+        }
+        self.entries.clone_from(&entries);
+        (entries, total, completed_count)
+    }
+
+    fn entry_row(&self, entry: Entry, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let lang = self.locale;
+        match entry {
+            Entry::Section {
+                section,
+                first,
+                count,
+                gap,
+            } => self
+                .section_header(section, &self.tasks[first], count, gap, p)
+                .into_any_element(),
+            Entry::Task { index, ordinal } => self.task_row(index, ordinal, p, cx),
+            Entry::Completed(count) => div()
+                .id("completed")
+                .mt_10()
+                .py_2()
+                .px_3()
+                .border_t_1()
+                .border_color(rgb(p.line))
+                .text_color(rgb(p.muted))
+                .text_xs()
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(glyph(
+                    if self.show_completed {
+                        "icons/chevron-down.svg"
+                    } else {
+                        "icons/chevron-right.svg"
+                    },
+                    14.,
+                    p.muted,
+                ))
+                .child(lang.count("completed-count", count))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.toggle_completed(cx);
+                }))
+                .into_any_element(),
+            Entry::Activity { known, gap } => div()
+                .when(gap, |el| el.pt(px(22.)))
+                .pb(px(6.))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .text_xs()
+                .text_color(rgb(p.muted))
+                .child(if known {
+                    lang.text("recent-activity")
+                } else {
+                    lang.text("unknown-time")
+                })
+                .into_any_element(),
+        }
+    }
+
+    fn undo_toast(&self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let undo = self.undo.as_ref()?;
+        let lang = self.locale;
+        Some(
+            div()
+                .absolute()
+                .bottom_4()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.panel))
+                        .px_3()
+                        .py_2()
+                        .shadow_md()
+                        .child(lang.text(if undo.task.status == TaskMarker::Done {
+                            "task-completed"
+                        } else {
+                            "task-updated"
+                        }))
+                        .child(
+                            button("undo", lang.text("undo"), p)
+                                .on_click(cx.listener(|app, _, _, cx| app.undo_status(cx))),
+                        ),
+                ),
+        )
+    }
+
+    fn theme_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        div().absolute().top_3().right_8().child(
+            Button::new("toolbar-theme")
+                .small()
+                .ghost()
+                .icon(Icon::empty().path(if self.dark {
+                    "icons/sun.svg"
+                } else {
+                    "icons/moon.svg"
+                }))
+                .tooltip(lang.text(if self.dark {
+                    "theme-light"
+                } else {
+                    "theme-dark"
+                }))
+                .on_click(cx.listener(|app, _, window, cx| app.toggle_theme(window, cx))),
+        )
+    }
+}
+
+impl Render for TodoApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_editor(window, cx);
+        let p = Palette::new(self.dark);
+        let (entries, total, completed_count) = self.prepare_entries();
+        let this: WeakEntity<Self> = cx.weak_entity();
+        let body = list(self.list.clone(), move |i, _, cx| {
+            this.update(cx, |app, cx| {
+                let row: AnyElement = if i == 0 {
+                    app.heading(total, completed_count, p, cx)
+                        .into_any_element()
+                } else {
+                    app.entry_row(entries[i - 1], p, cx)
+                };
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(div().w_full().max_w(px(768.)).px_8().pb(px(1.)).child(row))
+                    .into_any_element()
+            })
+            .unwrap_or_else(|_| div().into_any_element())
+        });
+        div()
+            .id("logseq-todo")
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::editor_key_down))
+            .on_key_down(cx.listener(Self::key_down))
+            .relative()
+            .size_full()
+            .flex()
+            .bg(rgb(p.canvas))
+            .text_color(rgb(p.ink))
+            .text_sm()
+            .child(self.sidebar(p, cx))
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .h_full()
+                    .flex_1()
+                    .child(body.size_full())
+                    .when_some(self.undo_toast(p, cx), |el, toast| el.child(toast))
+                    .child(self.theme_toolbar(cx)),
+            )
+            .when_some(self.editor.as_ref(), |el, editor| {
+                el.child(self.details(editor, p, cx))
+            })
+    }
+}
