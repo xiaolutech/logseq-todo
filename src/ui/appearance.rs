@@ -702,18 +702,26 @@ impl TodoApp {
             })
             .child(
                 div()
-                    .id("edit-task")
+                    .id("task-content")
                     .flex_1()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.selected = Some(ordinal);
-                        app.show_editor(index, window, cx);
-                    }))
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .items_start()
                     .child(
+                        div()
+                            .id("edit-task")
+                            .max_w_full()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.selected = Some(ordinal);
+                                app.show_editor(index, window, cx);
+                            }))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
                         div()
                             .min_w_0()
                             .text_size(px(15.))
@@ -797,6 +805,7 @@ impl TodoApp {
                                     .child(format!("#{}", task.block_position())),
                             ),
                     ),
+                ),
             );
         if let Some(motion) = motion.filter(|motion| motion.collapsing) {
             let height = motion
@@ -1301,9 +1310,11 @@ impl Render for TodoApp {
         if !completed.is_empty() {
             entries.push(Entry::Completed(completed.len()));
             if self.show_completed {
-                entries.extend(completed.into_iter().map(|index| Entry::Task {
-                    index,
-                    ordinal: usize::MAX,
+                entries.extend(completed.into_iter().enumerate().map(|(ordinal, index)| {
+                    Entry::Task {
+                        index,
+                        ordinal: total + ordinal,
+                    }
                 }));
             }
         }
@@ -1381,8 +1392,7 @@ impl Render for TodoApp {
                             ))
                             .child(lang.count("completed-count", count))
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_completed = !app.show_completed;
-                                cx.notify();
+                                app.toggle_completed(cx);
                             }))
                             .into_any_element(),
                         Entry::Activity { known, gap } => div()

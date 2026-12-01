@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState,
     PathPromptOptions, Pixels, Subscription, Timer, Window, prelude::*, px,
@@ -95,6 +95,21 @@ fn work_status(marker: TaskMarker) -> Option<TaskMarker> {
         TaskMarker::Now => TaskMarker::Later,
         _ => return None,
     })
+}
+
+fn completed_in_view(
+    view: View,
+    task: &Task,
+    today: NaiveDate,
+    completed_at: Option<i64>,
+) -> bool {
+    if view == View::Today {
+        completed_at
+            .and_then(DateTime::from_timestamp_micros)
+            .is_some_and(|time| time.with_timezone(&Local).date_naive() == today)
+    } else {
+        view.matches_date(task, today)
+    }
 }
 
 const STATUS_ANIMATION: Duration = Duration::from_millis(200);
@@ -685,6 +700,26 @@ impl TodoApp {
         cx.notify();
     }
 
+    fn toggle_completed(&mut self, cx: &mut Context<Self>) {
+        let anchor = self
+            .entries
+            .iter()
+            .position(|entry| matches!(entry, appearance::Entry::Completed(_)))
+            .map(|index| index + 1);
+        self.show_completed = !self.show_completed;
+        self.list.reset(0);
+        if let Some(item_ix) = anchor {
+            self.external_anchor = Some((
+                ListOffset {
+                    item_ix,
+                    offset_in_item: px(0.),
+                },
+                None,
+            ));
+        }
+        cx.notify();
+    }
+
     fn switch_language(&mut self, locale: Locale, cx: &mut Context<Self>) {
         self.locale = locale;
         gpui_component::set_locale(self.locale.code());
@@ -785,7 +820,7 @@ impl TodoApp {
                     .motion
                     .as_ref()
                     .is_some_and(|motion| motion.leaving && motion.before.same_position(task))
-                && (self.view.matches_date(task, self.today)
+                && (completed_in_view(self.view, task, self.today, self.activity.time(task))
                     || self
                         .completed
                         .iter()
@@ -924,5 +959,178 @@ mod tests {
             [(todo, 3), (canceled, 1)]
         );
         assert!(populated_statuses(|_| 0).is_empty());
+    }
+
+    #[test]
+    fn today_completed_requires_a_completion_timestamp_from_today() {
+        let graph = tempfile::tempdir().unwrap();
+        let pages = graph.path().join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        std::fs::write(
+            pages.join("Completed.md"),
+            concat!(
+                "- DONE completed today\n",
+                "  SCHEDULED: <2021-10-21 Thu>\n",
+                "  :LOGBOOK:\n",
+                "  * State \"DONE\" from \"TODO\" [2026-12-01 Tue 09:00]\n",
+                "  :END:\n",
+                "- DONE completed yesterday\n",
+                "  SCHEDULED: <2021-10-21 Thu>\n",
+                "  :LOGBOOK:\n",
+                "  * State \"DONE\" from \"TODO\" [2026-11-30 Mon 09:00]\n",
+                "  :END:\n",
+                "- DONE planned today without a completion time\n",
+                "  SCHEDULED: <2026-12-01 Tue>\n",
+            ),
+        )
+        .unwrap();
+        let mut store = TaskStore::open(graph.path()).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let tasks = store.list(today, false).unwrap();
+        let activity = Activity::default();
+        let visible = tasks
+            .iter()
+            .filter(|task| completed_in_view(View::Today, task, today, activity.time(task)))
+            .map(|task| task.title.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(visible, ["completed today"]);
+        let yesterday = tasks
+            .iter()
+            .find(|task| task.title == "completed yesterday")
+            .unwrap();
+        assert!(completed_in_view(View::Overdue, yesterday, today, None));
+    }
+
+    #[gpui::test]
+    fn expanded_completed_rows_keep_their_content_height_at_the_bottom(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{AppContext as _, ListOffset, point, px, size};
+
+        let graph = tempfile::tempdir().unwrap();
+        let pages = graph.path().join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        let source = (0..200)
+            .map(|index| {
+                let title = if index == 20 {
+                    "aspen rasa service".to_owned()
+                } else {
+                    format!("completed {index}")
+                };
+                format!(
+                    "- DONE {title}\n  SCHEDULED: <2021-10-21 Thu>\n  :LOGBOOK:\n  * State \"DONE\" from \"TODO\" [2026-12-01 Tue 10:00]\n  :END:\n"
+                )
+            })
+            .collect::<String>();
+        std::fs::write(pages.join("Completed.md"), source).unwrap();
+        let mut store = TaskStore::open(graph.path()).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let tasks = store.list(today, false).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_empty_window();
+        let view = window.update(|window, cx| {
+            cx.new(|cx| {
+                let mut app = TodoApp::new(Locale::load(), window, cx);
+                app.store = Some(store);
+                app.tasks = tasks;
+                app.today = today;
+                app.show_completed = false;
+                app
+            })
+        });
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone()
+        });
+        window.update(|_, cx| {
+            view.update(cx, |app, cx| app.toggle_completed(cx));
+        });
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone()
+        });
+        let count = window.update(|_, cx| view.read(cx).list.item_count());
+        window.update(|_, cx| {
+            view.read(cx).list.scroll_to(ListOffset {
+                item_ix: count,
+                offset_in_item: px(0.),
+            });
+        });
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone()
+        });
+        let heights = window.update(|_, cx| {
+            let list = &view.read(cx).list;
+            (1..count)
+                .filter_map(|index| list.bounds_for_item(index))
+                .map(|bounds| bounds.size.height)
+                .collect::<Vec<_>>()
+        });
+        assert!(!heights.is_empty());
+        assert!(
+            heights.iter().all(|height| *height <= px(200.)),
+            "unexpected completed row heights: {heights:?}"
+        );
+        let ordinals = window.update(|_, cx| {
+            view.read(cx)
+                .entries
+                .iter()
+                .filter_map(|entry| match *entry {
+                    appearance::Entry::Task { ordinal, .. } => Some(ordinal),
+                    _ => None,
+                })
+                .collect::<std::collections::HashSet<_>>()
+        });
+        assert_eq!(ordinals.len(), 200);
+
+        let selected = window.update(|window, cx| {
+            let (index, ordinal) = view
+                .read(cx)
+                .entries
+                .iter()
+                .rev()
+                .find_map(|entry| match *entry {
+                    appearance::Entry::Task { index, ordinal } => Some((index, ordinal)),
+                    _ => None,
+                })
+                .unwrap();
+            view.update(cx, |app, cx| {
+                app.selected = Some(ordinal);
+                app.show_editor(index, window, cx);
+            });
+            index
+        });
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone()
+        });
+        let heights = window.update(|_, cx| {
+            let app = view.read(cx);
+            (1..count)
+                .filter_map(|index| app.list.bounds_for_item(index))
+                .map(|bounds| bounds.size.height)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(window.update(|_, cx| view.read(cx).editor.as_ref().map(|_| selected)), Some(selected));
+        assert!(
+            heights.iter().all(|height| *height <= px(200.)),
+            "selected completed row heights: {heights:?}"
+        );
+
+        let tasks = window.update(|_, cx| view.read(cx).tasks.clone());
+        window.update(|_, cx| {
+            view.update(cx, |app, cx| app.apply_external(tasks, today, cx));
+        });
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone()
+        });
+        let heights = window.update(|_, cx| {
+            let list = &view.read(cx).list;
+            (1..count)
+                .filter_map(|index| list.bounds_for_item(index))
+                .map(|bounds| bounds.size.height)
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            heights.iter().all(|height| *height <= px(200.)),
+            "completed row heights after external refresh: {heights:?}"
+        );
     }
 }

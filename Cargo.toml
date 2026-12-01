@@ -23,4 +23,5 @@ umol-edn = "0.11"
 
 [dev-dependencies]
 fluent-syntax = "0.12"
+gpui = { version = "0.2.2", features = ["test-support"] }
 tempfile = "3"
