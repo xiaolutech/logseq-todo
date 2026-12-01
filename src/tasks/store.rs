@@ -130,11 +130,13 @@ impl TaskStore {
         if let Some(id) = selector.durable_id() {
             return Ok((format!("logseq://graph/{graph}?block-id={id}"), None));
         }
-        if snapshot
-            .root()
-            .properties()
-            .iter()
-            .any(|property| property.normalized_key() == "id")
+        let block = snapshot.root();
+        // The property writer can split multiline content, which the text editor then refuses.
+        if block.text().contains('\n')
+            || block
+                .properties()
+                .iter()
+                .any(|property| property.normalized_key() == "id")
         {
             return Ok(page());
         }

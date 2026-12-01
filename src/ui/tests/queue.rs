@@ -55,6 +55,48 @@ fn jump_keeps_the_editor_and_queued_edit_on_the_new_id(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn jumping_from_a_deadline_task_saves_the_draft_and_leaves_it_editable(
+    cx: &mut gpui::TestAppContext,
+) {
+    use logseq_graph::domain::TaskMarker;
+
+    let deadline = "  DEADLINE: <2026-12-01 Tue>\n";
+    let (graph, view, window) = open_graph(cx, &format!("- DOING alpha\n{deadline}"));
+    window.simulate_keystrokes("j");
+    window.simulate_keystrokes("e");
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            let id = editor.task.clone();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("draft title", window, cx);
+            });
+            app.jump_to_source(id, cx);
+        });
+    });
+    window.run_until_parked();
+    let path = page_path(&graph);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("- DOING draft title\n{deadline}")
+    );
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("- TODO draft title\n{deadline}")
+    );
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("logseq://graph/graph?page=Tasks")
+    );
+}
+
+#[gpui::test]
 fn status_undo_survives_a_jump_that_assigns_an_id(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
