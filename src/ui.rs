@@ -166,20 +166,12 @@ impl TodoApp {
                         app.show_completed = false;
                         app.today = today;
                         app.activity = activity.unwrap_or_else(|error| {
-                            app.error = Some(app.locale.error(
-                                "Could not load local task activity",
-                                "无法读取本地任务记录",
-                                error,
-                            ));
+                            app.error = Some(app.locale.error("error-load-activity", error));
                             Activity::default()
                         });
                     }
                     Err(error) => {
-                        app.error = Some(app.locale.error(
-                            "Could not open graph",
-                            "无法打开图谱",
-                            error,
-                        ));
+                        app.error = Some(app.locale.error("error-open-graph", error));
                     }
                 }
                 cx.notify();
@@ -198,7 +190,7 @@ impl TodoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(self.locale.tr("Open graph", "打开图谱").into()),
+            prompt: Some(self.locale.text("open-graph").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = picker.await;
@@ -209,16 +201,14 @@ impl TodoApp {
                     }
                 }
                 Ok(Err(error)) => {
-                    app.error = Some(app.locale.error(
-                        "Could not open the folder picker. You can pass the graph folder on the command line",
-                        "无法打开文件夹选择器。你可以通过命令行指定图谱文件夹",
-                        error,
-                    ));
+                    app.error = Some(app.locale.error("error-folder-picker", error));
                     cx.notify();
                 }
                 _ => {}
-            }).ok();
-        }).detach();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn update_graph(&mut self, change: Option<(usize, Change)>, cx: &mut Context<Self>) {
@@ -266,11 +256,7 @@ impl TodoApp {
                                 tasks.iter().find(|task| before.same_position(task))
                         {
                             if let Err(error) = app.activity.record(&before, after) {
-                                app.error = Some(app.locale.error(
-                                    "Task saved, but activity could not be recorded",
-                                    "已保存任务，但无法记录操作时间",
-                                    error,
-                                ));
+                                app.error = Some(app.locale.error("error-record-activity", error));
                             }
                             if before.status != after.status {
                                 app.animate_status(before, after, undo, cx);
@@ -302,9 +288,7 @@ impl TodoApp {
                         }
                     }
                     Err(error) => {
-                        let refresh =
-                            app.locale
-                                .error("Could not refresh tasks", "无法刷新任务", error);
+                        let refresh = app.locale.error("error-refresh", error);
                         app.error = Some(match app.error.take() {
                             Some(edit_error) => format!("{edit_error} {refresh}"),
                             None => refresh,
@@ -555,16 +539,14 @@ impl TodoApp {
         cx.notify();
     }
 
-    fn switch_language(&mut self, cx: &mut Context<Self>) {
-        self.locale = self.locale.other();
+    fn switch_language(&mut self, locale: Locale, cx: &mut Context<Self>) {
+        self.locale = locale;
         gpui_component::set_locale(self.locale.code());
-        self.error = self.locale.save().err().map(|error| {
-            self.locale.error(
-                "Could not save language preference",
-                "无法保存语言设置",
-                error,
-            )
-        });
+        self.error = self
+            .locale
+            .save()
+            .err()
+            .map(|error| self.locale.error("error-save-language", error));
         cx.notify();
     }
 
@@ -582,14 +564,6 @@ impl TodoApp {
     fn toggle_density(&mut self, cx: &mut Context<Self>) {
         self.compact = !self.compact;
         cx.notify();
-    }
-
-    fn task_title<'a>(&self, task: &'a Task) -> &'a str {
-        if task.title_text().is_empty() {
-            self.locale.tr("Untitled task", "未命名任务")
-        } else {
-            &task.title
-        }
     }
 
     fn groups(&self) -> Vec<Vec<usize>> {

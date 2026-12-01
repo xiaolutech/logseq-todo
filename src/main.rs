@@ -55,7 +55,7 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(860.), px(550.))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Logseq Todo".into()),
+                        title: Some(locale.text("app-name").into()),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -74,10 +74,7 @@ fn main() {
             match window {
                 Ok(_) => cx.activate(true),
                 Err(error) => {
-                    eprintln!(
-                        "{}",
-                        locale.error("Cannot open Logseq Todo", "无法打开 Logseq Todo", error)
-                    );
+                    eprintln!("{}", locale.error("error-startup", error));
                     cx.quit();
                 }
             }

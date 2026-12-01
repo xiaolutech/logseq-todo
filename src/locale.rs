@@ -1,26 +1,60 @@
-use std::{fmt::Display, fs, path::PathBuf};
+use std::{collections::BTreeMap, fmt::Display, fs, path::PathBuf, sync::LazyLock};
 
 use anyhow::{Context as _, Result};
 use chrono::{Datelike, NaiveDate};
 use directories::ProjectDirs;
+use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
+use include_dir::{Dir, include_dir};
 use logseq_todo::tasks::{TaskEditError, View};
 
+static CATALOGS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/locales");
+const DEFAULT: Locale = Locale("en");
+static BUNDLES: LazyLock<BTreeMap<&str, FluentBundle<FluentResource>>> = LazyLock::new(|| {
+    CATALOGS
+        .dirs()
+        .map(|dir| {
+            let code = dir
+                .path()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("locale directory");
+            let path = dir.path().join("main.ftl");
+            let source = dir
+                .get_file(path)
+                .and_then(|file| file.contents_utf8())
+                .expect("locale main.ftl");
+            let resource = FluentResource::try_new(source.into()).expect("valid Fluent catalog");
+            let mut bundle =
+                FluentBundle::new_concurrent(vec![code.parse().expect("valid locale code")]);
+            bundle.set_use_isolating(false);
+            bundle.add_resource(resource).expect("unique Fluent keys");
+            (code, bundle)
+        })
+        .collect()
+});
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Locale {
-    English,
-    Chinese,
-}
+pub struct Locale(&'static str);
 
 impl Locale {
     fn parse(value: &str) -> Option<Self> {
-        let primary = value.trim().split(['-', '_', '.', '@']).next()?;
-        if primary.eq_ignore_ascii_case("zh") {
-            Some(Self::Chinese)
-        } else if primary.eq_ignore_ascii_case("en") {
-            Some(Self::English)
-        } else {
-            None
-        }
+        let normalized = value.trim().split(['.', '@']).next()?.replace('_', "-");
+        Self::available()
+            .find(|locale| locale.0.eq_ignore_ascii_case(&normalized))
+            .or_else(|| {
+                let primary = normalized.split('-').next()?;
+                Self::available().find(|locale| {
+                    locale
+                        .0
+                        .split('-')
+                        .next()
+                        .is_some_and(|language| language.eq_ignore_ascii_case(primary))
+                })
+            })
+    }
+
+    pub fn available() -> impl Iterator<Item = Self> {
+        BUNDLES.keys().copied().map(Self)
     }
 
     fn settings_path() -> Option<PathBuf> {
@@ -37,7 +71,7 @@ impl Locale {
                 Self::parse(&saved)
             })
             .or_else(|| sys_locale::get_locale().as_deref().and_then(Self::parse))
-            .unwrap_or(Self::English)
+            .unwrap_or(DEFAULT)
     }
 
     pub fn save(self) -> Result<()> {
@@ -48,125 +82,133 @@ impl Locale {
     }
 
     pub fn code(self) -> &'static str {
-        self.tr("en", "zh-CN")
+        self.0
     }
 
-    pub fn other(self) -> Self {
-        match self {
-            Self::English => Self::Chinese,
-            Self::Chinese => Self::English,
-        }
+    pub fn text(self, key: &str) -> String {
+        self.format(key, None)
     }
 
-    pub fn tr<'a>(self, en: &'a str, zh: &'a str) -> &'a str {
-        match self {
-            Self::English => en,
-            Self::Chinese => zh,
-        }
+    fn format(self, key: &str, args: Option<&FluentArgs<'_>>) -> String {
+        [self, DEFAULT]
+            .into_iter()
+            .find_map(|locale| {
+                let bundle = BUNDLES.get(locale.0)?;
+                let pattern = bundle.get_message(key)?.value()?;
+                let mut errors = Vec::new();
+                let formatted = bundle.format_pattern(pattern, args, &mut errors);
+                errors.is_empty().then(|| formatted.into_owned())
+            })
+            .unwrap_or_else(|| key.to_owned())
     }
 
-    pub fn date(self, date: NaiveDate, weekday: bool) -> String {
-        match self {
-            Self::English => date
-                .format(if weekday { "%A, %B %-d" } else { "%b %-d" })
-                .to_string(),
-            Self::Chinese => {
-                let day = date.format("%-m月%-d日");
-                let weekday_name = [
-                    "星期一",
-                    "星期二",
-                    "星期三",
-                    "星期四",
-                    "星期五",
-                    "星期六",
-                    "星期日",
-                ];
-                if weekday {
-                    format!(
-                        "{day} {}",
-                        weekday_name[date.weekday().num_days_from_monday() as usize]
-                    )
-                } else {
-                    day.to_string()
-                }
-            }
-        }
+    pub fn variable(self, key: &str, argument: &'static str, value: String) -> String {
+        let mut args = FluentArgs::new();
+        args.set(argument, value);
+        self.format(key, Some(&args))
+    }
+
+    fn date(self, key: &str, date: NaiveDate) -> String {
+        let mut args = FluentArgs::new();
+        args.set("year", date.year());
+        args.set("month", date.month());
+        args.set("day", date.day());
+        args.set("weekday", date.weekday().number_from_monday());
+        self.format(key, Some(&args))
+    }
+
+    pub fn heading_date(self, date: NaiveDate) -> String {
+        self.date("date-heading", date)
     }
 
     pub fn journal(self, date: NaiveDate) -> String {
-        format!("{} / {}", self.tr("Journal", "日记"), self.full_date(date))
-    }
-
-    fn full_date(self, date: NaiveDate) -> String {
-        date.format(self.tr("%b %-d, %Y", "%Y年%-m月%-d日"))
-            .to_string()
+        self.date("journal-date", date)
     }
 
     pub fn task_date(self, date: NaiveDate, today: NaiveDate) -> String {
         if date == today {
-            self.view(View::Today).to_owned()
+            self.view(View::Today)
         } else if date.year() == today.year() {
-            self.date(date, false)
+            self.date("date-short", date)
         } else {
-            self.full_date(date)
+            self.date("date-full", date)
         }
     }
 
-    pub fn view(self, view: View) -> &'static str {
+    pub fn view(self, view: View) -> String {
         match view {
-            View::Today => self.tr("Today", "今天"),
-            View::Overdue => self.tr("Overdue", "已逾期"),
-            View::Upcoming => self.tr("Upcoming", "即将到期"),
-            View::Status(_) => view.label(),
+            View::Today => self.text("today"),
+            View::Overdue => self.text("overdue"),
+            View::Upcoming => self.text("upcoming"),
+            View::Status(_) => view.label().to_owned(),
         }
     }
 
-    pub fn count(self, total: usize) -> String {
-        let noun = if total == 1 { "task" } else { "tasks" };
-        format!("{total} {}", self.tr(noun, "项任务"))
+    pub fn count(self, key: &str, total: usize) -> String {
+        let mut args = FluentArgs::new();
+        args.set("count", total);
+        self.format(key, Some(&args))
     }
 
-    pub fn error(self, en: &str, zh: &str, detail: impl Display) -> String {
-        format!("{}: {detail:#}", self.tr(en, zh))
+    pub fn error(self, key: &str, detail: impl Display) -> String {
+        self.variable(key, "detail", format!("{detail:#}"))
     }
 
     pub fn edit_error(self, error: &anyhow::Error) -> String {
-        let Some(error_kind) = error.downcast_ref::<TaskEditError>() else {
-            return self.error("Could not edit task", "无法修改任务", error);
-        };
-        match error_kind {
-            TaskEditError::InvalidTitle => {
-                self.tr("Enter non-empty task text.", "请输入非空的任务内容。")
-            }
-            TaskEditError::Stale => self.tr(
-                "This task changed in Logseq. Refresh the graph before editing it again.",
-                "此任务已在 Logseq 中更改，请刷新图谱后重试。",
-            ),
-            TaskEditError::Metadata => self.tr(
-                "Change priority or dates with the dedicated controls, not in task text.",
-                "请使用专用控件修改优先级或日期，而不是在任务内容中修改。",
-            ),
+        match error.downcast_ref::<TaskEditError>() {
+            None => self.error("error-edit-task", error),
+            Some(TaskEditError::InvalidTitle) => self.text("error-invalid-title"),
+            Some(TaskEditError::Stale) => self.text("error-stale-task"),
+            Some(TaskEditError::Metadata) => self.text("error-task-metadata"),
         }
-        .to_owned()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use logseq_graph::domain::TaskMarker;
-
     use super::*;
+    use fluent_syntax::ast::Entry;
+    use logseq_graph::domain::TaskMarker;
+    use std::collections::BTreeSet;
+
+    const ENGLISH: Locale = DEFAULT;
+    const CHINESE: Locale = Locale("zh-CN");
+
+    #[test]
+    fn catalogs_have_matching_keys_and_missing_language_falls_back() {
+        let mut keys = None;
+        for dir in CATALOGS.dirs() {
+            let file = dir.get_file(dir.path().join("main.ftl")).unwrap();
+            let resource = FluentResource::try_new(file.contents_utf8().unwrap().into()).unwrap();
+            let current = resource
+                .entries()
+                .filter_map(|entry| match entry {
+                    Entry::Message(message) => Some(message.id.name.to_owned()),
+                    _ => None,
+                })
+                .collect::<BTreeSet<_>>();
+            if let Some(keys) = &keys {
+                assert_eq!(&current, keys, "{:?}", dir.path());
+            } else {
+                keys = Some(current);
+            }
+        }
+        assert_eq!(Locale("fr").text("today"), "Today");
+        assert_eq!(ENGLISH.count("task-count", 1), "1 task");
+        assert_eq!(ENGLISH.count("task-count", 2), "2 tasks");
+        assert_eq!(CHINESE.count("task-count", 2), "2 项任务");
+    }
 
     #[test]
     fn localizes_labels_and_dates() {
-        assert_eq!(Locale::parse("zh_CN.UTF-8"), Some(Locale::Chinese));
-        assert_eq!(Locale::parse("en-GB"), Some(Locale::English));
+        assert_eq!(Locale::parse("zh_CN.UTF-8"), Some(CHINESE));
+        assert_eq!(Locale::parse("en-GB"), Some(ENGLISH));
         assert_eq!(Locale::parse("de-DE"), None);
         let date = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        assert_eq!(Locale::English.date(date, true), "Tuesday, December 1");
-        assert_eq!(Locale::Chinese.date(date, true), "12月1日 星期二");
-        assert_eq!(Locale::Chinese.date(date, false), "12月1日");
-        assert_eq!(Locale::Chinese.view(View::Today), "今天");
+        assert_eq!(ENGLISH.heading_date(date), "Tuesday, December 1");
+        assert_eq!(CHINESE.heading_date(date), "12月1日 星期二");
+        assert_eq!(CHINESE.date("date-short", date), "12月1日");
+        assert_eq!(CHINESE.view(View::Today), "今天");
     }
 
     #[test]
@@ -175,27 +217,24 @@ mod tests {
         let future = NaiveDate::from_ymd_opt(2027, 3, 5).unwrap();
         let past = NaiveDate::from_ymd_opt(2025, 3, 5).unwrap();
         let same_year = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
-        assert_eq!(Locale::English.task_date(future, today), "Mar 5, 2027");
-        assert_eq!(Locale::Chinese.task_date(future, today), "2027年3月5日");
-        assert_eq!(Locale::English.task_date(past, today), "Mar 5, 2025");
-        assert_eq!(Locale::English.task_date(same_year, today), "Dec 19");
-        assert_eq!(Locale::Chinese.task_date(today, today), "今天");
+        assert_eq!(ENGLISH.task_date(future, today), "Mar 5, 2027");
+        assert_eq!(CHINESE.task_date(future, today), "2027年3月5日");
+        assert_eq!(ENGLISH.task_date(past, today), "Mar 5, 2025");
+        assert_eq!(ENGLISH.task_date(same_year, today), "Dec 19");
+        assert_eq!(CHINESE.task_date(today, today), "今天");
     }
 
     #[test]
     fn keeps_status_labels_as_logseq_markers_in_both_languages() {
-        for locale in [Locale::English, Locale::Chinese] {
+        for locale in Locale::available() {
             for marker in TaskMarker::ALL {
                 let view = View::Status(marker);
                 assert_eq!(locale.view(view), view.label());
             }
         }
+        assert_eq!(CHINESE.view(View::Status(TaskMarker::Wait)), "WAITING");
         assert_eq!(
-            Locale::Chinese.view(View::Status(TaskMarker::Wait)),
-            "WAITING"
-        );
-        assert_eq!(
-            Locale::Chinese.view(View::Status(TaskMarker::Cancelled)),
+            CHINESE.view(View::Status(TaskMarker::Cancelled)),
             "CANCELED"
         );
     }

@@ -23,10 +23,11 @@ Debian/Ubuntu, install `pkg-config libfontconfig1-dev libxkbcommon-dev
 libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan1` and a Vulkan driver
 (e.g. `mesa-vulkan-drivers`). The Linux picker needs a desktop portal.
 
-The app follows your system language (English or Simplified Chinese; other
-languages fall back to English). Use the **语言：简体中文** / **Language: English**
-button in the sidebar to switch and save your choice, or set
+The app follows your system language when supported and otherwise uses English.
+Choose a language in **Settings** to save your choice, or set
 `LOGSEQ_TODO_LANGUAGE=zh-CN` or `LOGSEQ_TODO_LANGUAGE=en` to override it at launch.
+To add a language, add `locales/<language-tag>/main.ftl` with the same Fluent
+message IDs as the English catalog. The app discovers it automatically at build time.
 Status markers such as `TODO` and `DOING` are not translated. Only statuses
 with tasks appear in the sidebar; all statuses remain available when changing
 a task's status.

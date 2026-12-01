@@ -1,0 +1,104 @@
+app-name = Logseq Todo
+language-name = English
+today = Today
+overdue = Overdue
+upcoming = Upcoming
+no-graph = No graph
+by-status = BY STATUS
+shortcuts = ⌨ Shortcuts
+shortcut-move = Move
+shortcut-complete = Complete / reopen
+shortcut-work = Start / pause
+shortcut-edit = Edit
+shortcut-view = Switch view
+shortcut-appearance = Theme / density
+settings = Settings
+theme-light = Theme: Dark → Light
+theme-dark = Theme: Light → Dark
+untitled-block = Untitled block
+untitled-task = Untitled task
+no-priority = None
+tomorrow = Tomorrow
+next-week = Next week
+task-details = Task details
+task-text = TASK TEXT
+saving = Saving…
+save-hint = Ctrl/⌘ + Enter or click away to save
+status = Status
+priority = Priority
+scheduled = Scheduled
+deadline = Deadline
+no-date = No date
+source = LOGSEQ SOURCE
+block-number = Block #{ $count }
+loading = Loading…
+open-graph-hint = Open a Logseq Markdown graph to see its tasks.
+no-tasks = No tasks in this view.
+open-graph = Open graph
+open-graph-action = Open graph…
+completed-count = Completed ({ $count })
+recent-activity = Recent activity
+unknown-time = Time unknown
+task-updated = Task updated
+undo = Undo
+refresh = ↻ Refresh
+comfortable = ☷ Comfortable
+compact = ☰ Compact
+error-load-activity = Could not load local task activity: { $detail }
+error-open-graph = Could not open graph: { $detail }
+error-folder-picker = Could not open the folder picker. You can pass the graph folder on the command line: { $detail }
+language-option = Language: { $language }
+error-record-activity = Task saved, but activity could not be recorded: { $detail }
+error-refresh = Could not refresh tasks: { $detail }
+error-save-language = Could not save language preference: { $detail }
+error-startup = Cannot open Logseq Todo: { $detail }
+error-edit-task = Could not edit task: { $detail }
+error-invalid-title = Enter non-empty task text.
+error-stale-task = This task changed in Logseq. Refresh the graph before editing it again.
+error-task-metadata = Change priority or dates with the dedicated controls, not in task text.
+
+task-count = { $count ->
+    [one] { $count } task
+   *[other] { $count } tasks
+    }
+date-heading = { weekday-name }, { month-long-name } { $day }
+date-short = { month-short-name } { $day }
+date-full = { date-short }, { $year }
+journal-date = Journal / { date-full }
+weekday-name = { $weekday ->
+     [1] Monday
+     [2] Tuesday
+     [3] Wednesday
+     [4] Thursday
+     [5] Friday
+     [6] Saturday
+    *[7] Sunday
+    }
+month-long-name = { $month ->
+     [1] January
+     [2] February
+     [3] March
+     [4] April
+     [5] May
+     [6] June
+     [7] July
+     [8] August
+     [9] September
+     [10] October
+     [11] November
+    *[12] December
+    }
+month-short-name = { $month ->
+     [1] Jan
+     [2] Feb
+     [3] Mar
+     [4] Apr
+     [5] May
+     [6] Jun
+     [7] Jul
+     [8] Aug
+     [9] Sep
+     [10] Oct
+     [11] Nov
+    *[12] Dec
+    }
