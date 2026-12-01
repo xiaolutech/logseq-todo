@@ -97,12 +97,7 @@ fn work_status(marker: TaskMarker) -> Option<TaskMarker> {
     })
 }
 
-fn completed_in_view(
-    view: View,
-    task: &Task,
-    today: NaiveDate,
-    completed_at: Option<i64>,
-) -> bool {
+fn completed_in_view(view: View, task: &Task, today: NaiveDate, completed_at: Option<i64>) -> bool {
     if view == View::Today {
         completed_at
             .and_then(DateTime::from_timestamp_micros)
@@ -867,10 +862,15 @@ impl TodoApp {
             }
             key @ ("j" | "k" | "e" | "x" | "w") => {
                 let rows: Vec<_> = self
-                    .groups()
+                    .entries
                     .iter()
                     .enumerate()
-                    .flat_map(|(group, (_, tasks))| tasks.iter().map(move |task| (group, *task)))
+                    .filter_map(|(list_index, entry)| match *entry {
+                        appearance::Entry::Task { index, ordinal } => {
+                            Some((ordinal, index, list_index + 1))
+                        }
+                        _ => None,
+                    })
                     .collect();
                 let Some(last) = rows.len().checked_sub(1) else {
                     return;
@@ -883,9 +883,8 @@ impl TodoApp {
                             ("k", Some(_)) => current.saturating_sub(1),
                             _ => 0,
                         };
-                        self.selected = Some(selected);
-                        self.list
-                            .scroll_to_reveal_item(selected + rows[selected].0 + 1);
+                        self.selected = Some(rows[selected].0);
+                        self.list.scroll_to_reveal_item(rows[selected].2);
                         cx.notify();
                     }
                     "e" => self.show_editor(rows[current].1, window, cx),
@@ -1047,6 +1046,12 @@ mod tests {
         window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
             view.clone()
         });
+        window.simulate_keystrokes("j");
+        assert_eq!(window.update(|_, cx| view.read(cx).selected), Some(0));
+        window.simulate_keystrokes("j");
+        assert_eq!(window.update(|_, cx| view.read(cx).selected), Some(1));
+        window.simulate_keystrokes("k");
+        assert_eq!(window.update(|_, cx| view.read(cx).selected), Some(0));
         let count = window.update(|_, cx| view.read(cx).list.item_count());
         window.update(|_, cx| {
             view.read(cx).list.scroll_to(ListOffset {
@@ -1108,7 +1113,10 @@ mod tests {
                 .map(|bounds| bounds.size.height)
                 .collect::<Vec<_>>()
         });
-        assert_eq!(window.update(|_, cx| view.read(cx).editor.as_ref().map(|_| selected)), Some(selected));
+        assert_eq!(
+            window.update(|_, cx| view.read(cx).editor.as_ref().map(|_| selected)),
+            Some(selected)
+        );
         assert!(
             heights.iter().all(|height| *height <= px(200.)),
             "selected completed row heights: {heights:?}"

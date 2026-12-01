@@ -702,26 +702,18 @@ impl TodoApp {
             })
             .child(
                 div()
-                    .id("task-content")
+                    .id("edit-task")
                     .flex_1()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.selected = Some(ordinal);
+                        app.show_editor(index, window, cx);
+                    }))
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .items_start()
+                    .gap(px(2.))
                     .child(
-                        div()
-                            .id("edit-task")
-                            .max_w_full()
-                            .min_w_0()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.selected = Some(ordinal);
-                                app.show_editor(index, window, cx);
-                            }))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
                         div()
                             .min_w_0()
                             .text_size(px(15.))
@@ -805,7 +797,6 @@ impl TodoApp {
                                     .child(format!("#{}", task.block_position())),
                             ),
                     ),
-                ),
             );
         if let Some(motion) = motion.filter(|motion| motion.collapsing) {
             let height = motion
