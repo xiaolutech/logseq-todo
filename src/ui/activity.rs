@@ -15,10 +15,8 @@ use std::{
 };
 
 use chrono::Local;
-use directories::ProjectDirs;
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::{Task, status_group};
-use sha2::{Digest, Sha256};
 
 /// Rewrite the log once it holds more lines than this.
 const MAX_LINES: usize = 4_096;
@@ -83,13 +81,9 @@ pub(super) struct Activity {
 
 impl Activity {
     pub(super) fn open(root: &Path) -> io::Result<Self> {
-        let dirs = ProjectDirs::from("com", "Xiaolutech", "Logseq Todo")
+        let path = logseq_todo::paths::activity(root)
             .ok_or_else(|| io::Error::other("No application data directory"))?;
-        let fingerprint = Sha256::digest(root.as_os_str().as_encoded_bytes());
-        Self::at(
-            dirs.data_local_dir()
-                .join(format!("{fingerprint:x}.activity")),
-        )
+        Self::at(path)
     }
 
     fn at(path: PathBuf) -> io::Result<Self> {

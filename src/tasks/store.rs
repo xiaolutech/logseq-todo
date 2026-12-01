@@ -6,13 +6,11 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
-use directories::ProjectDirs;
 use logseq_graph::domain::{
     JournalDate, PageCommit, PageOperation, QueryContext, QueryOutcome, RootedSnapshot, TaskEdit,
     TaskMarker,
 };
 use logseq_graph::engine::{Freshness, Graph, OpenOptions};
-use sha2::{Digest, Sha256};
 
 use super::change::{Change, StatusUndo, TaskEditError};
 use super::task::{Task, editable_facts, editable_parts, parent_titles};
@@ -44,10 +42,9 @@ impl TaskStore {
         let root = path
             .canonicalize()
             .with_context(|| format!("Cannot open {}", path.display()))?;
-        let dirs = ProjectDirs::from("com", "Xiaolutech", "Logseq Todo")
-            .context("Could not locate the app's cache directory")?;
-        let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
-        Self::open_index(root, &dirs.cache_dir().join(format!("{key:x}.sqlite")))
+        let index =
+            crate::paths::index(&root).context("Could not locate the app's cache directory")?;
+        Self::open_index(root, &index)
     }
 
     /// Open a graph whose SQLite index lives at `index` instead of the app cache directory.

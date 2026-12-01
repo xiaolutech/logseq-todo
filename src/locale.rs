@@ -2,7 +2,6 @@ use std::{collections::BTreeMap, fmt::Display, fs, path::PathBuf, sync::LazyLock
 
 use anyhow::{Context as _, Result};
 use chrono::{Datelike, NaiveDate};
-use directories::ProjectDirs;
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use include_dir::{Dir, include_dir};
 use logseq_todo::tasks::{TaskEditError, View};
@@ -58,8 +57,7 @@ impl Locale {
     }
 
     fn settings_path() -> Option<PathBuf> {
-        ProjectDirs::from("com", "Xiaolutech", "Logseq Todo")
-            .map(|dirs| dirs.config_dir().join("language"))
+        logseq_todo::paths::language()
     }
 
     pub fn load() -> Self {
