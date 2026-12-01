@@ -938,6 +938,30 @@ mod tests {
     }
 
     #[test]
+    fn clears_priority_without_changing_the_status_or_title() {
+        let (_tmp, mut store, file) = fixture();
+        let find = |store: &mut TaskStore| {
+            store
+                .list(date(1), false)
+                .unwrap()
+                .into_iter()
+                .find(|task| task.title == "Send the homepage mockups")
+                .unwrap()
+        };
+        let before = find(&mut store);
+        assert_eq!(before.priority(), Some(Priority::A));
+        store.edit(&before, Change::Priority(None)).unwrap();
+        let after = find(&mut store);
+        assert_eq!(after.priority(), None);
+        assert_eq!(after.status, before.status);
+        assert!(
+            fs::read_to_string(file)
+                .unwrap()
+                .starts_with("- TODO Send the homepage mockups\n")
+        );
+    }
+
+    #[test]
     fn refuses_to_overwrite_an_external_edit_or_add_priority() {
         let (_tmp, mut store, file) = fixture();
         let task = store

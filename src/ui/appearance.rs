@@ -624,10 +624,12 @@ impl TodoApp {
         let next = work_status(task.status);
         let pill = div()
             .id("row-status")
+            .mt(px(2.))
+            .flex_shrink_0()
             .rounded_full()
             .border_1()
-            .px_2()
-            .py(px(2.))
+            .px(px(6.))
+            .line_height(px(18.))
             .text_size(px(10.5))
             .font_weight(FontWeight::SEMIBOLD)
             .when(task.status == TaskMarker::Later, |el| el.border_dashed())
@@ -669,13 +671,34 @@ impl TodoApp {
             .id(("task", index))
             .flex()
             .items_start()
-            .gap_3()
+            .gap_2()
             .px_3()
             .py(px(if self.compact { 6. } else { 12. }))
             .rounded(px(8.))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
             .child(circle)
+            .child(pill)
+            .when_some(priority, |el, (priority, color)| {
+                el.child(
+                    self.priority_menu(
+                        index,
+                        Button::new("row-priority")
+                            .ghost()
+                            .mt(px(2.))
+                            .h(px(20.))
+                            .px(px(6.))
+                            .rounded_full()
+                            .border_color(rgb(mixed_color(p.canvas, color, 0.32)))
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(color))
+                            .label(format!("#{}", priority.as_str()))
+                            .disabled(!can_edit),
+                        cx,
+                    ),
+                )
+            })
             .child(
                 div()
                     .id("edit-task")
@@ -773,27 +796,6 @@ impl TodoApp {
                                     .child(format!("#{}", task.block_position())),
                             ),
                     ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_shrink_0()
-                    .when_some(priority, |el, (priority, color)| {
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(2.))
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(color))
-                                .child(glyph("icons/flag.svg", 14., color))
-                                .child(priority.as_str()),
-                        )
-                    })
-                    .child(pill),
             );
         if let Some(motion) = motion.filter(|motion| motion.collapsing) {
             let height = motion
@@ -839,46 +841,53 @@ impl TodoApp {
             })
     }
 
+    fn priority_menu(&self, index: usize, trigger: Button, cx: &Context<Self>) -> impl IntoElement {
+        let priority = self.tasks[index].priority();
+        let this = cx.weak_entity();
+        let none = self.locale.text("no-priority");
+        trigger.dropdown_menu(move |menu, _, _| {
+            [
+                None,
+                Some(Priority::A),
+                Some(Priority::B),
+                Some(Priority::C),
+            ]
+            .into_iter()
+            .fold(menu, |menu, choice| {
+                let this = this.clone();
+                menu.item(
+                    PopupMenuItem::new(choice.map_or_else(
+                        || none.to_owned(),
+                        |priority| format!("⚑ {}", priority.as_str()),
+                    ))
+                    .checked(choice == priority)
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |app, cx| {
+                            app.update_graph(Some((index, Change::Priority(choice))), cx);
+                        })
+                        .ok();
+                    }),
+                )
+            })
+        })
+    }
+
     fn details(&self, editor: &Editor, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.locale;
         let task = &self.tasks[editor.task];
         let idx = editor.task;
-        let priority = task.priority();
-        let this = cx.weak_entity();
-        let none = lang.text("no-priority");
-        let priority_menu = Button::new("detail-priority")
-            .small()
-            .outline()
-            .label(priority.map_or_else(
-                || format!("{none}  ▾"),
-                |priority| format!("⚑ {}  ▾", priority.as_str()),
-            ))
-            .disabled(self.busy)
-            .dropdown_menu(move |menu, _, _| {
-                [
-                    None,
-                    Some(Priority::A),
-                    Some(Priority::B),
-                    Some(Priority::C),
-                ]
-                .into_iter()
-                .fold(menu, |menu, choice| {
-                    let this = this.clone();
-                    menu.item(
-                        PopupMenuItem::new(choice.map_or_else(
-                            || none.to_owned(),
-                            |priority| format!("⚑ {}", priority.as_str()),
-                        ))
-                        .checked(choice == priority)
-                        .on_click(move |_, _, cx| {
-                            this.update(cx, |app, cx| {
-                                app.update_graph(Some((idx, Change::Priority(choice))), cx);
-                            })
-                            .ok();
-                        }),
-                    )
-                })
-            });
+        let priority_menu = self.priority_menu(
+            idx,
+            Button::new("detail-priority")
+                .small()
+                .outline()
+                .label(task.priority().map_or_else(
+                    || format!("{}  ▾", lang.text("no-priority")),
+                    |priority| format!("⚑ {}  ▾", priority.as_str()),
+                ))
+                .disabled(self.busy),
+            cx,
+        );
         let next_week =
             self.today + Days::new(7 - u64::from(self.today.weekday().num_days_from_monday()));
         let presets = [
