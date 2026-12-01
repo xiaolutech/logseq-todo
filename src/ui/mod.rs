@@ -73,7 +73,7 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window);
+        focus.focus(window, cx);
         let (_day_timer, _day_activation) = day::observe(window, cx);
         Self {
             locale,

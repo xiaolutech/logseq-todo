@@ -3,8 +3,8 @@
 use gpui::{Context, Entity, Focusable, KeyDownEvent, Subscription, Window, prelude::*};
 use gpui_component::{
     calendar::Date,
-    date_picker::{DatePickerEvent, DatePickerState},
-    input::{InputEvent, InputState},
+    date_picker::{DatePickerEvent, DatePickerState, DateTime},
+    input::{InputEvent, TextareaState},
 };
 use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{Change, TaskId};
@@ -13,7 +13,7 @@ use super::TodoApp;
 
 pub(super) struct Editor {
     pub(super) task: TaskId,
-    pub(super) input: Entity<InputState>,
+    pub(super) input: Entity<TextareaState>,
     pub(super) dates: [Entity<DatePickerState>; 2],
     pub(super) close_after_save: bool,
     _subscriptions: Vec<Subscription>,
@@ -41,8 +41,7 @@ impl TodoApp {
         let task = &self.tasks[index];
         let title = task.editable_text();
         let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .multi_line(true)
+            TextareaState::new(window, cx)
                 .rows(4)
                 .soft_wrap(true)
                 .default_value(title)
@@ -61,12 +60,13 @@ impl TodoApp {
             });
             subscriptions.push(
                 cx.subscribe_in(&picker, window, move |app, _, event, _, cx| {
-                    if let DatePickerEvent::Change(Date::Single(day)) = event
+                    if let DatePickerEvent::Change(DateTime::Single(day)) = event
+                        && let day = day.map(|day| day.date())
                         && let Some(editor) = &app.editor
                         && let Some(index) = app.task_index(&editor.task)
-                        && app.tasks[index].date(kind) != *day
+                        && app.tasks[index].date(kind) != day
                     {
-                        app.update_graph(Some((index, Change::Planning(kind, *day))), cx);
+                        app.update_graph(Some((index, Change::Planning(kind, day))), cx);
                     }
                 }),
             );
@@ -109,7 +109,7 @@ impl TodoApp {
             return;
         }
         self.editor = None;
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 

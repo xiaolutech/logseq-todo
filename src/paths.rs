@@ -19,7 +19,7 @@ pub fn dirs() -> Option<ProjectDirs> {
 
 /// A file stem unique to `root`, so each graph owns its index and activity log.
 fn graph_key(root: &Path) -> String {
-    format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()))
+    hex::encode(Sha256::digest(root.as_os_str().as_encoded_bytes()))
 }
 
 /// The SQLite index `TaskStore::open` keeps for `root`.

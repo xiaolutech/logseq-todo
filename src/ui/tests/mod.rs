@@ -9,7 +9,7 @@ mod watcher;
 
 use std::collections::HashMap;
 
-use gpui::Entity;
+use gpui::{Entity, IntoElement as _};
 
 use super::*;
 
@@ -61,24 +61,21 @@ fn open_graph<'a>(
     Entity<TodoApp>,
     &'a mut gpui::VisualTestContext,
 ) {
-    use gpui::{AppContext as _, point, size};
+    use gpui::{point, size};
 
     let (tmp, mut store) = graph(source);
     let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let tasks = store.list(today, false).unwrap();
     cx.update(gpui_component::init);
-    let window = cx.add_empty_window();
-    let view = window.update(|window, cx| {
-        cx.new(|cx| {
-            let mut app = TodoApp::new(Locale::load(), window, cx);
-            app.store = Some(store);
-            app.tasks = tasks;
-            app.today = today;
-            app
-        })
+    let (view, window) = cx.add_window_view(|window, cx| {
+        let mut app = TodoApp::new(Locale::load(), window, cx);
+        app.store = Some(store);
+        app.tasks = tasks;
+        app.today = today;
+        app
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone()
+        view.clone().into_element()
     });
     (tmp, view, window)
 }
@@ -101,7 +98,7 @@ fn refresh(
         });
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone()
+        view.clone().into_element()
     });
 }
 
