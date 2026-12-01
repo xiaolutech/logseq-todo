@@ -1,0 +1,42 @@
+use chrono::NaiveDate;
+use logseq_graph::domain::{PlanningKind, Priority, RootedSnapshot, TaskMarker};
+
+/// A single edit a caller asks [`super::TaskStore`] to apply to a task.
+pub enum Change {
+    Complete,
+    Status(TaskMarker),
+    Priority(Option<Priority>),
+    Planning(PlanningKind, Option<NaiveDate>),
+    Title(String),
+    Undo(Box<StatusUndo>),
+}
+
+/// Enough state to restore a status change that Logseq answered with a follow-up write.
+#[derive(Debug)]
+pub struct StatusUndo {
+    pub(super) before: String,
+    pub(super) after: RootedSnapshot,
+}
+
+#[derive(Debug)]
+pub enum TaskEditError {
+    InvalidTitle,
+    Stale,
+    Metadata,
+}
+
+impl std::fmt::Display for TaskEditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidTitle => "Enter non-empty task text.",
+            Self::Stale => {
+                "This task changed in Logseq. Refresh the graph before editing it again."
+            }
+            Self::Metadata => {
+                "Change priority or dates with the dedicated controls, not in task text."
+            }
+        })
+    }
+}
+
+impl std::error::Error for TaskEditError {}

@@ -1,0 +1,393 @@
+use std::fs;
+use std::path::PathBuf;
+
+use chrono::NaiveDate;
+use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
+use tempfile::TempDir;
+
+use super::*;
+use crate::tasks::{Change, View};
+
+fn date(day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+}
+
+fn fixture() -> (TempDir, TaskStore, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("graph");
+    let pages = root.join("pages");
+    fs::create_dir_all(&pages).unwrap();
+    let file = pages.join("Studio.md");
+    fs::write(
+        &file,
+        include_str!("../../../fixtures/demo/pages/Studio.md"),
+    )
+    .unwrap();
+    let store = TaskStore::open_index(root, &tmp.path().join("index.sqlite")).unwrap();
+    (tmp, store, file)
+}
+
+#[test]
+fn reports_nested_block_context_and_journal_date() {
+    let (_tmp, mut store, _) = fixture();
+    let journals = store.root().join("journals");
+    fs::create_dir(&journals).unwrap();
+    fs::write(
+        journals.join("2026_12_01.md"),
+        "- Design notes\n  - DOING [#B] Homepage\n    - TODO Share mockups\n",
+    )
+    .unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let nested = tasks
+        .iter()
+        .find(|task| task.title == "Share mockups")
+        .unwrap();
+    assert_eq!(nested.journal_date(), Some(date(1)));
+    assert_eq!(nested.ancestors(), ["Design notes", "Homepage"]);
+    assert_eq!(nested.block_position(), 3);
+    let top = tasks
+        .iter()
+        .find(|task| task.title == "Send the homepage mockups")
+        .unwrap();
+    assert_eq!(top.page(), "Studio");
+    assert_eq!(top.journal_date(), None);
+    assert!(top.ancestors().is_empty());
+    assert_eq!(top.block_position(), 1);
+}
+
+#[test]
+fn reloads_external_edits_renames_and_deletions_but_not_own_writes() {
+    let (_tmp, mut store, file) = fixture();
+    let today = date(1);
+    let original = PathBuf::from("pages/Studio.md");
+    let renamed = PathBuf::from("pages/Renamed.md");
+    let tasks = store.list(today, false).unwrap();
+    store.edit(&tasks[0], Change::Priority(None)).unwrap();
+    assert!(
+        store
+            .reload_paths(today, std::slice::from_ref(&original))
+            .unwrap()
+            .is_none()
+    );
+    fs::write(&file, "- TODO External edit\n").unwrap();
+    let tasks = store
+        .reload_paths(today, std::slice::from_ref(&original))
+        .unwrap()
+        .unwrap();
+    assert_eq!(tasks[0].title, "External edit");
+    fs::rename(&file, store.root().join(&renamed)).unwrap();
+    let tasks = store
+        .reload_paths(today, &[renamed.clone(), original])
+        .unwrap()
+        .unwrap();
+    assert_eq!(tasks[0].page(), "Renamed");
+    fs::remove_file(store.root().join(&renamed)).unwrap();
+    assert!(
+        store
+            .reload_paths(today, &[renamed])
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn classifies_dates_and_keeps_terminal_tasks_in_status_views() {
+    let (_tmp, mut store, _) = fixture();
+    let tasks = store.list(date(1), false).unwrap();
+    let titles = |view: View| {
+        tasks
+            .iter()
+            .filter(|task| view.includes(task, date(1)))
+            .map(|task| task.title.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles(View::Today),
+        [
+            "Send the homepage mockups",
+            "Review the onboarding copy",
+            "Water the studio plants",
+            "Book a room for the design review"
+        ]
+    );
+    assert_eq!(titles(View::Overdue), ["Book a room for the design review"]);
+    assert_eq!(titles(View::Upcoming), ["Outline next week's sprint"]);
+    assert_eq!(
+        titles(View::Status(TaskMarker::Done)),
+        ["Set up the shared project board"]
+    );
+}
+
+#[test]
+fn groups_status_spellings_without_rewriting_existing_markers() {
+    let (_tmp, mut store, file) = fixture();
+    let before = format!(
+        "{}- WAITING Waiting too\n- CANCELED Canceled here\n- CANCELLED Also canceled\n",
+        fs::read_to_string(&file).unwrap(),
+    );
+    fs::write(&file, &before).unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    for (marker, label, spellings) in [
+        (
+            TaskMarker::Waiting,
+            "WAITING",
+            [TaskMarker::Wait, TaskMarker::Waiting],
+        ),
+        (
+            TaskMarker::Canceled,
+            "CANCELED",
+            [TaskMarker::Canceled, TaskMarker::Cancelled],
+        ),
+    ] {
+        let view = View::Status(marker);
+        assert_eq!(view.label(), label);
+        let matched = tasks
+            .iter()
+            .filter(|task| view.includes(task, date(1)))
+            .collect::<Vec<_>>();
+        assert_eq!(matched.len(), 2);
+        for spelling in spellings {
+            let task = matched.iter().find(|task| task.status == spelling).unwrap();
+            store.edit(task, Change::Status(marker)).unwrap();
+        }
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+    let task = tasks
+        .iter()
+        .find(|task| task.title == "Water the studio plants")
+        .unwrap();
+    store
+        .edit(task, Change::Status(TaskMarker::Waiting))
+        .unwrap();
+    let tasks = store.list(date(1), false).unwrap();
+    let task = tasks
+        .iter()
+        .find(|task| task.title == "Water the studio plants")
+        .unwrap();
+    assert_eq!(task.status, TaskMarker::Waiting);
+    store
+        .edit(task, Change::Status(TaskMarker::Canceled))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        before.replace("TODO [#C] Water", "CANCELED [#C] Water"),
+    );
+}
+
+#[test]
+fn writes_text_and_status_and_reloads_selectors_for_idless_tasks() {
+    let (_tmp, mut store, file) = fixture();
+    let before = fs::read_to_string(&file).unwrap().replace(
+        "DEADLINE: <2026-12-01 Tue 10:00-11:00>",
+        "DEADLINE: <2026-12-01 Tue 10:00-11:00>\n  owner:: Studio\n  - Keep this child",
+    );
+    fs::write(&file, &before).unwrap();
+    store.list(date(1), true).unwrap();
+    let find = |store: &mut TaskStore| {
+        store
+            .list(date(1), false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title.contains("homepage mockups"))
+            .unwrap()
+    };
+    for change in [
+        Change::Status(TaskMarker::Now),
+        Change::Title("Share the homepage mockups 文案".into()),
+        Change::Status(TaskMarker::Doing),
+        Change::Complete,
+    ] {
+        let task = find(&mut store);
+        let updates_details = matches!(&change, Change::Status(TaskMarker::Doing));
+        store.edit(&task, change).unwrap();
+        if updates_details {
+            let updated = find(&mut store);
+            assert_eq!(updated.status, TaskMarker::Doing);
+            assert_eq!(updated.title, "Share the homepage mockups 文案");
+        }
+    }
+    let content = fs::read_to_string(file).unwrap();
+    assert_eq!(find(&mut store).title, "Share the homepage mockups 文案");
+    assert_eq!(
+        content,
+        before.replace(
+            "TODO [#A] Send the homepage mockups",
+            "DONE [#A] Share the homepage mockups 文案",
+        )
+    );
+}
+
+#[test]
+fn writes_multiple_lines_of_text_without_touching_existing_fields() {
+    let (_tmp, mut store, file) = fixture();
+    let before = fs::read_to_string(&file).unwrap();
+    let find = |store: &mut TaskStore| {
+        store
+            .list(date(1), false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == "Send the homepage mockups")
+            .unwrap()
+    };
+    let task = find(&mut store);
+    store
+        .edit(
+            &task,
+            Change::Title("Send the homepage mockups\nReview the Chinese copy".into()),
+        )
+        .unwrap();
+    assert_eq!(
+        find(&mut store).editable_text(),
+        "Send the homepage mockups\nReview the Chinese copy"
+    );
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        before.replace(
+            "DEADLINE: <2026-12-01 Tue 10:00-11:00>\n",
+            "DEADLINE: <2026-12-01 Tue 10:00-11:00>\n  Review the Chinese copy\n"
+        )
+    );
+}
+
+#[test]
+fn writes_priority_and_planning_days_without_rewriting_the_repeater() {
+    let (_tmp, mut store, file) = fixture();
+    let find = |store: &mut TaskStore| {
+        store
+            .list(date(1), false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == "Water the studio plants")
+            .unwrap()
+    };
+    for change in [
+        Change::Priority(Some(Priority::A)),
+        Change::Planning(PlanningKind::Scheduled, NaiveDate::from_ymd_opt(2027, 3, 5)),
+        Change::Planning(PlanningKind::Deadline, Some(date(6))),
+        Change::Planning(PlanningKind::Deadline, None),
+    ] {
+        let task = find(&mut store);
+        store.edit(&task, change).unwrap();
+    }
+    let after = find(&mut store);
+    assert_eq!(after.priority(), Some(Priority::A));
+    assert_eq!(after.date(PlanningKind::Deadline), None);
+    assert_eq!(
+        after.date(PlanningKind::Scheduled),
+        NaiveDate::from_ymd_opt(2027, 3, 5)
+    );
+    assert!(
+        fs::read_to_string(file)
+            .unwrap()
+            .contains("SCHEDULED: <2027-03-05 Fri .+1w>")
+    );
+}
+
+#[test]
+fn clears_priority_without_changing_the_status_or_title() {
+    let (_tmp, mut store, file) = fixture();
+    let find = |store: &mut TaskStore| {
+        store
+            .list(date(1), false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == "Send the homepage mockups")
+            .unwrap()
+    };
+    let before = find(&mut store);
+    assert_eq!(before.priority(), Some(Priority::A));
+    store.edit(&before, Change::Priority(None)).unwrap();
+    let after = find(&mut store);
+    assert_eq!(after.priority(), None);
+    assert_eq!(after.status, before.status);
+    assert!(
+        fs::read_to_string(file)
+            .unwrap()
+            .starts_with("- TODO Send the homepage mockups\n")
+    );
+}
+
+#[test]
+fn refuses_to_overwrite_an_external_edit_or_add_priority() {
+    let (_tmp, mut store, file) = fixture();
+    let task = store
+        .list(date(1), false)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == "Book a room for the design review")
+        .unwrap();
+    let before = fs::read_to_string(&file).unwrap();
+    let error = store
+        .edit(&task, Change::Title("[#A] Book the main room".into()))
+        .unwrap_err();
+    assert!(error.to_string().contains("Change priority or dates"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    let external = before.replace("Book a room", "Reserve a room");
+    fs::write(&file, &external).unwrap();
+    assert!(
+        store
+            .edit(&task, Change::Title("Book the main room".into()))
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), external);
+}
+
+#[test]
+fn advances_a_repeater_and_undo_restores_the_written_occurrence() {
+    let (_tmp, mut store, file) = fixture();
+    let before = "- DOING Water the studio plants\n  SCHEDULED: <2026-12-01 Tue +1w>\n";
+    fs::write(&file, before).unwrap();
+    let task = store.list(date(1), true).unwrap().remove(0);
+    let undo = store
+        .edit(&task, Change::Status(TaskMarker::Done))
+        .unwrap()
+        .unwrap();
+    let task = store.list(date(1), false).unwrap().remove(0);
+    assert_eq!(task.status, TaskMarker::Todo);
+    assert_eq!(task.date(PlanningKind::Scheduled), Some(date(8)));
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("* State \"DONE\" from \"DOING\"")
+    );
+    store.edit(&task, Change::Undo(Box::new(undo))).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), before);
+}
+
+#[test]
+fn completing_closes_the_clock_and_unchecking_respects_preferred_workflow() {
+    let (_tmp, mut store, file) = fixture();
+    let before = "- DOING Review\n  :LOGBOOK:\n  CLOCK: [2000-01-01 Sat 00:00:00]\n  :END:\n";
+    fs::write(&file, before).unwrap();
+    let task = store.list(date(1), true).unwrap().remove(0);
+    store.edit(&task, Change::Complete).unwrap();
+    let done = store.list(date(1), false).unwrap().remove(0);
+    assert_eq!(done.status, TaskMarker::Done);
+    let content = fs::read_to_string(&file).unwrap();
+    assert!(content.contains("CLOCK: [2000-01-01 Sat 00:00:00]--["));
+    assert!(content.contains("] =>  "));
+    assert!(!content.contains("* State"));
+    store.edit(&done, Change::Complete).unwrap();
+    let todo = store.list(date(1), false).unwrap().remove(0);
+    assert_eq!(todo.status, TaskMarker::Todo);
+    store.edit(&todo, Change::Complete).unwrap();
+    let logseq = store.root().join("logseq");
+    fs::create_dir(&logseq).unwrap();
+    fs::write(
+        logseq.join("config.edn"),
+        "{:nested {:preferred-workflow :todo}\n :preferred-workflow :now}",
+    )
+    .unwrap();
+    let done = store.list(date(1), true).unwrap().remove(0);
+    store.edit(&done, Change::Complete).unwrap();
+    assert_eq!(
+        store.list(date(1), false).unwrap()[0].status,
+        TaskMarker::Later
+    );
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        content.replacen("DONE", "LATER", 1)
+    );
+}

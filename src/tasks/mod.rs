@@ -1,0 +1,15 @@
+//! The task model behind the interface.
+//!
+//! The module is split by responsibility — the task itself, the store that reads and writes the
+//! graph, the view predicates, and the edit types — behind a single facade. Every caller keeps
+//! importing `logseq_todo::tasks::{...}`, so the split stays invisible outside this directory.
+
+mod change;
+mod store;
+mod task;
+mod view;
+
+pub use change::{Change, StatusUndo, TaskEditError};
+pub use store::TaskStore;
+pub use task::{Task, TaskId};
+pub use view::{View, deadline_soon, status_group};
