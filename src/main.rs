@@ -51,7 +51,6 @@ impl AssetSource for Icons {
 }
 
 fn main() {
-    logseq_todo::paths::migrate_legacy();
     let initial = std::env::args_os()
         .nth(1)
         .or_else(|| std::env::var_os("LOGSEQ_GRAPH"))
