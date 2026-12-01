@@ -42,7 +42,7 @@ impl TodoApp {
             .child(self.details_header(p, cx))
             .child(self.details_text(editor, p))
             .child(self.details_schedule(editor, p, cx))
-            .child(self.details_source(&self.tasks[index], p))
+            .child(self.details_source(&self.tasks[index], p, cx))
     }
 
     fn details_header(&self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -185,7 +185,7 @@ impl TodoApp {
             )
     }
 
-    fn details_source(&self, task: &Task, p: Palette) -> Div {
+    fn details_source(&self, task: &Task, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
         let breadcrumb = std::iter::once(self.page_label(task))
             .chain(task.ancestors().iter().cloned())
@@ -222,6 +222,16 @@ impl TodoApp {
             .when(!mentions.is_empty(), |el| {
                 el.child(div().text_color(rgb(p.blue)).child(mentions))
             })
+            .child(
+                button("open-in-logseq", lang.text("open-in-logseq"), p)
+                    .mt_2()
+                    .self_start()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if let Some(editor) = app.editor.as_ref() {
+                            app.jump_to_source(editor.task.clone(), cx);
+                        }
+                    })),
+            )
     }
 
     fn status_menu(&self, index: usize, id: &'static str, cx: &Context<Self>) -> impl IntoElement {

@@ -15,6 +15,8 @@ pub(super) enum Command {
     Open(PathBuf),
     /// Write one change to one task, resolved by id when the command runs.
     Edit { id: TaskId, change: Change },
+    /// Resolve a task's source link, assigning a durable id if necessary.
+    Jump(TaskId),
     /// Reload the graph after external file changes.
     Refresh(FileChanges),
 }
@@ -47,7 +49,7 @@ pub(super) fn enqueue(pending: &mut VecDeque<Command>, command: Command) -> bool
                 None => pending.push_back(Command::Refresh(changes)),
             }
         }
-        Command::Edit { .. } => pending.push_back(command),
+        Command::Edit { .. } | Command::Jump(_) => pending.push_back(command),
     }
     true
 }

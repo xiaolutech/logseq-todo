@@ -135,6 +135,7 @@ impl TodoApp {
                     ("x", lang.text("shortcut-complete")),
                     ("w", lang.text("shortcut-work")),
                     ("e", lang.text("shortcut-edit")),
+                    ("o", lang.text("open-in-logseq")),
                     ("1–0", lang.text("shortcut-view")),
                     ("/", lang.text("shortcut-search")),
                     ("Esc", lang.text("shortcut-clear-filters")),

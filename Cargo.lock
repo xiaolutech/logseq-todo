@@ -3678,10 +3678,12 @@ dependencies = [
  "include_dir",
  "logseq-graph",
  "notify 7.0.0",
+ "percent-encoding",
  "sha2 0.11.3",
  "sys-locale",
  "tempfile",
  "umol-edn",
+ "uuid",
 ]
 
 [[package]]

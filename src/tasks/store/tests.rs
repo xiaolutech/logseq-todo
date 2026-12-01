@@ -59,6 +59,88 @@ fn searches_titles_and_pages_and_reads_logseq_task_tags() {
 }
 
 #[test]
+fn source_link_reuses_existing_id_and_encodes_graph_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("Notes + 中文#1");
+    fs::create_dir_all(root.join("pages")).unwrap();
+    let file = root.join("pages/Tasks.md");
+    let source = "- TODO Original\n  id:: 61111111-1111-1111-1111-111111111111\n";
+    fs::write(&file, source).unwrap();
+    let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+    let tasks = store.list(date(1), false).unwrap();
+
+    assert_eq!(
+        store.source_link(&tasks[0]).unwrap(),
+        (
+            "logseq://graph/Notes%20%2B%20%E4%B8%AD%E6%96%87%231?block-id=61111111-1111-1111-1111-111111111111".into(),
+            None,
+        )
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+}
+
+#[test]
+fn source_link_assigns_one_id_to_the_nested_task() {
+    let (_tmp, mut store, file) = fixture();
+    let source = "- Parent\n  - TODO Nested\n    custom:: keep\n    - Child\n- TODO Next\n";
+    fs::write(&file, source).unwrap();
+    let task = store
+        .list(date(1), false)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == "Nested")
+        .unwrap();
+
+    let (url, new_id) = store.source_link(&task).unwrap();
+    let id = url.strip_prefix("logseq://graph/graph?block-id=").unwrap();
+    assert_eq!(Uuid::parse_str(id).unwrap().get_version_num(), 4);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!(
+            "- Parent\n  - TODO Nested\n    custom:: keep\n    id:: {id}\n    - Child\n- TODO Next\n"
+        )
+    );
+    let tasks = store.list(date(1), false).unwrap();
+    let fresh = tasks.iter().find(|task| task.title == "Nested").unwrap();
+    assert_eq!(new_id.as_ref(), Some(fresh.id()));
+    assert_ne!(task.id(), fresh.id());
+    assert_eq!(store.source_link(fresh).unwrap(), (url, None));
+}
+
+#[test]
+fn source_link_uses_an_encoded_page_when_the_write_would_conflict() {
+    let (_tmp, mut store, file) = fixture();
+    let target = file.with_file_name("Project & Notes.md");
+    fs::remove_file(file).unwrap();
+    fs::write(&target, "- TODO Original\n").unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let external = "- TODO Replaced\n";
+    fs::write(&target, external).unwrap();
+
+    assert_eq!(
+        store.source_link(&tasks[0]).unwrap(),
+        (
+            "logseq://graph/graph?page=Project%20%26%20Notes".into(),
+            None
+        )
+    );
+    assert_eq!(fs::read_to_string(target).unwrap(), external);
+}
+
+#[test]
+fn source_link_leaves_a_malformed_existing_property_untouched() {
+    let (_tmp, mut store, file) = fixture();
+    let source = "- TODO Original\n  ID:: not-a-uuid\n";
+    fs::write(&file, source).unwrap();
+    let tasks = store.list(date(1), false).unwrap();
+    assert_eq!(
+        store.source_link(&tasks[0]).unwrap(),
+        ("logseq://graph/graph?page=Studio".into(), None)
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+}
+
+#[test]
 fn reports_nested_block_context_and_journal_date() {
     let (_tmp, mut store, _) = fixture();
     let journals = store.root().join("journals");
