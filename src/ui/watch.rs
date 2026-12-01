@@ -1,10 +1,11 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use async_channel::Receiver;
-use gpui::{Context, Task};
+use gpui::{Context, Task, Timer};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::TodoApp;
@@ -81,15 +82,27 @@ pub(super) fn watch(root: &Path) -> notify::Result<(RecommendedWatcher, Events)>
     Ok((watcher, events))
 }
 
+/// How long to wait for a single save's burst of events to stop before refreshing.
+const SETTLE: Duration = Duration::from_millis(60);
+
 pub(super) fn listen(root: PathBuf, events: Events, cx: &mut Context<TodoApp>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         while let Ok(event) = events.recv().await {
             let mut changes = FileChanges::default();
             changes.add(&root, event);
-            // Drain the events already queued for the same write; anything that arrives while a
-            // refresh is running is coalesced by the command queue itself.
-            while let Ok(event) = events.try_recv() {
-                changes.add(&root, event);
+            // One save can emit several events; keep folding them into this batch until the
+            // channel has been quiet for `SETTLE`. Anything arriving while a refresh is running
+            // is still coalesced by the command queue itself.
+            loop {
+                Timer::after(SETTLE).await;
+                let mut quiet = true;
+                while let Ok(event) = events.try_recv() {
+                    changes.add(&root, event);
+                    quiet = false;
+                }
+                if quiet {
+                    break;
+                }
             }
             if (changes.full || !changes.paths.is_empty())
                 && this.update(cx, |app, cx| app.refresh(changes, cx)).is_err()
