@@ -3,10 +3,10 @@ use std::ops::Range;
 use chrono::{DateTime, Datelike, Days, Local};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, HighlightStyle, Render,
-    Stateful, StyledText, WeakEntity, Window, div, list, prelude::*, px, relative, rgb,
+    Stateful, StyledText, Svg, WeakEntity, Window, div, list, prelude::*, px, relative, rgb, svg,
 };
 use gpui_component::{
-    Disableable, Sizable,
+    Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
     date_picker::{DatePicker, DateRangePreset},
     input::Input,
@@ -30,10 +30,18 @@ struct Palette {
     faint: u32,
     hover: u32,
     selected: u32,
+    rail_ink: u32,
+    rail_line: u32,
+    rail_selected: u32,
+    rail_selected_ink: u32,
     blue: u32,
     blue_tint: u32,
+    blue_ink: u32,
+    button_ink: u32,
     red: u32,
-    red_tint: u32,
+    priority_a: u32,
+    priority_c: u32,
+    link: u32,
     green: u32,
     amber: u32,
 }
@@ -42,48 +50,64 @@ impl Palette {
     fn new(dark: bool) -> Self {
         if dark {
             Self {
-                canvas: 0x1b1d21,
-                rail: 0x202227,
-                panel: 0x272a30,
-                line: 0x393c43,
-                ink: 0xf2f0e9,
-                muted: 0xb2b3b6,
-                faint: 0x8a8d93,
-                hover: 0x292c33,
-                selected: 0x313742,
-                blue: 0x92b8ff,
-                blue_tint: 0x283a59,
-                red: 0xff948b,
-                red_tint: 0x492e30,
-                green: 0x86caab,
-                amber: 0xeab273,
+                canvas: 0x121416,
+                rail: 0x0d0e11,
+                panel: 0x191b1d,
+                line: 0x252729,
+                ink: 0xe3e5e8,
+                muted: 0x8c8f95,
+                faint: 0x8c8f95,
+                hover: 0x191b1d,
+                selected: 0x1a2532,
+                rail_ink: 0xccced1,
+                rail_line: 0x1c1d1f,
+                rail_selected: 0x202225,
+                rail_selected_ink: 0xeceff2,
+                blue: 0x64a1ee,
+                blue_tint: 0x202f42,
+                blue_ink: 0xbddaff,
+                button_ink: 0x0f1216,
+                red: 0xf66d67,
+                priority_a: 0xf66d67,
+                priority_c: 0x6da9e7,
+                link: 0x7eb1f3,
+                green: 0x72c298,
+                amber: 0xf2af48,
             }
         } else {
             Self {
-                canvas: 0xfaf9f5,
-                rail: 0xf3f2ed,
-                panel: 0xfffefa,
-                line: 0xe4e2da,
-                ink: 0x232521,
-                muted: 0x666760,
-                faint: 0x81827a,
-                hover: 0xf0efe8,
-                selected: 0xe7e6df,
-                blue: 0x315fa5,
-                blue_tint: 0xe5edfa,
-                red: 0xa6332e,
-                red_tint: 0xf9e6e2,
-                green: 0x316d57,
-                amber: 0xa45c17,
+                canvas: 0xfdfcf9,
+                rail: 0xf7f5f1,
+                panel: 0xffffff,
+                line: 0xe6e4e1,
+                ink: 0x221e1a,
+                muted: 0x75716b,
+                faint: 0x75716b,
+                hover: 0xf6f5f2,
+                selected: 0xe6effc,
+                rail_ink: 0x312d28,
+                rail_line: 0xe6e4e1,
+                rail_selected: 0xe7e4df,
+                rail_selected_ink: 0x191511,
+                blue: 0x2971c6,
+                blue_tint: 0xe2ecf9,
+                blue_ink: 0x0e3a6d,
+                button_ink: 0xfcfcfc,
+                red: 0xd02c2a,
+                priority_a: 0xd73431,
+                priority_c: 0x347ec4,
+                link: 0x2063b0,
+                green: 0x31835d,
+                amber: 0xdd881b,
             }
         }
     }
 
     fn priority(self, priority: Priority) -> u32 {
         match priority {
-            Priority::A => self.red,
+            Priority::A => self.priority_a,
             Priority::B => self.amber,
-            Priority::C => self.blue,
+            Priority::C => self.priority_c,
         }
     }
 
@@ -93,6 +117,18 @@ impl Palette {
             TaskMarker::Done => self.green,
             TaskMarker::Wait | TaskMarker::Waiting => self.amber,
             _ => self.faint,
+        }
+    }
+
+    fn pill_border(self, status: TaskMarker) -> u32 {
+        match status {
+            TaskMarker::Doing
+            | TaskMarker::InProgress
+            | TaskMarker::Waiting
+            | TaskMarker::Wait
+            | TaskMarker::Done => mixed_color(self.canvas, self.status(status), 0.4),
+            TaskMarker::Now => mixed_color(self.canvas, self.blue, 0.1),
+            _ => self.line,
         }
     }
 }
@@ -128,35 +164,54 @@ impl TodoApp {
     fn nav(&self, view: View, count: usize, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = self.view == view;
         let (icon, tone) = match view {
-            View::Today => ("⌂", p.blue),
-            View::Overdue => ("◷", p.red),
-            View::Upcoming => ("▦", p.blue),
-            View::Status(marker) => ("•", p.status(marker)),
+            View::Today => (Some("icons/sunrise.svg"), p.blue),
+            View::Overdue => (Some("icons/circle-alert.svg"), p.red),
+            View::Upcoming => (Some("icons/calendar.svg"), p.priority_c),
+            View::Status(marker) => (None, p.status(marker)),
         };
         div()
             .id(view.label())
             .h(px(30.))
             .flex()
             .items_center()
-            .gap_2()
-            .px_2()
-            .rounded_md()
-            .when(selected, |el| el.bg(rgb(p.selected)))
-            .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
+            .gap(px(10.))
+            .px(px(10.))
+            .mb(px(2.))
+            .rounded(px(6.))
+            .when(selected, |el| {
+                el.bg(rgb(p.rail_selected))
+                    .text_color(rgb(p.rail_selected_ink))
+                    .font_weight(FontWeight::MEDIUM)
+            })
+            .hover(move |el| {
+                el.bg(rgb(if selected {
+                    p.rail_selected
+                } else {
+                    mixed_color(p.rail, p.rail_selected, 0.6)
+                }))
+            })
             .cursor_pointer()
             .on_click(cx.listener(move |app, _, window, cx| app.switch_view(view, window, cx)))
             .child(
                 div()
-                    .w(px(14.))
-                    .text_center()
-                    .text_color(rgb(tone))
-                    .child(icon),
+                    .size(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(match icon {
+                        Some(path) => glyph(path, 16., tone).into_any_element(),
+                        None => div()
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(rgb(tone))
+                            .into_any_element(),
+                    }),
             )
             .child(
                 div()
                     .flex_1()
                     .when(matches!(view, View::Status(_)), |el| {
-                        el.font_family("monospace").text_xs()
+                        el.font_family("monospace").text_size(px(12.5))
                     })
                     .child(self.locale.view(view)),
             )
@@ -184,32 +239,33 @@ impl TodoApp {
             },
         );
         div()
-            .w(px(188.))
+            .w(px(256.))
             .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
             .bg(rgb(p.rail))
             .border_r_1()
-            .border_color(rgb(p.line))
-            .p_2()
+            .border_color(rgb(p.rail_line))
+            .text_color(rgb(p.rail_ink))
+            .px_3()
+            .py_5()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .h(px(42.))
+                    .min_h(px(36.))
                     .gap_2()
-                    .px_1()
+                    .px(px(10.))
                     .child(
                         div()
-                            .size(px(21.))
-                            .rounded_md()
-                            .bg(rgb(0x3765ab))
-                            .text_color(rgb(0xffffff))
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .bg(rgb(p.blue))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child("✓"),
+                            .child(glyph("icons/check.svg", 14., p.button_ink)),
                     )
                     .child(
                         div()
@@ -243,7 +299,7 @@ impl TodoApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .mt_2()
+                    .mt_6()
                     .children(
                         [View::Today, View::Overdue, View::Upcoming]
                             .map(|view| self.nav(view, self.view_count(view), p, cx)),
@@ -251,10 +307,11 @@ impl TodoApp {
                     .when(!statuses.is_empty(), |el| {
                         el.child(
                             div()
-                                .mt_5()
-                                .mb_1()
-                                .px_2()
-                                .text_xs()
+                                .mt_7()
+                                .mb(px(6.))
+                                .px(px(10.))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(p.faint))
                                 .child(lang.text("by-status")),
                         )
@@ -267,7 +324,7 @@ impl TodoApp {
             )
             .child(
                 div()
-                    .px_1()
+                    .px(px(10.))
                     .pt_2()
                     .flex_shrink_0()
                     .text_xs()
@@ -287,7 +344,19 @@ impl TodoApp {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(div().min_w(px(33.)).font_family("monospace").child(key))
+                                .child(
+                                    div().min_w(px(34.)).child(
+                                        div()
+                                            .px_1()
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(rgb(p.line))
+                                            .bg(rgb(p.canvas))
+                                            .font_family("monospace")
+                                            .text_size(px(10.))
+                                            .child(key),
+                                    ),
+                                )
                                 .child(text)
                         }),
                     ),
@@ -343,16 +412,18 @@ impl TodoApp {
 
     fn page_header(&self, task: &Task, count: usize, gap: bool, p: Palette) -> Div {
         div()
-            .when(gap, |el| el.pt(px(if self.compact { 16. } else { 26. })))
-            .pb(px(6.))
+            .when(gap, |el| el.pt(px(if self.compact { 20. } else { 36. })))
+            .pb_2()
+            .px_3()
             .border_b_1()
             .border_color(rgb(p.line))
             .flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(p.muted))
-            .child(div().text_color(rgb(p.faint)).child("▤"))
+            .child(glyph("icons/file-text.svg", 14., p.muted))
             .child(self.page_label(task))
             .child(div().text_color(rgb(p.faint)).child(count.to_string()))
     }
@@ -412,8 +483,8 @@ impl TodoApp {
             .collect();
         let circle = div()
             .id("complete")
-            .size(px(14.))
-            .mt(px(3.))
+            .size(px(18.))
+            .mt(px(2.))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -430,12 +501,14 @@ impl TodoApp {
                         app.update_graph(Some((index, Change::Complete)), cx);
                     }))
             });
-        let ring = priority.map_or(p.faint, |(_, tone)| tone);
+        let ring = priority.map_or(mixed_color(p.canvas, p.muted, 0.5), |(_, tone)| tone);
+        let checked = mixed_color(p.canvas, p.muted, 0.4);
         let check = |progress: f32| {
-            div()
-                .w(px(10. * progress))
-                .overflow_hidden()
-                .child(div().w(px(10.)).child("✓"))
+            div().w(px(12. * progress)).overflow_hidden().child(glyph(
+                "icons/check.svg",
+                12.,
+                p.canvas,
+            ))
         };
         let circle = if let Some(motion) = motion {
             let was_done = motion.before.status == TaskMarker::Done;
@@ -444,7 +517,7 @@ impl TodoApp {
                     "check",
                     Animation::new(STATUS_ANIMATION).with_easing(ease_out),
                     move |el, delta| {
-                        el.w(px(10.
+                        el.w(px(12.
                             * if done {
                                 delta
                             } else if was_done {
@@ -465,15 +538,15 @@ impl TodoApp {
                         } else {
                             0.
                         };
-                        el.border_color(mix(ring, p.green, amount))
-                            .bg(gpui::rgba(p.green << 8 | (255. * amount) as u32))
+                        el.border_color(mix(ring, checked, amount))
+                            .bg(gpui::rgba(checked << 8 | (255. * amount) as u32))
                     },
                 )
                 .into_any_element()
         } else {
             circle
-                .border_color(rgb(if done { p.green } else { ring }))
-                .when(done, |el| el.bg(rgb(p.green)).child(check(1.)))
+                .border_color(rgb(if done { checked } else { ring }))
+                .when(done, |el| el.bg(rgb(checked)).child(check(1.)))
                 .into_any_element()
         };
         let next = work_status(task.status);
@@ -483,8 +556,15 @@ impl TodoApp {
             .border_1()
             .px_2()
             .py(px(2.))
-            .text_xs()
-            .font_family("monospace")
+            .text_size(px(10.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(task.status == TaskMarker::Later, |el| el.border_dashed())
+            .when(task.status == TaskMarker::Now, |el| {
+                el.bg(rgb(mixed_color(p.canvas, p.blue, 0.1)))
+            })
+            .when(status_group(task.status) == TaskMarker::Canceled, |el| {
+                el.line_through()
+            })
             .child(task.status.as_str())
             .when_some(next.filter(|_| can_edit), |el, next| {
                 el.cursor_pointer()
@@ -495,19 +575,21 @@ impl TodoApp {
                     }))
             });
         let tone = p.status(task.status);
+        let border = p.pill_border(task.status);
         let pill = if let Some(motion) = motion {
             let previous = p.status(motion.before.status);
+            let previous_border = p.pill_border(motion.before.status);
             pill.with_animation(
                 "pill-tone",
                 Animation::new(STATUS_ANIMATION).with_easing(ease_out),
                 move |el, delta| {
-                    el.border_color(mix(previous, tone, delta))
+                    el.border_color(mix(previous_border, border, delta))
                         .text_color(mix(previous, tone, delta))
                 },
             )
             .into_any_element()
         } else {
-            pill.border_color(rgb(tone))
+            pill.border_color(rgb(border))
                 .text_color(rgb(tone))
                 .into_any_element()
         };
@@ -515,12 +597,12 @@ impl TodoApp {
             .id(("task", index))
             .flex()
             .items_start()
-            .gap_2()
-            .px_2()
-            .py(px(if self.compact { 5. } else { 10. }))
-            .rounded_md()
-            .when(selected, |el| el.bg(rgb(p.blue_tint)))
-            .hover(move |el| el.bg(rgb(if selected { p.blue_tint } else { p.hover })))
+            .gap_3()
+            .px_3()
+            .py(px(if self.compact { 6. } else { 12. }))
+            .rounded(px(8.))
+            .when(selected, |el| el.bg(rgb(p.selected)))
+            .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
             .child(circle)
             .child(
                 div()
@@ -538,7 +620,8 @@ impl TodoApp {
                     .child(
                         div()
                             .min_w_0()
-                            .text_sm()
+                            .text_size(px(15.))
+                            .line_height(px(24.))
                             .when(!task.is_active(), |el| el.text_color(rgb(p.muted)))
                             .when(done, |el| el.line_through())
                             .child(
@@ -563,22 +646,35 @@ impl TodoApp {
                                 {
                                     return None;
                                 }
-                                let colors = if date == self.today {
-                                    Some((p.blue, p.blue_tint))
+                                let colors = if task.is_active() && date == self.today {
+                                    Some((p.blue_ink, p.blue_tint))
                                 } else if task.is_active() && date < self.today {
-                                    Some((p.red, p.red_tint))
+                                    Some((p.red, mixed_color(p.canvas, p.red, 0.1)))
                                 } else {
                                     None
                                 };
                                 Some(
                                     div()
                                         .flex_shrink_0()
-                                        .rounded_sm()
-                                        .px(px(4.))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .rounded(px(6.))
+                                        .px(px(6.))
+                                        .py(px(2.))
                                         .when_some(colors, |el, (ink, bg)| {
                                             el.bg(rgb(bg)).text_color(rgb(ink))
                                         })
-                                        .child(format!("▦ {}", lang.task_date(date, self.today))),
+                                        .child(glyph(
+                                            if kind == PlanningKind::Scheduled {
+                                                "icons/calendar.svg"
+                                            } else {
+                                                "icons/calendar-clock.svg"
+                                            },
+                                            12.,
+                                            colors.map_or(p.muted, |(ink, _)| ink),
+                                        ))
+                                        .child(lang.task_date(date, self.today)),
                                 )
                             }))
                             .when(!ancestors.is_empty(), |el| {
@@ -603,10 +699,14 @@ impl TodoApp {
                     .when_some(priority, |el, (priority, color)| {
                         el.child(
                             div()
-                                .font_family("monospace")
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
                                 .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(color))
-                                .child(format!("⚑ {}", priority.as_str())),
+                                .child(glyph("icons/flag.svg", 14., color))
+                                .child(priority.as_str()),
                         )
                     })
                     .child(pill),
@@ -614,7 +714,7 @@ impl TodoApp {
         if let Some(motion) = motion.filter(|motion| motion.collapsing) {
             let height = motion
                 .height
-                .unwrap_or(px(if self.compact { 48. } else { 58. }));
+                .unwrap_or(px(if self.compact { 58. } else { 70. }));
             div()
                 .overflow_hidden()
                 .child(row)
@@ -839,17 +939,17 @@ impl TodoApp {
             )
     }
 
-    fn heading(&self, total: usize, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn heading(&self, total: usize, completed: usize, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
         div()
-            .pt(px(24.))
-            .pb(px(21.))
+            .pt(px(67.))
+            .pb_8()
             .flex()
             .flex_col()
             .gap_1()
             .child(
                 div()
-                    .text_size(px(30.))
+                    .text_size(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(lang.view(self.view)),
             )
@@ -858,12 +958,12 @@ impl TodoApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_xs()
+                    .text_sm()
                     .text_color(rgb(p.muted))
                     .child(lang.heading_date(self.today))
                     .child(lang.count("task-count", total)),
             )
-            .when(self.store.is_none() || total == 0, |el| {
+            .when(self.store.is_none() || self.busy, |el| {
                 el.child(
                     div()
                         .mt_6()
@@ -871,13 +971,72 @@ impl TodoApp {
                         .text_color(rgb(p.muted))
                         .child(if self.busy {
                             lang.text("loading")
-                        } else if self.store.is_none() {
-                            lang.text("open-graph-hint")
                         } else {
-                            lang.text("no-tasks")
+                            lang.text("open-graph-hint")
                         }),
                 )
             })
+            .when(
+                self.store.is_some()
+                    && !self.busy
+                    && total + completed == 0
+                    && self.error.is_none(),
+                |el| {
+                    el.child(
+                        div()
+                            .py(px(96.))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .text_center()
+                            .when(self.view == View::Today, |empty| {
+                                let overdue = self.view_count(View::Overdue);
+                                empty
+                                    .child(
+                                        div()
+                                            .size(px(64.))
+                                            .rounded_full()
+                                            .bg(rgb(p.blue_tint))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .mb_5()
+                                            .child(glyph("icons/sun.svg", 28., p.blue)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(lang.text("empty-today")),
+                                    )
+                                    .child(
+                                        div()
+                                            .mt(px(6.))
+                                            .max_w(px(320.))
+                                            .text_color(rgb(p.muted))
+                                            .child(lang.text("empty-today-hint")),
+                                    )
+                                    .when(overdue != 0, |empty| {
+                                        empty.child(
+                                            div()
+                                                .id("empty-today-overdue")
+                                                .mt_5()
+                                                .text_color(rgb(p.red))
+                                                .cursor_pointer()
+                                                .hover(|el| el.underline())
+                                                .child(lang.count("empty-today-overdue", overdue))
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.switch_view(View::Overdue, window, cx)
+                                                })),
+                                        )
+                                    })
+                            })
+                            .when(self.view != View::Today, |empty| {
+                                empty.text_color(rgb(p.muted)).child(lang.text("no-tasks"))
+                            }),
+                    )
+                },
+            )
             .when_some(self.error.clone(), |el, error| {
                 el.child(
                     div()
@@ -886,7 +1045,7 @@ impl TodoApp {
                         .p_2()
                         .text_sm()
                         .text_color(rgb(p.red))
-                        .bg(rgb(p.red_tint))
+                        .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
                         .child(error),
                 )
             })
@@ -944,6 +1103,7 @@ impl Render for TodoApp {
             }));
         }
         let completed = self.completed_indices().collect::<Vec<_>>();
+        let completed_count = completed.len();
         if !completed.is_empty() {
             entries.push(Entry::Completed(completed.len()));
             if self.show_completed {
@@ -978,7 +1138,8 @@ impl Render for TodoApp {
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
                 let row: AnyElement = if i == 0 {
-                    app.heading(total, p, cx).into_any_element()
+                    app.heading(total, completed_count, p, cx)
+                        .into_any_element()
                 } else {
                     match entries[i - 1] {
                         Entry::Page { first, count, gap } => app
@@ -1023,7 +1184,7 @@ impl Render for TodoApp {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(div().w_full().max_w(px(640.)).px_6().pb(px(1.)).child(row))
+                    .child(div().w_full().max_w(px(768.)).px_8().pb(px(1.)).child(row))
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -1078,8 +1239,8 @@ impl Render for TodoApp {
                     .child(
                         div()
                             .absolute()
-                            .top_2()
-                            .right_3()
+                            .top_3()
+                            .right_8()
                             .flex()
                             .gap_1()
                             .when(self.store.is_some(), |el| {
@@ -1088,16 +1249,55 @@ impl Render for TodoApp {
                                 ))
                             })
                             .child(
-                                button(
-                                    "density",
-                                    if self.compact {
-                                        lang.text("comfortable")
+                                div()
+                                    .flex()
+                                    .p(px(2.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(rgb(p.line))
+                                    .children(
+                                        [
+                                            (false, "comfortable", "icons/rows-two.svg"),
+                                            (true, "compact", "icons/rows-three.svg"),
+                                        ]
+                                        .map(
+                                            |(compact, label, path)| {
+                                                let active = self.compact == compact;
+                                                Button::new(label)
+                                                    .small()
+                                                    .ghost()
+                                                    .icon(Icon::empty().path(path))
+                                                    .tooltip(lang.text(label))
+                                                    .when(active, |el| {
+                                                        el.bg(rgb(p.rail_selected))
+                                                            .text_color(rgb(p.ink))
+                                                    })
+                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                        if app.compact != compact {
+                                                            app.toggle_density(cx);
+                                                        }
+                                                    }))
+                                            },
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                Button::new("toolbar-theme")
+                                    .small()
+                                    .ghost()
+                                    .icon(Icon::empty().path(if self.dark {
+                                        "icons/sun.svg"
                                     } else {
-                                        lang.text("compact")
-                                    },
-                                    p,
-                                )
-                                .on_click(cx.listener(|app, _, _, cx| app.toggle_density(cx))),
+                                        "icons/moon.svg"
+                                    }))
+                                    .tooltip(lang.text(if self.dark {
+                                        "theme-light"
+                                    } else {
+                                        "theme-dark"
+                                    }))
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.toggle_theme(window, cx)
+                                    })),
                             ),
                     ),
             )
@@ -1112,12 +1312,24 @@ fn ease_out(progress: f32) -> f32 {
 }
 
 fn mix(from: u32, to: u32, progress: f32) -> gpui::Rgba {
+    rgb(mixed_color(from, to, progress))
+}
+
+fn mixed_color(from: u32, to: u32, progress: f32) -> u32 {
     let channel = |shift: u32| {
         let start = ((from >> shift) & 255u32) as f32;
         let end = ((to >> shift) & 255u32) as f32;
         ((start + (end - start) * progress).round() as u32) << shift
     };
-    rgb(channel(16) | channel(8) | channel(0))
+    channel(16) | channel(8) | channel(0)
+}
+
+fn glyph(path: &'static str, size: f32, color: u32) -> Svg {
+    svg()
+        .path(path)
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(rgb(color))
 }
 
 fn button(id: &'static str, label: impl Into<gpui::SharedString>, p: Palette) -> Stateful<Div> {
@@ -1165,9 +1377,9 @@ fn title_highlights(title: &str, p: Palette) -> Vec<(Range<usize>, HighlightStyl
                 })
             {
                 spans.extend([
-                    (start..start + 2, style(p.faint)),
-                    (start + 2..end, style(p.blue)),
-                    (end..end + 2, style(p.faint)),
+                    (start..start + 2, style(mixed_color(p.canvas, p.link, 0.4))),
+                    (start + 2..end, style(p.link)),
+                    (end..end + 2, style(mixed_color(p.canvas, p.link, 0.4))),
                 ]);
             }
             while iter.next_if(|(i, _)| *i < end + 2).is_some() {}

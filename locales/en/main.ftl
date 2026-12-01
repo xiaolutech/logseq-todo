@@ -34,6 +34,12 @@ block-number = Block #{ $count }
 loading = Loading…
 open-graph-hint = Open a Logseq Markdown graph to see its tasks.
 no-tasks = No tasks in this view.
+empty-today = Nothing scheduled for today
+empty-today-hint = Tasks scheduled for or due today will appear here.
+empty-today-overdue = { $count ->
+    [one] { $count } overdue task →
+   *[other] { $count } overdue tasks →
+    }
 open-graph = Open graph
 open-graph-action = Open graph…
 completed-count = Completed ({ $count })
@@ -42,8 +48,8 @@ unknown-time = Time unknown
 task-updated = Task updated
 undo = Undo
 refresh = ↻ Refresh
-comfortable = ☷ Comfortable
-compact = ☰ Compact
+comfortable = Comfortable
+compact = Compact
 error-load-activity = Could not load local task activity: { $detail }
 error-open-graph = Could not open graph: { $detail }
 error-folder-picker = Could not open the folder picker. You can pass the graph folder on the command line: { $detail }

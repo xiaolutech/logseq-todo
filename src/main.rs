@@ -17,6 +17,21 @@ impl AssetSource for Icons {
             "icons/arrow-right.svg" => "M4 12h16m-7-7 7 7-7 7",
             "icons/calendar.svg" => "M3 5h18v16H3zM3 10h18M8 3v4m8-4v4",
             "icons/check.svg" => "m5 12 4 4L19 6",
+            "icons/sunrise.svg" => {
+                "M12 2v2m-7 5 1.5 1.5M19 9l-1.5 1.5M2 18h20M2 22h20M7 18a5 5 0 0 1 10 0"
+            }
+            "icons/circle-alert.svg" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5v4m0 4h.01",
+            "icons/calendar-clock.svg" => {
+                "M11 21H3V5h18v7M3 10h18M8 3v4m8-4v4m1 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2v2h1"
+            }
+            "icons/file-text.svg" => "M13 2H5v20h14V8zm0 0v6h6M8 13h8m-8 4h8",
+            "icons/flag.svg" => "M5 22V3m0 1c5-5 9 5 15 0v12c-6 5-10-5-15 0",
+            "icons/rows-two.svg" => "M3 4h18v6H3zm0 10h18v6H3z",
+            "icons/rows-three.svg" => "M3 4h18v3H3zm0 6.5h18v3H3zm0 6.5h18v3H3z",
+            "icons/sun.svg" => {
+                "M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2m0-16-2 2M6 18l-2 2m8-13a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"
+            }
+            "icons/moon.svg" => "M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z",
             "icons/close.svg" => "m6 6 12 12M18 6 6 18",
             "icons/circle-x.svg" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm-3 6 6 6m0-6-6 6",
             _ => return Ok(None),
