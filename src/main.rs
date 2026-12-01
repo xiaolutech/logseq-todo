@@ -13,6 +13,7 @@ fn main() {
         .map(PathBuf::from);
 
     Application::new().run(move |cx: &mut App| {
+        gpui_component::init(cx);
         let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
@@ -30,14 +31,15 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |_, cx| {
-                cx.new(|cx| {
+            |window, cx| {
+                let view = cx.new(|cx| {
                     let mut app = ui::TodoApp::new();
                     if let Some(path) = initial {
                         app.open(path, cx);
                     }
                     app
-                })
+                });
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
             },
         );
         match window {

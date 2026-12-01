@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use directories::ProjectDirs;
-use logseq_graph::document::EditError;
+use logseq_graph::document::{EditError, PageDocument, PageFacts};
 use logseq_graph::domain::{
-    JournalDate, PlanningKind, Priority, QueryBlock, QueryContext, QueryOutcome, TaskEdit,
-    TaskMarker,
+    JournalDate, PageCommit, PageOperation, PlanningKind, Priority, QueryBlock, QueryContext,
+    QueryOutcome, TaskEdit, TaskMarker,
 };
 use logseq_graph::engine::{Freshness, Graph, OpenOptions, WriteError};
 use sha2::{Digest, Sha256};
@@ -82,11 +82,7 @@ impl Task {
 
     fn from_block(block: QueryBlock) -> Option<Self> {
         let status = block.task_marker()?;
-        let mut body = block.text()[status.as_str().len()..].trim_start();
-        if block.priority().is_some() {
-            body = body[4..].trim_start();
-        }
-        let title = body.lines().next().unwrap_or_default().trim();
+        let (_, title, _) = title_parts(block.text(), status);
         let title = if title.is_empty() {
             "Untitled task"
         } else {
@@ -100,49 +96,34 @@ impl Task {
         })
     }
 
-    fn planning_literal(&self, kind: PlanningKind, day: NaiveDate) -> Result<String> {
-        let updated = day.format("%Y-%m-%d %a");
-        let Some(old) = self.date(kind) else {
-            return Ok(format!("<{updated}>"));
-        };
-
-        let label = match kind {
-            PlanningKind::Scheduled => "SCHEDULED:",
-            PlanningKind::Deadline => "DEADLINE:",
-        };
-        let old_day = old.format("%Y-%m-%d").to_string();
-        let text = self.block.text();
-        let upper = text.to_ascii_uppercase();
-        let mut matches = upper.match_indices(label).filter_map(|(index, _)| {
-            let literal = text[index + label.len()..].trim_start();
-            let (open, close) = match literal.as_bytes().first()? {
-                b'<' => ('<', '>'),
-                b'[' => ('[', ']'),
-                _ => return None,
-            };
-            let body = literal[1..].split_once(close)?.0;
-            let remaining = body.trim_start().strip_prefix(&old_day)?;
-            let rest = remaining.strip_prefix(char::is_whitespace)?.trim_start();
-            let weekday = rest.split_ascii_whitespace().next()?;
-            Some((open, &rest[weekday.len()..], close))
-        });
-        let Some((open, suffix, close)) = matches.next() else {
-            anyhow::bail!("Couldn't find the existing planning timestamp safely.");
-        };
-        ensure!(
-            matches.next().is_none(),
-            "Multiple matching planning timestamps; edit this date in Logseq."
-        );
-        Ok(format!("{open}{updated}{suffix}{close}"))
+    pub fn title_text(&self) -> &str {
+        title_parts(self.block.text(), self.status).1
     }
 }
 
-#[derive(Clone, Copy)]
+fn title_parts(text: &str, status: TaskMarker) -> (&str, &str, &str) {
+    let end = text.find('\n').unwrap_or(text.len());
+    let line = &text[..end];
+    let mut title = line[status.as_str().len()..].trim_start();
+    if Priority::leading_after(text, Some(status)).is_some() && title.starts_with("[#") {
+        title = title[4..].trim_start();
+    }
+    (
+        &line[..line.len() - title.len()],
+        title.trim_end(),
+        &text[end..],
+    )
+}
+
+fn editable_facts(text: &str) -> PageFacts {
+    let source = format!("- {}\n", text.replace('\n', "\n  "));
+    PageFacts::extract(&PageDocument::parse(&source))
+}
+
 pub enum Change {
     Complete,
     Status(TaskMarker),
-    Priority(Option<Priority>),
-    Date(PlanningKind, NaiveDate),
+    Text(String),
 }
 
 pub struct TaskStore {
@@ -198,21 +179,13 @@ impl TaskStore {
     }
 
     pub fn edit(&mut self, task: &Task, change: Change) -> Result<()> {
-        let timestamp;
         let edit = match change {
             Change::Status(status) if status == task.status => return Ok(()),
             Change::Complete | Change::Status(TaskMarker::Done) => TaskEdit::ToggleDone {
                 reopen_as: TaskMarker::Todo,
             },
             Change::Status(status) => TaskEdit::SetMarker(status),
-            Change::Priority(priority) => TaskEdit::SetPriority(priority),
-            Change::Date(kind, day) => {
-                timestamp = task.planning_literal(kind, day)?;
-                TaskEdit::SetPlanning {
-                    kind,
-                    timestamp: &timestamp,
-                }
-            }
+            Change::Text(title) => return self.edit_text(task, &title),
         };
         match self.graph.edit_task(task.block.selector(), edit) {
             Ok(_) => Ok(()),
@@ -223,6 +196,69 @@ impl TaskStore {
             }
             Err(err) => Err(err.into()),
         }
+    }
+
+    fn edit_text(&mut self, task: &Task, title: &str) -> Result<()> {
+        let title = title.trim();
+        ensure!(
+            !title.is_empty() && !title.contains(['\r', '\n']),
+            "Enter one non-empty line of task text."
+        );
+        if title == task.title_text() {
+            return Ok(());
+        }
+        let stale = "This task changed in Logseq. Refresh the graph before editing it again.";
+        let current = self
+            .graph
+            .reads(Freshness::LastScan)
+            .block(task.block.selector())?
+            .into_value()
+            .context(stale)?;
+        ensure!(current.text() == task.block.text(), "{stale}");
+        let versions = self
+            .graph
+            .page_versions(task.page())?
+            .into_value()
+            .context(stale)?;
+        let snapshot = self
+            .graph
+            .block_snapshot(task.block.selector())?
+            .into_value()
+            .context(stale)?;
+        ensure!(snapshot.version() == versions.index(), "{stale}");
+        let before = snapshot.root().text();
+        ensure!(TaskMarker::leading(before) == Some(task.status), "{stale}");
+        let (prefix, old_title, tail) = title_parts(before, task.status);
+        ensure!(old_title == task.title_text(), "{stale}");
+        let separator = if prefix.ends_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let text = format!("{prefix}{separator}{title}{tail}");
+        let old = editable_facts(before);
+        let new = editable_facts(&text);
+        let old = old
+            .blocks()
+            .first()
+            .context("Couldn't read the existing task text.")?;
+        let new = new
+            .blocks()
+            .first()
+            .context("Couldn't read the edited task text.")?;
+        ensure!(
+            old.priority() == new.priority() && old.timestamps() == new.timestamps(),
+            "Change priority or dates in Logseq, not in the task text editor."
+        );
+        self.graph.commit_page(&PageCommit::new(
+            snapshot.page(),
+            snapshot.version().clone(),
+            vec![PageOperation::EditText {
+                block: snapshot.root().child_path().to_vec(),
+                text,
+            }],
+        ))?;
+        Ok(())
     }
 }
 
@@ -278,30 +314,64 @@ mod tests {
     }
 
     #[test]
-    fn writes_metadata_and_reloads_selectors_for_idless_tasks() {
+    fn writes_text_and_status_and_reloads_selectors_for_idless_tasks() {
         let (_tmp, mut store, file) = fixture();
+        let before = fs::read_to_string(&file).unwrap().replace(
+            "DEADLINE: <2026-12-01 Tue 10:00-11:00>",
+            "DEADLINE: <2026-12-01 Tue 10:00-11:00>\n  owner:: Studio\n  - Keep this child",
+        );
+        fs::write(&file, &before).unwrap();
+        store.list(date(1), true).unwrap();
         let find = |store: &mut TaskStore| {
             store
                 .list(date(1), false)
                 .unwrap()
                 .into_iter()
-                .find(|task| task.title == "Send the homepage mockups")
+                .find(|task| task.title.contains("homepage mockups"))
                 .unwrap()
         };
         for change in [
-            Change::Priority(Some(Priority::C)),
             Change::Status(TaskMarker::Now),
-            Change::Date(PlanningKind::Scheduled, date(6)),
-            Change::Date(PlanningKind::Deadline, date(7)),
+            Change::Text("Share the homepage mockups 文案".into()),
             Change::Complete,
         ] {
             let task = find(&mut store);
             store.edit(&task, change).unwrap();
         }
         let content = fs::read_to_string(file).unwrap();
-        assert!(content.contains("DONE [#C] Send the homepage mockups"));
-        assert!(content.contains("SCHEDULED: <2026-12-06 Sun>"));
-        assert!(content.contains("DEADLINE: <2026-12-07 Mon 10:00-11:00>"));
+        assert_eq!(find(&mut store).title, "Share the homepage mockups 文案");
+        assert_eq!(
+            content,
+            before.replace(
+                "TODO [#A] Send the homepage mockups",
+                "DONE [#A] Share the homepage mockups 文案",
+            )
+        );
+    }
+
+    #[test]
+    fn refuses_to_overwrite_an_external_edit_or_add_priority() {
+        let (_tmp, mut store, file) = fixture();
+        let task = store
+            .list(date(1), false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == "Book a room for the design review")
+            .unwrap();
+        let before = fs::read_to_string(&file).unwrap();
+        let error = store
+            .edit(&task, Change::Text("[#A] Book the main room".into()))
+            .unwrap_err();
+        assert!(error.to_string().contains("Change priority or dates"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        let external = before.replace("Book a room", "Reserve a room");
+        fs::write(&file, &external).unwrap();
+        assert!(
+            store
+                .edit(&task, Change::Text("Book the main room".into()))
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), external);
     }
 
     #[test]

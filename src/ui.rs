@@ -1,10 +1,11 @@
 use std::{ops::Range, path::PathBuf};
 
-use chrono::{Datelike, Days, Local, Months, NaiveDate};
+use chrono::{Local, NaiveDate};
 use gpui::{
-    Context, Div, FontWeight, PathPromptOptions, Stateful, Window, div, prelude::*, px, rgb,
-    uniform_list,
+    Context, Div, Entity, FontWeight, PathPromptOptions, Stateful, Subscription, Window, div,
+    prelude::*, px, rgb, uniform_list,
 };
+use gpui_component::input::{Input, InputEvent, InputState};
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use logseq_todo::tasks::{Change, Task, TaskStore, View};
 
@@ -29,17 +30,10 @@ const STATUS_ORDER: [TaskMarker; 10] = [
     TaskMarker::Cancelled,
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Status,
-    Priority,
-    Date(PlanningKind),
-}
-
-struct Editor {
+struct TextEditor {
     task: usize,
-    field: Field,
-    month: NaiveDate,
+    input: Entity<InputState>,
+    _subscription: Subscription,
 }
 
 pub struct TodoApp {
@@ -50,7 +44,8 @@ pub struct TodoApp {
     today: NaiveDate,
     busy: bool,
     error: Option<String>,
-    editor: Option<Editor>,
+    status_task: Option<usize>,
+    text_editor: Option<TextEditor>,
 }
 
 impl TodoApp {
@@ -63,7 +58,8 @@ impl TodoApp {
             today: Local::now().date_naive(),
             busy: false,
             error: None,
-            editor: None,
+            status_task: None,
+            text_editor: None,
         }
     }
 
@@ -73,7 +69,8 @@ impl TodoApp {
         }
         self.busy = true;
         self.error = None;
-        self.editor = None;
+        self.status_task = None;
+        self.text_editor = None;
         let today = Local::now().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let mut store = TaskStore::open(&path)?;
@@ -142,7 +139,8 @@ impl TodoApp {
         };
         self.busy = true;
         self.error = None;
-        self.editor = None;
+        self.status_task = None;
+        self.text_editor = None;
         let today = Local::now().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let editing = change.is_some();
@@ -177,27 +175,53 @@ impl TodoApp {
         cx.notify();
     }
 
-    fn show_editor(&mut self, index: usize, field: Field, cx: &mut Context<Self>) {
+    fn show_status(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|edit| edit.task == index && edit.field == field)
-        {
-            self.editor = None;
-        } else {
-            let initial = match field {
-                Field::Date(kind) => self.tasks[index].date(kind).unwrap_or(self.today),
-                _ => self.today,
-            };
-            self.editor = Some(Editor {
-                task: index,
-                field,
-                month: initial.with_day(1).unwrap_or(initial),
-            });
+        self.text_editor = None;
+        self.status_task = (self.status_task != Some(index)).then_some(index);
+        cx.notify();
+    }
+
+    fn show_text_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
         }
+        let title = self.tasks[index].title_text().to_owned();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
+        let subscription = cx.subscribe(&input, |app, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                app.save_text(cx);
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.status_task = None;
+        self.error = None;
+        self.text_editor = Some(TextEditor {
+            task: index,
+            input,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    fn save_text(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &self.text_editor else {
+            return;
+        };
+        let text = editor.input.read(cx).value();
+        if text.trim().is_empty() {
+            self.error = Some("Enter one non-empty line of task text.".into());
+            cx.notify();
+            return;
+        }
+        self.update_graph(Some((editor.task, Change::Text(text.to_string()))), cx);
+    }
+
+    fn cancel_text(&mut self, cx: &mut Context<Self>) {
+        self.text_editor = None;
+        self.error = None;
         cx.notify();
     }
 
@@ -229,7 +253,8 @@ impl TodoApp {
             .text_color(rgb(if selected { ACCENT } else { INK }))
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.view = view;
-                app.editor = None;
+                app.status_task = None;
+                app.text_editor = None;
                 cx.notify();
             }))
             .child(div().w_5().text_center().text_color(rgb(tone)).child(icon))
@@ -337,7 +362,7 @@ impl TodoApp {
         let task = &self.tasks[index];
         let done = task.status == TaskMarker::Done;
         let tone = task.priority().map_or(0xa49b91, priority_color);
-        let mut row = div()
+        div()
             .id(("task", index))
             .h(px(76.))
             .w_full()
@@ -376,14 +401,7 @@ impl TodoApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .when(!task.is_active(), |el| el.text_color(rgb(MUTED)))
-                            .when(done, |el| el.line_through())
-                            .child(task.title.clone()),
-                    )
+                    .child(self.row_title(index, cx))
                     .child(
                         div()
                             .min_w_0()
@@ -397,9 +415,11 @@ impl TodoApp {
                                     status_color(task.status),
                                     RAIL,
                                 )
-                                .on_click(cx.listener(
-                                    move |app, _, _, cx| app.show_editor(index, Field::Status, cx),
-                                )),
+                                .cursor_pointer()
+                                .hover(|style| style.bg(rgb(TINT)))
+                                .on_click(
+                                    cx.listener(move |app, _, _, cx| app.show_status(index, cx)),
+                                ),
                             )
                             .child(
                                 div()
@@ -410,112 +430,86 @@ impl TodoApp {
                                     .child(task.page().to_owned()),
                             ),
                     ),
-            );
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .children(
+                        task.priority()
+                            .map(|priority| chip("priority", priority.as_str(), tone, RAIL)),
+                    )
+                    .children(
+                        [PlanningKind::Scheduled, PlanningKind::Deadline]
+                            .into_iter()
+                            .filter_map(|kind| {
+                                let date = task.date(kind)?;
+                                let prefix = match kind {
+                                    PlanningKind::Scheduled => "S",
+                                    PlanningKind::Deadline => "D",
+                                };
+                                let overdue = task.is_active() && date < self.today;
+                                Some(chip(
+                                    prefix,
+                                    format!("{prefix} {}", date.format("%b %-d")),
+                                    if overdue { ACCENT } else { MUTED },
+                                    if overdue { TINT } else { RAIL },
+                                ))
+                            }),
+                    ),
+            )
+    }
 
-        row = row.child(
-            div()
+    fn row_title(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let task = &self.tasks[index];
+        if let Some(editor) = self
+            .text_editor
+            .as_ref()
+            .filter(|editor| editor.task == index)
+        {
+            return div()
+                .id("edit-task-text")
                 .flex()
                 .items_center()
                 .gap_1()
-                .flex_shrink_0()
+                .capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        app.cancel_text(cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(div().flex_1().min_w_0().child(Input::new(&editor.input)))
                 .child(
-                    chip(
-                        "priority",
-                        task.priority().map_or("Priority", Priority::as_str),
-                        tone,
-                        RAIL,
-                    )
-                    .on_click(
-                        cx.listener(move |app, _, _, cx| {
-                            app.show_editor(index, Field::Priority, cx)
-                        }),
-                    ),
+                    button("save-text", "Save")
+                        .on_click(cx.listener(|app, _, _, cx| app.save_text(cx))),
                 )
-                .children(
-                    [PlanningKind::Scheduled, PlanningKind::Deadline].map(|kind| {
-                        let date = task.date(kind);
-                        let label = date.map_or_else(
-                            || date_label(kind).to_owned(),
-                            |date| {
-                                format!(
-                                    "{} {}",
-                                    match kind {
-                                        PlanningKind::Scheduled => "S",
-                                        PlanningKind::Deadline => "D",
-                                    },
-                                    date.format("%b %-d")
-                                )
-                            },
-                        );
-                        let overdue = task.is_active() && date.is_some_and(|day| day < self.today);
-                        chip(
-                            date_label(kind),
-                            label,
-                            if overdue { ACCENT } else { MUTED },
-                            if overdue { TINT } else { RAIL },
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.show_editor(index, Field::Date(kind), cx)
-                        }))
-                    }),
-                ),
-        );
-        row
+                .child(
+                    button("cancel-text", "Cancel")
+                        .on_click(cx.listener(|app, _, _, cx| app.cancel_text(cx))),
+                );
+        }
+        div()
+            .id("task-title")
+            .font_weight(FontWeight::MEDIUM)
+            .truncate()
+            .when(!task.is_active(), |el| el.text_color(rgb(MUTED)))
+            .when(task.status == TaskMarker::Done, |el| el.line_through())
+            .when(!self.busy, |el| {
+                el.cursor_pointer()
+                    .hover(|style| style.text_color(rgb(ACCENT)))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.show_text_editor(index, window, cx)
+                    }))
+            })
+            .child(task.title.clone())
     }
 
-    fn editor(&self, editor: &Editor, cx: &mut Context<Self>) -> Stateful<Div> {
-        let index = editor.task;
+    fn status_picker(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let task = &self.tasks[index];
-        let editor_title = match editor.field {
-            Field::Status => "Change status",
-            Field::Priority => "Set priority",
-            Field::Date(kind) => date_label(kind),
-        };
-        let content = match editor.field {
-            Field::Status => {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(STATUS_ORDER.map(|marker| {
-                        chip(
-                            marker.as_str(),
-                            marker.as_str(),
-                            status_color(marker),
-                            if task.status == marker { TINT } else { RAIL },
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.update_graph(Some((index, Change::Status(marker))), cx)
-                        }))
-                    }))
-            }
-            Field::Priority => div().flex().flex_col().gap_2().children(
-                [
-                    (Some(Priority::A), "A · High"),
-                    (Some(Priority::B), "B · Medium"),
-                    (Some(Priority::C), "C · Low"),
-                    (None, "No priority"),
-                ]
-                .map(|(priority, label)| {
-                    chip(
-                        label,
-                        label,
-                        priority.map_or(MUTED, priority_color),
-                        if task.priority() == priority {
-                            TINT
-                        } else {
-                            RAIL
-                        },
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.update_graph(Some((index, Change::Priority(priority))), cx)
-                    }))
-                }),
-            ),
-            Field::Date(kind) => self.calendar(editor, kind, cx),
-        };
         div()
-            .id("editor")
+            .id("status-picker")
             .w(px(268.))
             .flex_shrink_0()
             .h_full()
@@ -530,10 +524,14 @@ impl TodoApp {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(editor_title))
-                    .child(button("close-editor", "Close").on_click(cx.listener(
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Change status"),
+                    )
+                    .child(button("close-status-picker", "Close").on_click(cx.listener(
                         |app, _, _, cx| {
-                            app.editor = None;
+                            app.status_task = None;
                             cx.notify();
                         },
                     ))),
@@ -546,94 +544,25 @@ impl TodoApp {
                     .text_color(rgb(MUTED))
                     .child(task.title.clone()),
             )
-            .child(content)
-    }
-
-    fn calendar(&self, editor: &Editor, kind: PlanningKind, cx: &mut Context<Self>) -> Div {
-        let index = editor.task;
-        let month = editor.month;
-        let selected = self.tasks[index].date(kind);
-        let choose = |day| {
-            cx.listener(move |app, _, _, cx| {
-                app.update_graph(Some((index, Change::Date(kind, day))), cx)
-            })
-        };
-        let first = month.weekday().num_days_from_monday();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
-                    .child(button("set-today", "Today").on_click(choose(self.today)))
-                    .children(
-                        self.today
-                            .succ_opt()
-                            .map(|day| button("set-tomorrow", "Tomorrow").on_click(choose(day))),
-                    ),
+                    .children(STATUS_ORDER.map(|marker| {
+                        chip(
+                            marker.as_str(),
+                            marker.as_str(),
+                            status_color(marker),
+                            if task.status == marker { TINT } else { RAIL },
+                        )
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(TINT)))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.update_graph(Some((index, Change::Status(marker))), cx)
+                        }))
+                    })),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        button("previous-month", "‹").on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(editor) = &mut app.editor {
-                                editor.month = editor
-                                    .month
-                                    .checked_sub_months(Months::new(1))
-                                    .filter(|date| date.year() >= 0)
-                                    .unwrap_or(editor.month);
-                                cx.notify();
-                            }
-                        })),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(month.format("%B %Y").to_string()),
-                    )
-                    .child(
-                        button("next-month", "›").on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(editor) = &mut app.editor {
-                                editor.month = editor
-                                    .month
-                                    .checked_add_months(Months::new(1))
-                                    .filter(|date| date.year() <= 9999)
-                                    .unwrap_or(editor.month);
-                                cx.notify();
-                            }
-                        })),
-                    ),
-            )
-            .child(
-                week().children(
-                    ["M", "T", "W", "T", "F", "S", "S"]
-                        .map(|label| day_cell().text_color(rgb(MUTED)).child(label)),
-                ),
-            )
-            .children((0..6).map(|row| {
-                week().children((0..7).map(|column| {
-                    let slot: u32 = row * 7 + column;
-                    let day = slot
-                        .checked_sub(first)
-                        .and_then(|offset| month.checked_add_days(Days::new(u64::from(offset))))
-                        .filter(|day| day.month() == month.month());
-                    day_cell()
-                        .id(("calendar-day", slot as usize))
-                        .when_some(day, |el, day| {
-                            el.bg(rgb(if Some(day) == selected { TINT } else { WHITE }))
-                                .hover(|style| style.bg(rgb(TINT)))
-                                .cursor_pointer()
-                                .on_click(choose(day))
-                                .child(day.day().to_string())
-                        })
-                }))
-            }))
     }
 }
 
@@ -769,8 +698,8 @@ impl Render for TodoApp {
             .text_color(rgb(INK))
             .child(self.sidebar(cx))
             .child(body)
-            .when_some(self.editor.as_ref(), |el, editor| {
-                el.child(self.editor(editor, cx))
+            .when_some(self.status_task, |el, index| {
+                el.child(self.status_picker(index, cx))
             })
     }
 }
@@ -822,8 +751,6 @@ fn chip(
         .text_color(rgb(color))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(TINT)))
         .child(label.into())
 }
 
@@ -839,27 +766,6 @@ fn empty(title: &'static str, description: &'static str) -> Div {
         .bg(rgb(WHITE))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .child(div().text_sm().text_color(rgb(MUTED)).child(description))
-}
-
-fn week() -> Div {
-    div().flex().justify_between()
-}
-
-fn day_cell() -> Div {
-    div()
-        .size_8()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .text_xs()
-}
-
-fn date_label(kind: PlanningKind) -> &'static str {
-    match kind {
-        PlanningKind::Scheduled => "Schedule",
-        PlanningKind::Deadline => "Deadline",
-    }
 }
 
 fn priority_color(priority: Priority) -> u32 {
