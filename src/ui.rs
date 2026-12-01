@@ -47,15 +47,19 @@ fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Group {
     Working,
+    Today,
+    Overdue,
     Date(NaiveDate),
     Month(NaiveDate),
     Page,
     Activity,
 }
 
-fn task_group(view: View, task: &Task) -> Group {
+fn task_group(view: View, task: &Task, today: NaiveDate) -> Group {
     match view {
         View::Today if task.is_working() => Group::Working,
+        View::Today if View::Overdue.matches_date(task, today) => Group::Overdue,
+        View::Today => Group::Today,
         View::Upcoming => task.planning_date().map_or(Group::Page, Group::Date),
         View::Someday => task
             .planning_date()
@@ -640,7 +644,7 @@ impl TodoApp {
             if before.is_none() && !self.view.includes(task, self.today) {
                 continue;
             }
-            let key = task_group(self.view, before.unwrap_or(task));
+            let key = task_group(self.view, before.unwrap_or(task), self.today);
             let page = (key == Group::Page).then(|| task.page());
             let group = positions.entry((key, page)).or_insert_with(|| {
                 groups.push((key, Vec::new()));
@@ -648,10 +652,8 @@ impl TodoApp {
             });
             groups[*group].1.push(index);
         }
-        if matches!(self.view, View::Upcoming | View::Someday) {
+        if matches!(self.view, View::Today | View::Upcoming | View::Someday) {
             groups.sort_by_key(|(key, _)| *key);
-        } else if let Some(index) = groups.iter().position(|(key, _)| *key == Group::Working) {
-            groups[..=index].rotate_right(1);
         }
         groups
     }
@@ -754,6 +756,40 @@ impl TodoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn today_groups_put_working_first_and_overdue_last() {
+        let graph = tempfile::tempdir().unwrap();
+        let pages = graph.path().join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        std::fs::write(
+            pages.join("Studio.md"),
+            include_str!("../fixtures/demo/pages/Studio.md"),
+        )
+        .unwrap();
+        let mut store = TaskStore::open(graph.path()).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let mut grouped = store
+            .list(today, false)
+            .unwrap()
+            .into_iter()
+            .filter(|task| View::Today.includes(task, today))
+            .map(|task| (task_group(View::Today, &task, today), task.title))
+            .collect::<Vec<_>>();
+        grouped.sort_by_key(|(group, _)| *group);
+        assert_eq!(
+            grouped
+                .iter()
+                .map(|(group, title)| (*group, title.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Group::Working, "Review the onboarding copy"),
+                (Group::Today, "Send the homepage mockups"),
+                (Group::Today, "Water the studio plants"),
+                (Group::Overdue, "Book a room for the design review"),
+            ]
+        );
+    }
 
     #[test]
     fn sidebar_omits_zero_count_statuses() {

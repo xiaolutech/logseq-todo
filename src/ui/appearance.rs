@@ -10,7 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     date_picker::{DatePicker, DateRangePreset},
     input::Input,
-    menu::{DropdownMenu, PopupMenuItem},
+    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
 };
 use logseq_graph::document::{extract_page_refs, extract_tags};
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
@@ -171,8 +171,8 @@ impl TodoApp {
             View::Today => (Some("icons/sunrise.svg"), p.blue),
             View::Overdue => (Some("icons/circle-alert.svg"), p.red),
             View::Upcoming => (Some("icons/calendar.svg"), p.priority_c),
-            View::Anytime => (None, p.muted),
-            View::Someday => (Some("icons/calendar-clock.svg"), p.priority_c),
+            View::Anytime => (Some("icons/inbox.svg"), p.muted),
+            View::Someday => (Some("icons/archive.svg"), p.muted),
             View::Status(marker) => (None, p.status(marker)),
         };
         div()
@@ -245,7 +245,7 @@ impl TodoApp {
             },
         );
         div()
-            .w(px(256.))
+            .w(px(224.))
             .flex_shrink_0()
             .h_full()
             .flex()
@@ -274,30 +274,32 @@ impl TodoApp {
                             .child(glyph("icons/check.svg", 14., p.button_ink)),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(lang.text("app-name")),
-                            )
-                            .child(
-                                div()
-                                    .id("open-graph")
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_xs()
-                                    .text_color(rgb(p.muted))
-                                    .cursor_pointer()
-                                    .child(div().flex_1().min_w_0().truncate().child(path))
-                                    .child("▾")
-                                    .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
-                            ),
+                        div().flex_1().min_w_0().child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(lang.text("app-name")),
+                        ),
                     )
                     .child(self.settings(cx)),
+            )
+            .child(
+                div()
+                    .id("open-graph")
+                    .mx(px(10.))
+                    .mt_2()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(11.))
+                    .text_color(rgb(p.muted))
+                    .cursor_pointer()
+                    .child(div().flex_1().min_w_0().truncate().child(path.clone()))
+                    .child("▾")
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(path.clone()).build(window, cx)
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
             )
             .child(
                 div()
@@ -379,54 +381,68 @@ impl TodoApp {
             .ghost()
             .label("⚙")
             .tooltip(lang.text("settings"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, window, cx| {
                 let theme_app = this.clone();
-                let menu = Locale::available()
-                    .fold(menu, |menu, locale| {
-                        let app = this.clone();
-                        menu.item(
-                            PopupMenuItem::new(lang.variable(
-                                "language-option",
-                                "language",
-                                locale.text("language-name"),
-                            ))
-                            .checked(locale == lang)
-                            .on_click(move |_, _, cx| {
-                                app.update(cx, |app, cx| app.switch_language(locale, cx))
-                                    .ok();
-                            }),
-                        )
+                let language_app = this.clone();
+                let density_app = this.clone();
+                let menu = menu
+                    .submenu(lang.text("density"), window, cx, move |menu, _, _| {
+                        [(false, "comfortable"), (true, "compact")]
+                            .into_iter()
+                            .fold(menu, |menu, (value, label)| {
+                                let app = density_app.clone();
+                                menu.item(
+                                    PopupMenuItem::new(lang.text(label))
+                                        .checked(compact == value)
+                                        .on_click(move |_, _, cx| {
+                                            app.update(cx, |app, cx| {
+                                                if app.compact != value {
+                                                    app.toggle_density(cx);
+                                                }
+                                            })
+                                            .ok();
+                                        }),
+                                )
+                            })
                     })
-                    .separator()
-                    .item(
-                        PopupMenuItem::new(if dark {
-                            lang.text("theme-light")
-                        } else {
-                            lang.text("theme-dark")
+                    .submenu(lang.text("language"), window, cx, move |menu, _, _| {
+                        Locale::available().fold(menu, |menu, locale| {
+                            let app = language_app.clone();
+                            menu.item(
+                                PopupMenuItem::new(locale.text("language-name"))
+                                    .checked(locale == lang)
+                                    .on_click(move |_, _, cx| {
+                                        app.update(cx, |app, cx| app.switch_language(locale, cx))
+                                            .ok();
+                                    }),
+                            )
                         })
-                        .on_click(move |_, window, cx| {
-                            theme_app
-                                .update(cx, |app, cx| app.toggle_theme(window, cx))
-                                .ok();
-                        }),
+                    })
+                    .submenu(
+                        lang.text("theme"),
+                        window,
+                        cx,
+                        move |menu: PopupMenu, _, _| {
+                            [(false, "light"), (true, "dark")].into_iter().fold(
+                                menu,
+                                |menu, (value, label)| {
+                                    let app = theme_app.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(lang.text(label))
+                                            .checked(dark == value)
+                                            .on_click(move |_, window, cx| {
+                                                app.update(cx, |app, cx| {
+                                                    if app.dark != value {
+                                                        app.toggle_theme(window, cx);
+                                                    }
+                                                })
+                                                .ok();
+                                            }),
+                                    )
+                                },
+                            )
+                        },
                     );
-                let menu = [(false, "comfortable"), (true, "compact")]
-                    .into_iter()
-                    .fold(menu, |menu, (value, label)| {
-                        let app = this.clone();
-                        menu.item(
-                            PopupMenuItem::new(lang.text(label))
-                                .checked(compact == value)
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |app, cx| {
-                                        if app.compact != value {
-                                            app.toggle_density(cx);
-                                        }
-                                    })
-                                    .ok();
-                                }),
-                        )
-                    });
                 if has_graph {
                     let app = this.clone();
                     menu.separator()
@@ -454,14 +470,21 @@ impl TodoApp {
         gap: bool,
         p: Palette,
     ) -> Div {
+        let tone = if section == Group::Overdue {
+            p.red
+        } else {
+            p.muted
+        };
         let (label, icon) = match section {
-            Group::Working => (self.locale.text("working-group"), "icons/circle-clock.svg"),
+            Group::Working => (self.locale.text("working-group"), "icons/pin.svg"),
+            Group::Today => (self.locale.text("today-group"), "icons/file-text.svg"),
+            Group::Overdue => (self.locale.text("overdue"), "icons/circle-alert.svg"),
             Group::Date(date) => (self.locale.full_date(date), "icons/calendar.svg"),
-            Group::Month(date) => (self.locale.month(date), "icons/calendar.svg"),
+            Group::Month(date) => (self.locale.month(date), "icons/archive.svg"),
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),
         };
         div()
-            .when(gap, |el| el.pt(px(if self.compact { 20. } else { 36. })))
+            .when(gap, |el| el.pt(px(if self.compact { 20. } else { 32. })))
             .pb_2()
             .px_3()
             .border_b_1()
@@ -471,8 +494,8 @@ impl TodoApp {
             .gap_2()
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(p.muted))
-            .child(glyph(icon, 14., p.muted))
+            .text_color(rgb(tone))
+            .child(glyph(icon, 14., tone))
             .child(label)
             .child(div().text_color(rgb(p.faint)).child(count.to_string()))
     }
@@ -551,7 +574,7 @@ impl TodoApp {
                     }))
             });
         let ring = priority.map_or(mixed_color(p.canvas, p.muted, 0.5), |(_, tone)| tone);
-        let checked = mixed_color(p.canvas, p.muted, 0.4);
+        let checked = p.green;
         let check = |progress: f32| {
             div().w(px(12. * progress)).overflow_hidden().child(glyph(
                 "icons/check.svg",
@@ -688,11 +711,10 @@ impl TodoApp {
                             .text_color(rgb(p.faint))
                             .when(
                                 self.terminal_view()
-                                    || matches!(self.view, View::Upcoming | View::Someday)
-                                    || (self.view == View::Today
-                                        && motion
-                                            .map_or(task, |motion| &motion.before)
-                                            .is_working()),
+                                    || matches!(
+                                        self.view,
+                                        View::Today | View::Upcoming | View::Someday
+                                    ),
                                 |el| el.child(div().truncate().child(self.page_label(task))),
                             )
                             .children(planning.into_iter().filter_map(|(kind, date)| {
@@ -883,28 +905,42 @@ impl TodoApp {
                 .gap_2()
                 .child(div().text_color(rgb(p.muted)).child(label))
         };
+        let option = |label: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_xs().text_color(rgb(p.muted)).child(label))
+        };
         div()
             .id("task-details")
             .w(relative(0.40))
-            .max_w(px(370.))
+            .max_w(px(360.))
             .h_full()
             .overflow_y_scroll()
             .flex_shrink_0()
             .border_l_1()
             .border_color(rgb(p.line))
-            .bg(rgb(p.panel))
-            .p_5()
+            .bg(rgb(p.canvas))
+            .p_6()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_6()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
+                    .border_b_1()
+                    .border_color(rgb(p.line))
+                    .pb_3()
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_xs()
+                            .text_color(rgb(p.muted))
+                            .font_weight(FontWeight::MEDIUM)
                             .child(lang.text("task-details")),
                     )
                     .child(
@@ -924,7 +960,12 @@ impl TodoApp {
                             .text_color(rgb(p.muted))
                             .child(lang.text("task-text")),
                     )
-                    .child(Input::new(&editor.input).h(px(92.)))
+                    .child(
+                        Input::new(&editor.input)
+                            .appearance(false)
+                            .h(px(92.))
+                            .text_lg(),
+                    )
                     .when_some(self.error.clone(), |el, error| {
                         el.child(div().text_xs().text_color(rgb(p.red)).child(error))
                     })
@@ -947,12 +988,17 @@ impl TodoApp {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(field(lang.text("status")).child(self.status_menu(
-                        idx,
-                        "detail-status",
-                        cx,
-                    )))
-                    .child(field(lang.text("priority")).child(priority_menu))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_5()
+                            .child(option(lang.text("status")).child(self.status_menu(
+                                idx,
+                                "detail-status",
+                                cx,
+                            )))
+                            .child(option(lang.text("priority")).child(priority_menu)),
+                    )
                     .children(
                         editor
                             .dates
@@ -990,10 +1036,15 @@ impl TodoApp {
                     .text_color(rgb(p.muted))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .mb_2()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .child(glyph("icons/file-text.svg", 14., p.muted))
                             .child(lang.text("source")),
                     )
-                    .child(breadcrumb)
+                    .child(div().text_sm().text_color(rgb(p.link)).child(breadcrumb))
                     .child(lang.count("block-number", task.block_position() as usize))
                     .when(!mentions.is_empty(), |el| {
                         el.child(div().text_color(rgb(p.blue)).child(mentions))
@@ -1022,20 +1073,20 @@ impl TodoApp {
                     .justify_between()
                     .text_sm()
                     .text_color(rgb(p.muted))
-                    .child(lang.heading_date(self.today))
+                    .child(if self.view == View::Upcoming {
+                        lang.text("upcoming-range")
+                    } else {
+                        lang.heading_date(self.today)
+                    })
                     .child(lang.count("task-count", total)),
             )
-            .when(self.store.is_none() || self.busy, |el| {
+            .when(self.busy, |el| {
                 el.child(
                     div()
                         .mt_6()
                         .text_sm()
                         .text_color(rgb(p.muted))
-                        .child(if self.busy {
-                            lang.text("loading")
-                        } else {
-                            lang.text("open-graph-hint")
-                        }),
+                        .child(lang.text("loading")),
                 )
             })
             .when(
@@ -1089,19 +1140,58 @@ impl TodoApp {
                     div()
                         .mt_2()
                         .rounded_md()
-                        .p_2()
+                        .border_1()
+                        .border_color(rgb(mixed_color(p.canvas, p.red, 0.25)))
+                        .p_3()
+                        .flex()
+                        .items_start()
+                        .gap_3()
                         .text_sm()
                         .text_color(rgb(p.red))
                         .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
-                        .child(error),
+                        .child(glyph("icons/circle-alert.svg", 16., p.red))
+                        .child(div().min_w_0().flex_1().child(error).when(
+                            self.store.is_some() && !self.busy,
+                            |el| {
+                                el.child(div().mt_2().child(
+                                    button("error-refresh", lang.text("refresh"), p).on_click(
+                                        cx.listener(|app, _, _, cx| app.update_graph(None, cx)),
+                                    ),
+                                ))
+                            },
+                        )),
                 )
             })
             .when(self.store.is_none() && !self.busy, |el| {
                 el.child(
-                    div().mt_2().child(
-                        button("open-empty", lang.text("open-graph-action"), p)
-                            .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
-                    ),
+                    div()
+                        .py(px(80.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .text_center()
+                        .gap_2()
+                        .child(glyph("icons/folder-open.svg", 40., p.muted))
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(lang.text("no-graph-title")),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(320.))
+                                .text_color(rgb(p.muted))
+                                .child(lang.text("open-graph-hint")),
+                        )
+                        .child(
+                            div().mt_4().child(
+                                Button::new("open-empty")
+                                    .primary()
+                                    .label(lang.text("open-graph-action"))
+                                    .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
+                            ),
+                        ),
                 )
             })
     }
@@ -1201,18 +1291,27 @@ impl Render for TodoApp {
                         Entry::Task { index, ordinal } => app.task_row(index, ordinal, p, cx),
                         Entry::Completed(count) => div()
                             .id("completed")
-                            .mt_4()
+                            .mt_10()
                             .py_2()
+                            .px_3()
                             .border_t_1()
                             .border_color(rgb(p.line))
                             .text_color(rgb(p.muted))
                             .text_xs()
                             .cursor_pointer()
-                            .child(format!(
-                                "{} {}",
-                                if app.show_completed { "▾" } else { "▸" },
-                                lang.count("completed-count", count)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(glyph(
+                                if app.show_completed {
+                                    "icons/chevron-down.svg"
+                                } else {
+                                    "icons/chevron-right.svg"
+                                },
+                                14.,
+                                p.muted,
                             ))
+                            .child(lang.count("completed-count", count))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_completed = !app.show_completed;
                                 cx.notify();
@@ -1261,7 +1360,7 @@ impl Render for TodoApp {
                     .h_full()
                     .flex_1()
                     .child(body.size_full())
-                    .when(self.undo.is_some(), |el| {
+                    .when_some(self.undo.as_ref(), |el, undo| {
                         el.child(
                             div()
                                 .absolute()
@@ -1282,7 +1381,11 @@ impl Render for TodoApp {
                                         .px_3()
                                         .py_2()
                                         .shadow_md()
-                                        .child(lang.text("task-updated"))
+                                        .child(lang.text(if undo.task.status == TaskMarker::Done {
+                                            "task-completed"
+                                        } else {
+                                            "task-updated"
+                                        }))
                                         .child(button("undo", lang.text("undo"), p).on_click(
                                             cx.listener(|app, _, _, cx| app.undo_status(cx)),
                                         )),
