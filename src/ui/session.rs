@@ -1,0 +1,298 @@
+//! The graph session: the store, its watcher and the single work queue that edits it.
+
+use std::path::PathBuf;
+
+use chrono::{Local, NaiveDate};
+use gpui::Context;
+use logseq_todo::tasks::{Change, StatusUndo, Task, TaskStore, View};
+
+use super::{TodoApp, activity::Activity, command, command::Command, watch};
+
+impl TodoApp {
+    /// Whether any work is queued or running; every disabled control and loading line reads this.
+    pub(super) fn busy(&self) -> bool {
+        self.in_flight || !self.pending.is_empty()
+    }
+
+    /// Queues one command and lets the worker take it if it is idle.
+    ///
+    /// Returns whether the command is queued; one issued for the previous graph while an open is
+    /// pending is discarded.
+    pub(super) fn enqueue(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        let queued = command::enqueue(&mut self.pending, command);
+        self.pump(cx);
+        cx.notify();
+        queued
+    }
+
+    /// Runs exactly one command at a time against the store.
+    ///
+    /// Each command takes the store and its completion pumps the next, so two commands can never
+    /// touch the store at once and queued work is never dropped.
+    fn pump(&mut self, cx: &mut Context<Self>) {
+        while !self.in_flight {
+            let Some(command) = self.pending.pop_front() else {
+                return;
+            };
+            match command {
+                Command::Open(path) => {
+                    self.in_flight = true;
+                    self.spawn_open(path, cx);
+                }
+                Command::Edit { id, change } => {
+                    let Some(index) = self.task_index(&id) else {
+                        // The task is gone: a refresh removed it, or a title edit rewrote an
+                        // idless task's id.
+                        continue;
+                    };
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    let target = self.tasks[index].clone();
+                    self.in_flight = true;
+                    self.spawn_edit(store, target, change, cx);
+                }
+                Command::Refresh(changes) => {
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    self.in_flight = true;
+                    self.spawn_refresh(store, changes, cx);
+                }
+            }
+        }
+    }
+
+    fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        let operation = cx.background_executor().spawn(async move {
+            let path = path.canonicalize()?;
+            let watcher = watch::watch(&path);
+            let mut store = TaskStore::open(&path)?;
+            let tasks = store.list(today, false)?;
+            let activity = Activity::open(store.root());
+            Ok::<_, anyhow::Error>((store, tasks, activity, watcher))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = operation.await;
+            this.update(cx, |app, cx| {
+                app.in_flight = false;
+                match result {
+                    Ok((store, tasks, activity, watcher)) => {
+                        app.watcher = None;
+                        let root = store.root().to_owned();
+                        match watcher {
+                            Ok((watcher, events)) => {
+                                app.watcher = Some((watcher, watch::listen(root, events, cx)));
+                            }
+                            Err(error) => {
+                                app.error = Some(app.locale.error("error-watch-graph", error));
+                            }
+                        }
+                        app.root = Some(store.root().to_owned());
+                        app.store = Some(store);
+                        app.tasks = tasks;
+                        app.view = View::Today;
+                        app.motion = None;
+                        app.undo = None;
+                        app.completed.clear();
+                        app.show_completed = false;
+                        app.today = today;
+                        app.activity = activity.unwrap_or_else(|error| {
+                            app.error = Some(app.locale.error("error-load-activity", error));
+                            Activity::default()
+                        });
+                    }
+                    Err(error) => {
+                        app.error = Some(app.locale.error("error-open-graph", error));
+                    }
+                }
+                app.pump(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Queues an edit of the task at `index`, or a full refresh when no change is given.
+    pub(super) fn update_graph(&mut self, change: Option<(usize, Change)>, cx: &mut Context<Self>) {
+        let change =
+            change.and_then(|(index, change)| Some((self.tasks.get(index)?.id().clone(), change)));
+        let command = match change {
+            Some((id, change)) => Command::Edit { id, change },
+            None => Command::Refresh(watch::FileChanges::everything()),
+        };
+        // Only an action that is actually queued clears a message the user has not read yet.
+        if self.enqueue(command, cx) {
+            self.error = None;
+        }
+    }
+
+    /// Queues a reload after the file watcher reported external changes.
+    pub(super) fn refresh(&mut self, changes: watch::FileChanges, cx: &mut Context<Self>) {
+        self.enqueue(Command::Refresh(changes), cx);
+    }
+
+    fn spawn_refresh(
+        &mut self,
+        mut store: TaskStore,
+        changes: watch::FileChanges,
+        cx: &mut Context<Self>,
+    ) {
+        let today = Local::now().date_naive();
+        let operation = cx.background_executor().spawn(async move {
+            let tasks = if changes.full {
+                store.list(today, true).map(Some)
+            } else {
+                store.reload_paths(today, &changes.paths.into_iter().collect::<Vec<_>>())
+            };
+            (store, tasks)
+        });
+        cx.spawn(async move |this, cx| {
+            let (store, tasks) = operation.await;
+            this.update(cx, |app, cx| {
+                app.in_flight = false;
+                app.store = Some(store);
+                match tasks {
+                    Ok(Some(tasks)) => app.apply_external(tasks, today, cx),
+                    Ok(None) => {}
+                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
+                }
+                app.pump(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn spawn_edit(
+        &mut self,
+        mut store: TaskStore,
+        target: Task,
+        change: Change,
+        cx: &mut Context<Self>,
+    ) {
+        let today = Local::now().date_naive();
+        let before = target.clone();
+        let operation = cx.background_executor().spawn(async move {
+            let (edited, error) = match store.edit(&target, change) {
+                Ok(undo) => (Some((target, undo)), None),
+                Err(error) => (None, Some(error)),
+            };
+            let tasks = store.list(today, error.is_some());
+            (store, tasks, edited, error)
+        });
+        cx.spawn(async move |this, cx| {
+            let (store, tasks, edited, edit_error) = operation.await;
+            this.update(cx, |app, cx| {
+                app.in_flight = false;
+                app.store = Some(store);
+                app.error = edit_error
+                    .as_ref()
+                    .map(|error| app.locale.edit_error(error));
+                match tasks {
+                    Ok(tasks) => {
+                        app.apply_edit(tasks, today, &before, edited, edit_error.is_none(), cx);
+                    }
+                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
+                }
+                app.pump(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Applies one completed edit: activity, animation, undo toast and editor bookkeeping.
+    fn apply_edit(
+        &mut self,
+        tasks: Vec<Task>,
+        today: NaiveDate,
+        target: &Task,
+        edited: Option<(Task, Option<StatusUndo>)>,
+        edit_ok: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.today = today;
+        self.sync_dates = true;
+        let after = tasks.iter().find(|task| target.same_position(task));
+        let edited_id = after.map(|task| task.id().clone());
+        if let Some((before, undo)) = edited
+            && let Some(after) = after
+        {
+            if let Err(error) = self.activity.record(&before, after) {
+                self.error = Some(self.locale.error("error-record-activity", error));
+            }
+            if before.status != after.status {
+                self.animate_status(before, after, undo, cx);
+            } else if let Some(undo) = undo {
+                self.show_undo(after, undo, cx);
+            }
+        }
+        self.tasks = tasks;
+        // A title edit rewrites an idless task's text, so it gets a new id.
+        if let Some(editor) = &mut self.editor
+            && *target.id() == editor.task
+            && let Some(after) = edited_id
+        {
+            editor.task = after;
+        }
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| self.task_index(&editor.task).is_none())
+        {
+            self.editor = None;
+        }
+        if edit_ok
+            && let Some(editor) = &self.editor
+            && editor.close_after_save
+            && self.task_index(&editor.task).is_some_and(|index| {
+                editor.input.read(cx).value().trim() == self.tasks[index].editable_text()
+            })
+        {
+            self.editor = None;
+        }
+    }
+
+    pub(super) fn apply_external(
+        &mut self,
+        tasks: Vec<Task>,
+        today: NaiveDate,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.list.logical_scroll_top();
+        // Entries are rebuilt from fresh indexes, so the anchor row travels as a task id.
+        let anchor = offset
+            .item_ix
+            .checked_sub(1)
+            .and_then(|index| self.entries.get(index))
+            .and_then(|entry| {
+                let (index, section) = entry.anchor()?;
+                Some((self.tasks.get(index)?.id().clone(), section))
+            });
+        if let Some(editor) = &self.editor
+            && let Some(previous) = self.tasks.iter().find(|task| task.id() == &editor.task)
+        {
+            let found = tasks.iter().find(|task| task.id() == &editor.task);
+            let draft = editor.input.read(cx).value().to_string();
+            let changed = found.is_none_or(|task| !previous.same_text(task));
+            if changed && draft.trim() != previous.editable_text() {
+                // An external rewrite must not swallow the user's unsaved text.
+                self.external_draft = Some(draft);
+                self.editor = None;
+            } else if found.is_none() {
+                self.editor = None;
+            } else {
+                self.sync_title = changed;
+            }
+        }
+        self.tasks = tasks;
+        self.today = today;
+        self.sync_dates = true;
+        self.external_anchor = Some((offset, anchor));
+    }
+}
