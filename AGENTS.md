@@ -8,6 +8,8 @@ configured in `prek.toml`.
 | --- | --- |
 | `README.md` | Product scope and how to run the app |
 | `docs/adr/` | Accepted architecture decisions |
-| `src/tasks.rs` | Task model, graph queries and writes |
-| `src/ui.rs`, `src/locale.rs` | GPUI interface and localization |
+| `src/tasks/` | Task model, task store and graph IO, view predicates and edit types, behind one facade |
+| `src/presentation.rs` | View policy: grouping, ordering and completion rules |
+| `src/ui/` | GPUI shell and its submodules: command queue and session, editor, motion, `appearance/*`, activity, watch |
+| `src/locale.rs` | Localization |
 | `fixtures/` | Synthetic Markdown graphs for tests and demos |

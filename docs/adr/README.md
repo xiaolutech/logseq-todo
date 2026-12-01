@@ -9,3 +9,5 @@ Use the title, status, date, context, decision, and consequences format below.
 | [0002](0002-embed-logseq-graph.md) | Embed logseq-graph for all graph access | Accepted |
 | [0003](0003-limit-task-writes.md) | Limit writes to existing task status and content | Accepted |
 | [0004](0004-keep-graph-logic-out-of-gpui.md) | Keep graph logic out of GPUI | Accepted |
+| [0005](0005-route-graph-work-through-a-command-queue.md) | Route graph work through a command queue | Accepted |
+| [0006](0006-identify-tasks-by-a-stable-id.md) | Identify tasks by a stable id | Accepted |
