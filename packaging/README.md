@@ -1,14 +1,27 @@
 # Packaging
 
-The [CI macOS packaging job](../.github/workflows/ci.yml) builds and signs
-`Logseq Todo.app` in parallel with the checks. It notarizes and staples the app
-only on a `v*` tag push or when a manual run enables **Notarize and staple the
-macOS app**.
+```sh
+script/bundle-mac
+```
 
-Both steps are opt-in. CI builds without signing secrets, such as pull requests
-from forks, still produce an ad-hoc-signed artifact and skip notarization.
+builds the release binary, wraps it in `Logseq Todo.app` (stamped with the crate version from
+`Cargo.toml`), signs it and zips it to `target/release/Logseq-Todo-v<version>.zip`. Everything
+below is driven by environment variables, so the same script runs locally and in the
+[Release macOS workflow](../.github/workflows/release-macos.yml), which feeds it the
+repository secrets and uploads the zip as the workflow artifact. The workflow runs on every
+`main` push, on `v*` tags and on manual runs; it notarizes only on a tag or when a manual run
+enables **Notarize and staple the macOS app**.
+
+| Variable | Effect |
+| --- | --- |
+| `APPLE_SIGNING_IDENTITY` | Sign with this Developer ID; without it the app is signed ad-hoc |
+| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | Import the `.p12` into a temporary keychain first, as a fresh CI runner needs; locally the identity is already in the login keychain |
+| `NOTARIZE=true` | Notarize and staple; needs `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_KEY_P8` and the optional `APPLE_NOTARY_ISSUER_ID`, and fails without them |
 
 ## Repository secrets
+
+The workflow maps these to the variables above; builds without them, such as a manual run
+from a fork, still produce an ad-hoc-signed artifact and skip notarization.
 
 | Secret | Value |
 | --- | --- |

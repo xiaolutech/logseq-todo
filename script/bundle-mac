@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+
+# Build, sign and zip Logseq Todo.app. The Release macOS workflow runs this same script.
+#
+# Signing: with APPLE_SIGNING_IDENTITY set, signs with that Developer ID. When
+# APPLE_CERTIFICATE (base64 .p12) and APPLE_CERTIFICATE_PASSWORD are set too, the certificate
+# is imported into a temporary keychain first, as a fresh CI runner needs; otherwise the
+# identity is expected in the local keychain. Without an identity the app is signed ad-hoc.
+#
+# Notarization: with NOTARIZE=true, submits the app to Apple and staples the ticket, using
+# APPLE_NOTARY_KEY_ID, APPLE_NOTARY_KEY_P8 (base64 .p8) and the optional APPLE_NOTARY_ISSUER_ID.
+# NOTARIZE=true without the key fails the build: a release must not ship un-notarized.
+#
+# Output: target/release/Logseq Todo.app and target/release/Logseq-Todo-v<version>.zip
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+out_dir=target/release
+app="$out_dir/Logseq Todo.app"
+binary=logseq-todo
+
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+echo "Building $binary $version"
+cargo build --release --locked
+
+echo "Assembling $app"
+mkdir -p "$app/Contents/MacOS"
+cp "$out_dir/$binary" "$app/Contents/MacOS/"
+cp packaging/Info.plist "$app/Contents/"
+for key in CFBundleShortVersionString CFBundleVersion; do
+  /usr/libexec/PlistBuddy -c "Set :$key $version" "$app/Contents/Info.plist"
+done
+
+keychain=
+cleanup() {
+  if [[ -n $keychain ]]; then
+    security delete-keychain "$keychain" || true
+  fi
+}
+trap cleanup EXIT
+
+identity=${APPLE_SIGNING_IDENTITY:-}
+if [[ -n $identity && -n ${APPLE_CERTIFICATE:-} && -n ${APPLE_CERTIFICATE_PASSWORD:-} ]]; then
+  echo "Importing the Developer ID certificate into a temporary keychain"
+  keychain=$(mktemp -d)/signing.keychain
+  security create-keychain -p "$APPLE_CERTIFICATE_PASSWORD" "$keychain"
+  # Without a -t setting the keychain never auto-locks while the build runs.
+  security set-keychain-settings "$keychain"
+  security unlock-keychain -p "$APPLE_CERTIFICATE_PASSWORD" "$keychain"
+  certificate=$(mktemp)
+  printf '%s' "$APPLE_CERTIFICATE" | openssl base64 -d -A -out "$certificate"
+  security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+  rm -f "$certificate"
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_CERTIFICATE_PASSWORD" "$keychain"
+fi
+
+if [[ -n $identity ]]; then
+  echo "Signing with Developer ID: $identity"
+  sign_args=(--force --options runtime --timestamp --sign "$identity")
+else
+  echo "Signing ad-hoc; set APPLE_SIGNING_IDENTITY for a Developer ID signature"
+  sign_args=(--force --sign -)
+fi
+
+# codesign occasionally fails against a keychain that is still being written; retry before
+# giving up.
+sign() {
+  local target=$1 attempt
+  for attempt in 1 2 3; do
+    if codesign "${sign_args[@]}" "$target"; then
+      return 0
+    fi
+    if (( attempt < 3 )); then
+      sleep $((attempt * 10))
+    fi
+  done
+  return 1
+}
+
+sign "$app/Contents/MacOS/$binary"
+sign "$app"
+codesign --verify --strict --verbose=2 "$app/Contents/MacOS/$binary"
+codesign --verify --strict --verbose=2 "$app"
+
+if [[ ${NOTARIZE:-false} == true ]]; then
+  echo "Notarizing with Apple"
+  submission="$out_dir/submission.zip"
+  key=$(mktemp)
+  printf '%s' "$APPLE_NOTARY_KEY_P8" | openssl base64 -d -A -out "$key"
+  notary=(--key "$key" --key-id "$APPLE_NOTARY_KEY_ID")
+  if [[ -n ${APPLE_NOTARY_ISSUER_ID:-} ]]; then
+    notary+=(--issuer "$APPLE_NOTARY_ISSUER_ID")
+  fi
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$submission"
+  xcrun notarytool submit "$submission" --wait "${notary[@]}"
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  rm -f "$key" "$submission"
+fi
+
+zip="$out_dir/Logseq-Todo-v$version.zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+echo "Built $zip"

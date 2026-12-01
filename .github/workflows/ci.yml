@@ -3,14 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
-  workflow_dispatch:
-    inputs:
-      notarize:
-        description: Notarize and staple the macOS app
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -32,122 +25,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan1
+      - if: runner.os == 'Linux'
+        name: Lint scripts
+        run: shellcheck script/*
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           version: 2026.11.9
       - run: rustup component add rustfmt clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: just check
-
-  package-macos:
-    name: Package macOS
-    runs-on: macos-latest
-    defaults:
-      run:
-        shell: bash
-    env:
-      DEVELOPER_ID_SIGNING: ${{ secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_CERTIFICATE_P12 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
-      APPLE_NOTARIZATION: ${{ secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_KEY_P8 != '' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
-        with:
-          version: 2026.11.9
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: macos-release
-      - name: Assemble macOS app
-        run: |
-          cargo build --release --locked
-          app="Logseq Todo.app"
-          mkdir -p "$app/Contents/MacOS"
-          cp target/release/logseq-todo "$app/Contents/MacOS/"
-          cp packaging/Info.plist "$app/Contents/"
-      - if: env.DEVELOPER_ID_SIGNING == 'true'
-        name: Import Developer ID certificate
-        uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
-        with:
-          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      - if: env.DEVELOPER_ID_SIGNING == 'true'
-        name: Import Developer ID intermediates
-        run: |
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          security find-certificate -a -c "Developer ID Certification Authority" -p \
-            "$HOME/Library/Keychains/login.keychain-db" /Library/Keychains/System.keychain \
-            >"$work/intermediates.pem" 2>/dev/null || true
-          awk -v dir="$work" '
-            /-----BEGIN CERTIFICATE-----/ { file = dir "/cert-" ++n ".pem" }
-            file { print > file }
-            /-----END CERTIFICATE-----/ { close(file); file = "" }
-          ' "$work/intermediates.pem"
-          shopt -s nullglob
-          for cert in "$work"/cert-*.pem; do
-            if ! output=$(security import "$cert" -k signing_temp.keychain -T /usr/bin/codesign 2>&1); then
-              if [[ $output != *"The specified item already exists in the keychain."* ]]; then
-                printf '%s\n' "$output" >&2
-                exit 1
-              fi
-            fi
-          done
-      - name: Sign macOS app
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: |
-          app="Logseq Todo.app"
-          sign_args=(--force --sign -)
-          if [[ $DEVELOPER_ID_SIGNING == true ]]; then
-            echo "Signing with Developer ID"
-            sign_args=(--force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY")
-          else
-            echo "Signing ad-hoc"
-          fi
-
-          sign() {
-            local target=$1 attempt
-            for attempt in 1 2 3; do
-              codesign "${sign_args[@]}" "$target" && return 0
-              if (( attempt < 3 )); then
-                sleep $((attempt * 10))
-              fi
-            done
-            return 1
-          }
-          sign "$app/Contents/MacOS/logseq-todo"
-          sign "$app"
-          codesign --verify --strict --verbose=2 "$app/Contents/MacOS/logseq-todo"
-          codesign --verify --strict --verbose=2 "$app"
-      - if: >-
-          env.DEVELOPER_ID_SIGNING == 'true' && env.APPLE_NOTARIZATION == 'true' &&
-          ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-           (github.event_name == 'workflow_dispatch' && inputs.notarize))
-        name: Notarize macOS app
-        env:
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
-        run: |
-          app="Logseq Todo.app"
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          key="$work/AuthKey.p8"
-          umask 077
-          printf '%s' "$APPLE_NOTARY_KEY_P8" | openssl base64 -d -A -out "$key"
-          notary=(--key "$key" --key-id "$APPLE_NOTARY_KEY_ID")
-          if [[ -n $APPLE_NOTARY_ISSUER_ID ]]; then
-            notary+=(--issuer "$APPLE_NOTARY_ISSUER_ID")
-          fi
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$work/submission.zip"
-          xcrun notarytool submit "$work/submission.zip" --wait "${notary[@]}"
-          xcrun stapler staple "$app"
-          xcrun stapler validate "$app"
-      - name: Archive macOS app
-        run: ditto -c -k --sequesterRsrc --keepParent "Logseq Todo.app" "Logseq Todo.zip"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Logseq Todo macOS
-          path: Logseq Todo.zip
-          if-no-files-found: error
