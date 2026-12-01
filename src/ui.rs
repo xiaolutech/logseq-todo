@@ -1,20 +1,24 @@
+mod activity;
 mod appearance;
 
 use std::{collections::HashMap, path::PathBuf};
 
 use chrono::{Local, NaiveDate};
 use gpui::{
-    Context, Entity, FocusHandle, KeyDownEvent, ListAlignment, ListState, PathPromptOptions,
-    Subscription, Window, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListState,
+    PathPromptOptions, Subscription, Window, prelude::*, px,
 };
 use gpui_component::{
     Theme, ThemeMode,
+    calendar::Date,
+    date_picker::{DatePickerEvent, DatePickerState},
     input::{InputEvent, InputState},
 };
-use logseq_graph::domain::TaskMarker;
-use logseq_todo::tasks::{Change, Task, TaskEditError, TaskStore, View, status_group};
+use logseq_graph::domain::{PlanningKind, TaskMarker};
+use logseq_todo::tasks::{Change, Task, TaskStore, View, status_group};
 
 use crate::locale::Locale;
+use activity::Activity;
 
 const STATUS_ORDER: [TaskMarker; 8] = [
     TaskMarker::Todo,
@@ -38,10 +42,10 @@ fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
 
 struct Editor {
     task: usize,
-    status: TaskMarker,
     input: Entity<InputState>,
-    error: Option<String>,
-    _subscription: Subscription,
+    dates: [Entity<DatePickerState>; 2],
+    close_after_save: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 pub struct TodoApp {
@@ -59,6 +63,8 @@ pub struct TodoApp {
     selected: Option<usize>,
     dark: bool,
     compact: bool,
+    activity: Activity,
+    sync_dates: bool,
 }
 
 impl TodoApp {
@@ -80,6 +86,8 @@ impl TodoApp {
             selected: None,
             dark: false,
             compact: false,
+            activity: Activity::default(),
+            sync_dates: false,
         }
     }
 
@@ -96,19 +104,28 @@ impl TodoApp {
         let operation = cx.background_executor().spawn(async move {
             let mut store = TaskStore::open(&path)?;
             let tasks = store.list(today, false)?;
-            Ok::<_, anyhow::Error>((store, tasks))
+            let activity = Activity::open(store.root());
+            Ok::<_, anyhow::Error>((store, tasks, activity))
         });
         cx.spawn(async move |this, cx| {
             let result = operation.await;
             this.update(cx, |app, cx| {
                 app.busy = false;
                 match result {
-                    Ok((store, tasks)) => {
+                    Ok((store, tasks, activity)) => {
                         app.root = Some(store.root().to_owned());
                         app.store = Some(store);
                         app.tasks = tasks;
                         app.view = View::Today;
                         app.today = today;
+                        app.activity = activity.unwrap_or_else(|error| {
+                            app.error = Some(app.locale.error(
+                                "Could not load local task activity",
+                                "无法读取本地任务记录",
+                                error,
+                            ));
+                            Activity::default()
+                        });
                     }
                     Err(error) => {
                         app.error = Some(app.locale.error(
@@ -168,16 +185,25 @@ impl TodoApp {
         };
         self.busy = true;
         self.error = None;
-        self.editor = None;
         let today = Local::now().date_naive();
+        let editor_task = self
+            .editor
+            .as_ref()
+            .map(|editor| self.tasks[editor.task].clone());
+        let editing = change.is_some();
         let operation = cx.background_executor().spawn(async move {
-            let editing = change.is_some();
-            let error = change.and_then(|(task, change)| store.edit(&task, change).err());
+            let (edited, error) = match change {
+                Some((task, change)) => match store.edit(&task, change) {
+                    Ok(()) => (Some(task), None),
+                    Err(error) => (None, Some(error)),
+                },
+                None => (None, None),
+            };
             let tasks = store.list(today, !editing || error.is_some());
-            (store, tasks, error)
+            (store, tasks, edited, error)
         });
         cx.spawn(async move |this, cx| {
-            let (store, tasks, edit_error) = operation.await;
+            let (store, tasks, edited, edit_error) = operation.await;
             this.update(cx, |app, cx| {
                 app.busy = false;
                 app.store = Some(store);
@@ -187,7 +213,40 @@ impl TodoApp {
                 match tasks {
                     Ok(tasks) => {
                         app.today = today;
+                        app.sync_dates = true;
+                        if let Some(before) = edited
+                            && let Some(after) =
+                                tasks.iter().find(|task| before.same_position(task))
+                            && let Err(error) = app.activity.record(&before, after)
+                        {
+                            app.error = Some(app.locale.error(
+                                "Task saved, but activity could not be recorded",
+                                "已保存任务，但无法记录操作时间",
+                                error,
+                            ));
+                        }
+                        if let (Some(editor), Some(previous)) = (&mut app.editor, &editor_task) {
+                            if let Some(index) = tasks.iter().position(|task| {
+                                previous.activity_key() == task.activity_key()
+                                    || (edit_error.is_none()
+                                        && editing
+                                        && previous.same_position(task))
+                            }) {
+                                editor.task = index;
+                            } else {
+                                app.editor = None;
+                            }
+                        }
                         app.tasks = tasks;
+                        if edit_error.is_none()
+                            && app.editor.as_ref().is_some_and(|editor| {
+                                editor.close_after_save
+                                    && editor.input.read(cx).value().trim()
+                                        == app.tasks[editor.task].editable_text()
+                            })
+                        {
+                            app.editor = None;
+                        }
                         if matches!(app.view, View::Status(_)) && app.view_count(app.view) == 0 {
                             app.view = View::Today;
                             app.selected = None;
@@ -213,49 +272,112 @@ impl TodoApp {
     }
 
     fn show_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.editor.is_some() {
+        if self.busy
+            || self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.task == index)
+        {
+            return;
+        }
+        if self.save_editor(cx) {
             return;
         }
         let task = &self.tasks[index];
-        let title = task.title_text().to_owned();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
-        let subscription = cx.subscribe_in(&input, window, |app, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { secondary: false }) {
-                app.save_editor(window, cx);
-            }
+        let title = task.editable_text();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .multi_line(true)
+                .rows(4)
+                .soft_wrap(true)
+                .default_value(title)
         });
-        input.update(cx, |input, cx| input.focus(window, cx));
+        let mut subscriptions = vec![cx.subscribe_in(&input, window, |app, _, event, _, cx| {
+            if matches!(event, InputEvent::Blur) {
+                app.save_editor(cx);
+            }
+        })];
+        let dates = [PlanningKind::Scheduled, PlanningKind::Deadline].map(|kind| {
+            let day = self.tasks[index].date(kind);
+            let picker = cx.new(|cx| {
+                let mut picker = DatePickerState::new(window, cx).date_format("%Y-%m-%d");
+                picker.set_date(Date::Single(day), window, cx);
+                picker
+            });
+            subscriptions.push(
+                cx.subscribe_in(&picker, window, move |app, _, event, _, cx| {
+                    if let DatePickerEvent::Change(Date::Single(day)) = event
+                        && let Some(editor) = &app.editor
+                        && app.tasks[editor.task].date(kind) != *day
+                    {
+                        app.update_graph(Some((editor.task, Change::Planning(kind, *day))), cx);
+                    }
+                }),
+            );
+            picker
+        });
         self.error = None;
         self.editor = Some(Editor {
             task: index,
-            status: status_group(task.status),
             input,
-            error: None,
-            _subscription: subscription,
+            dates,
+            close_after_save: false,
+            _subscriptions: subscriptions,
         });
         cx.notify();
     }
 
-    fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else {
-            return;
+    fn save_editor(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = &self.editor else {
+            return false;
         };
         let title = editor.input.read(cx).value().to_string();
-        if title.trim().is_empty() && !self.tasks[editor.task].title_text().is_empty() {
-            editor.error = Some(self.locale.edit_error(&TaskEditError::InvalidTitle.into()));
-            cx.notify();
-            return;
+        let task = &self.tasks[editor.task];
+        if title.trim() == task.editable_text() {
+            return false;
         }
         let index = editor.task;
-        let status = editor.status;
-        self.close_editor(window, cx);
+        let status = task.status;
         self.update_graph(Some((index, Change::Details { title, status })), cx);
+        true
     }
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.save_editor(cx) {
+            if let Some(editor) = &mut self.editor {
+                editor.close_after_save = true;
+            }
+            return;
+        }
         self.editor = None;
         self.focus.focus(window);
         cx.notify();
+    }
+
+    fn editor_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.input.read(cx).focus_handle(cx).is_focused(window))
+        {
+            let key = &event.keystroke;
+            match key.key.as_str() {
+                "enter" if key.modifiers.platform || key.modifiers.control => {
+                    self.save_editor(cx);
+                    cx.stop_propagation();
+                }
+                "escape" => {
+                    self.close_editor(window, cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+        }
     }
 
     fn view_count(&self, view: View) -> usize {
@@ -315,6 +437,13 @@ impl TodoApp {
     }
 
     fn groups(&self) -> Vec<Vec<usize>> {
+        if self.terminal_view() {
+            let indices =
+                self.tasks.iter().enumerate().filter_map(|(index, task)| {
+                    self.view.includes(task, self.today).then_some(index)
+                });
+            return self.activity.groups(&self.tasks, indices);
+        }
         let mut pages = HashMap::new();
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for (index, task) in self.tasks.iter().enumerate() {
@@ -328,6 +457,13 @@ impl TodoApp {
             groups[*group].push(index);
         }
         groups
+    }
+
+    fn terminal_view(&self) -> bool {
+        matches!(
+            self.view,
+            View::Status(TaskMarker::Done | TaskMarker::Canceled | TaskMarker::Cancelled)
+        )
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

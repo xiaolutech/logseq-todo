@@ -1,4 +1,4 @@
-# ADR-0003: Limit writes to existing task status and content
+# ADR-0003: Limit writes to existing tasks
 
 Status: Accepted
 Date: 2026-12-01
@@ -9,8 +9,8 @@ The companion app needs quick edits without owning task placement or rewriting M
 
 ## Decision
 
-Use logseq-graph's conflict-checked task write API for completion and status changes, and its versioned page commit API for text changes. Only status and task text are editable; task and subtask creation and priority and date edits remain in Logseq.
+Use logseq-graph's conflict-checked task write API for completion, status, priority, and planning date changes, and its versioned page commit API for text changes. Task and subtask creation remain in Logseq.
 
 ## Consequences
 
-The app can show priority and dates without offering controls that change them. Conflicting writes are reported instead of silently overwriting external changes.
+Scheduled and deadline fields can be cleared independently. Changing a date preserves the existing time range and repeater. Conflicting writes are reported instead of silently overwriting external changes.

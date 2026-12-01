@@ -139,17 +139,16 @@ impl Locale {
                 "This version can't complete repeating tasks yet. No changes were made.",
                 "此版本暂不支持完成重复任务，未保存任何更改。",
             ),
-            TaskEditError::InvalidTitle => self.tr(
-                "Enter one non-empty line of task text.",
-                "请输入一行非空的任务内容。",
-            ),
+            TaskEditError::InvalidTitle => {
+                self.tr("Enter non-empty task text.", "请输入非空的任务内容。")
+            }
             TaskEditError::Stale => self.tr(
                 "This task changed in Logseq. Refresh the graph before editing it again.",
                 "此任务已在 Logseq 中更改，请刷新图谱后重试。",
             ),
             TaskEditError::Metadata => self.tr(
-                "Change priority or dates in Logseq, not in the task text editor.",
-                "请在 Logseq 中修改优先级或日期，而不是在任务内容编辑器中修改。",
+                "Change priority or dates with the dedicated controls, not in task text.",
+                "请使用专用控件修改优先级或日期，而不是在任务内容中修改。",
             ),
         }
         .to_owned()

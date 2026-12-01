@@ -3279,7 +3279,7 @@ dependencies = [
 [[package]]
 name = "logseq-graph"
 version = "0.0.1"
-source = "git+https://github.com/xiaolutech/logseq-graph?rev=0ceccc80b467470c97d3425b5171dd1310e7cb03#0ceccc80b467470c97d3425b5171dd1310e7cb03"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=4c64c3262b251ea10a187ee742db9555d1f7a85b#4c64c3262b251ea10a187ee742db9555d1f7a85b"
 dependencies = [
  "getrandom 0.4.3",
  "rusqlite",
@@ -5903,7 +5903,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand 2.5.0",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

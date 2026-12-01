@@ -94,6 +94,31 @@ impl Task {
         u64::from(self.block.preorder()) + 1
     }
 
+    pub fn activity_key(&self) -> String {
+        if let Some(id) = self.block.selector().durable_id() {
+            return format!("id:{id}");
+        }
+        let mut hash = Sha256::new();
+        hash.update(self.block_position().to_be_bytes());
+        hash.update(self.page().as_bytes());
+        hash.update([0]);
+        hash.update(self.block.text().as_bytes());
+        format!("block:{:x}", hash.finalize())
+    }
+
+    pub fn same_position(&self, other: &Self) -> bool {
+        match (
+            self.block.selector().durable_id(),
+            other.block.selector().durable_id(),
+        ) {
+            (Some(left), Some(right)) => left == right,
+            (None, None) => {
+                self.page() == other.page() && self.block_position() == other.block_position()
+            }
+            _ => false,
+        }
+    }
+
     pub fn date(&self, kind: PlanningKind) -> Option<NaiveDate> {
         let day = self.block.planning(kind)?.day();
         NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)
@@ -125,6 +150,10 @@ impl Task {
 
     pub fn title_text(&self) -> &str {
         title_parts(self.block.text(), self.status).1
+    }
+
+    pub fn editable_text(&self) -> String {
+        editable_parts(self.block.text(), self.status).text()
     }
 }
 
@@ -174,9 +203,80 @@ fn editable_facts(text: &str) -> PageFacts {
     PageFacts::extract(&PageDocument::parse(&source))
 }
 
+struct EditableParts<'a> {
+    prefix: &'a str,
+    headline: &'a str,
+    planning: &'a str,
+    body: &'a str,
+    tail: &'a str,
+}
+
+impl EditableParts<'_> {
+    fn text(&self) -> String {
+        if self.body.is_empty() {
+            self.headline.to_owned()
+        } else {
+            format!("{}\n{}", self.headline, self.body)
+        }
+    }
+
+    fn replace(&self, text: &str) -> String {
+        let (headline, body) = text.split_once('\n').unwrap_or((text, ""));
+        let separator = if self.prefix.ends_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let body_separator = if body.is_empty() { "" } else { "\n" };
+        format!(
+            "{}{separator}{headline}{}{body_separator}{body}{}",
+            self.prefix, self.planning, self.tail
+        )
+    }
+}
+
+fn editable_parts(text: &str, status: TaskMarker) -> EditableParts<'_> {
+    let (prefix, headline, rest) = title_parts(text, status);
+    let mut planning_end = 0;
+    let mut body_end = 0;
+    for line in rest.split_inclusive('\n').skip(1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with([':', '<', '`', '~']) {
+            break;
+        }
+        let probe = editable_facts(&format!("TODO item\n{trimmed}"));
+        let [block] = probe.blocks() else { break };
+        if !block.properties().is_empty() {
+            break;
+        }
+        let width = 1 + line.trim_end_matches('\n').len();
+        if block.timestamps() != Default::default() {
+            if body_end != planning_end {
+                break;
+            }
+            planning_end += width;
+            body_end = planning_end;
+        } else {
+            body_end += width;
+        }
+    }
+    EditableParts {
+        prefix,
+        headline,
+        planning: &rest[..planning_end],
+        body: rest[planning_end..body_end]
+            .strip_prefix('\n')
+            .unwrap_or_default()
+            .trim_end(),
+        tail: &rest[body_end..],
+    }
+}
+
 pub enum Change {
     Complete,
     Status(TaskMarker),
+    Priority(Option<Priority>),
+    Planning(PlanningKind, Option<NaiveDate>),
     Details { title: String, status: TaskMarker },
 }
 
@@ -194,11 +294,13 @@ impl std::fmt::Display for TaskEditError {
             Self::Repeating => {
                 "This version can't complete repeating tasks yet. No changes were made."
             }
-            Self::InvalidTitle => "Enter one non-empty line of task text.",
+            Self::InvalidTitle => "Enter non-empty task text.",
             Self::Stale => {
                 "This task changed in Logseq. Refresh the graph before editing it again."
             }
-            Self::Metadata => "Change priority or dates in Logseq, not in the task text editor.",
+            Self::Metadata => {
+                "Change priority or dates with the dedicated controls, not in task text."
+            }
         })
     }
 }
@@ -297,6 +399,16 @@ impl TaskStore {
                 reopen_as: TaskMarker::Todo,
             },
             Change::Status(status) => TaskEdit::SetMarker(status_group(status)),
+            Change::Priority(priority) => TaskEdit::SetPriority(priority),
+            Change::Planning(kind, day) => TaskEdit::SetPlanningDay {
+                kind,
+                day: day
+                    .map(|day| {
+                        JournalDate::new(i64::from(day.year()), day.month(), day.day())
+                            .context("Planning date is outside the supported calendar")
+                    })
+                    .transpose()?,
+            },
             Change::Details { title, status } => return self.edit_details(task, &title, status),
         };
         match self.graph.edit_task(task.block.selector(), edit) {
@@ -308,9 +420,9 @@ impl TaskStore {
 
     fn edit_details(&mut self, task: &Task, title: &str, status: TaskMarker) -> Result<()> {
         let title = title.trim();
-        let same_title = title == task.title_text();
+        let same_title = title == task.editable_text();
         ensure!(
-            same_title || (!title.is_empty() && !title.contains(['\r', '\n'])),
+            same_title || (!title.is_empty() && !title.contains('\r')),
             TaskEditError::InvalidTitle
         );
         let status = if status_group(status) == status_group(task.status) {
@@ -345,21 +457,24 @@ impl TaskStore {
             TaskMarker::leading(before) == Some(task.status),
             TaskEditError::Stale
         );
-        let (prefix, old_title, tail) = title_parts(before, task.status);
-        ensure!(old_title == task.title_text(), TaskEditError::Stale);
-        let separator = if prefix.ends_with(char::is_whitespace) {
-            ""
-        } else {
-            " "
-        };
+        let parts = editable_parts(before, task.status);
+        ensure!(parts.text() == task.editable_text(), TaskEditError::Stale);
         let mut text = if same_title {
             before.to_owned()
         } else {
-            format!("{prefix}{separator}{title}{tail}")
+            parts.replace(title)
         };
         text.replace_range(..task.status.as_str().len(), status.as_str());
+        ensure!(
+            same_title || editable_parts(&text, status).text() == title,
+            TaskEditError::Metadata
+        );
         let old = editable_facts(before);
         let new = editable_facts(&text);
+        ensure!(
+            old.blocks().len() == new.blocks().len(),
+            TaskEditError::Metadata
+        );
         let old = old
             .blocks()
             .first()
@@ -568,6 +683,75 @@ mod tests {
                 "TODO [#A] Send the homepage mockups",
                 "DONE [#A] Share the homepage mockups 文案",
             )
+        );
+    }
+
+    #[test]
+    fn writes_multiple_lines_of_text_without_touching_existing_fields() {
+        let (_tmp, mut store, file) = fixture();
+        let before = fs::read_to_string(&file).unwrap();
+        let find = |store: &mut TaskStore| {
+            store
+                .list(date(1), false)
+                .unwrap()
+                .into_iter()
+                .find(|task| task.title == "Send the homepage mockups")
+                .unwrap()
+        };
+        let task = find(&mut store);
+        store
+            .edit(
+                &task,
+                Change::Details {
+                    title: "Send the homepage mockups\nReview the Chinese copy".into(),
+                    status: task.status,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            find(&mut store).editable_text(),
+            "Send the homepage mockups\nReview the Chinese copy"
+        );
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            before.replace(
+                "DEADLINE: <2026-12-01 Tue 10:00-11:00>\n",
+                "DEADLINE: <2026-12-01 Tue 10:00-11:00>\n  Review the Chinese copy\n"
+            )
+        );
+    }
+
+    #[test]
+    fn writes_priority_and_planning_days_without_rewriting_the_repeater() {
+        let (_tmp, mut store, file) = fixture();
+        let find = |store: &mut TaskStore| {
+            store
+                .list(date(1), false)
+                .unwrap()
+                .into_iter()
+                .find(|task| task.title == "Water the studio plants")
+                .unwrap()
+        };
+        for change in [
+            Change::Priority(Some(Priority::A)),
+            Change::Planning(PlanningKind::Scheduled, NaiveDate::from_ymd_opt(2027, 3, 5)),
+            Change::Planning(PlanningKind::Deadline, Some(date(6))),
+            Change::Planning(PlanningKind::Deadline, None),
+        ] {
+            let task = find(&mut store);
+            store.edit(&task, change).unwrap();
+        }
+        let after = find(&mut store);
+        assert_eq!(after.priority(), Some(Priority::A));
+        assert_eq!(after.date(PlanningKind::Deadline), None);
+        assert_eq!(
+            after.date(PlanningKind::Scheduled),
+            NaiveDate::from_ymd_opt(2027, 3, 5)
+        );
+        assert!(
+            fs::read_to_string(file)
+                .unwrap()
+                .contains("SCHEDULED: <2027-03-05 Fri .+1w>")
         );
     }
 
