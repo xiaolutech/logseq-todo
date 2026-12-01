@@ -1,12 +1,16 @@
 mod activity;
 mod appearance;
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use chrono::{Local, NaiveDate};
 use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListState,
-    PathPromptOptions, Subscription, Window, prelude::*, px,
+    PathPromptOptions, Pixels, Subscription, Timer, Window, prelude::*, px,
 };
 use gpui_component::{
     Theme, ThemeMode,
@@ -15,7 +19,7 @@ use gpui_component::{
     input::{InputEvent, InputState},
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
-use logseq_todo::tasks::{Change, Task, TaskStore, View, status_group};
+use logseq_todo::tasks::{Change, StatusUndo, Task, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
@@ -38,6 +42,35 @@ fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
         .map(|view| (view, count(view)))
         .filter(|&(_, count)| count > 0)
         .collect()
+}
+
+fn work_status(marker: TaskMarker) -> Option<TaskMarker> {
+    Some(match marker {
+        TaskMarker::Todo => TaskMarker::Doing,
+        TaskMarker::Doing => TaskMarker::Todo,
+        TaskMarker::Later => TaskMarker::Now,
+        TaskMarker::Now => TaskMarker::Later,
+        _ => return None,
+    })
+}
+
+const STATUS_ANIMATION: Duration = Duration::from_millis(200);
+const LEAVE_HOLD: Duration = Duration::from_millis(1500);
+const LEAVE_ANIMATION: Duration = Duration::from_millis(250);
+const UNDO_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct StatusMotion {
+    started: Instant,
+    before: Task,
+    leaving: bool,
+    collapsing: bool,
+    height: Option<Pixels>,
+}
+
+struct UndoStatus {
+    shown: Instant,
+    task: Task,
+    undo: StatusUndo,
 }
 
 struct Editor {
@@ -65,6 +98,11 @@ pub struct TodoApp {
     compact: bool,
     activity: Activity,
     sync_dates: bool,
+    motion: Option<StatusMotion>,
+    undo: Option<UndoStatus>,
+    completed: Vec<(View, Task)>,
+    show_completed: bool,
+    entries: Vec<appearance::Entry>,
 }
 
 impl TodoApp {
@@ -88,6 +126,11 @@ impl TodoApp {
             compact: false,
             activity: Activity::default(),
             sync_dates: false,
+            motion: None,
+            undo: None,
+            completed: Vec::new(),
+            show_completed: false,
+            entries: Vec::new(),
         }
     }
 
@@ -117,6 +160,10 @@ impl TodoApp {
                         app.store = Some(store);
                         app.tasks = tasks;
                         app.view = View::Today;
+                        app.motion = None;
+                        app.undo = None;
+                        app.completed.clear();
+                        app.show_completed = false;
                         app.today = today;
                         app.activity = activity.unwrap_or_else(|error| {
                             app.error = Some(app.locale.error(
@@ -194,7 +241,7 @@ impl TodoApp {
         let operation = cx.background_executor().spawn(async move {
             let (edited, error) = match change {
                 Some((task, change)) => match store.edit(&task, change) {
-                    Ok(()) => (Some(task), None),
+                    Ok(undo) => (Some((task, undo)), None),
                     Err(error) => (None, Some(error)),
                 },
                 None => (None, None),
@@ -214,16 +261,22 @@ impl TodoApp {
                     Ok(tasks) => {
                         app.today = today;
                         app.sync_dates = true;
-                        if let Some(before) = edited
+                        if let Some((before, undo)) = edited
                             && let Some(after) =
                                 tasks.iter().find(|task| before.same_position(task))
-                            && let Err(error) = app.activity.record(&before, after)
                         {
-                            app.error = Some(app.locale.error(
-                                "Task saved, but activity could not be recorded",
-                                "已保存任务，但无法记录操作时间",
-                                error,
-                            ));
+                            if let Err(error) = app.activity.record(&before, after) {
+                                app.error = Some(app.locale.error(
+                                    "Task saved, but activity could not be recorded",
+                                    "已保存任务，但无法记录操作时间",
+                                    error,
+                                ));
+                            }
+                            if before.status != after.status {
+                                app.animate_status(before, after, undo, cx);
+                            } else if let Some(undo) = undo {
+                                app.show_undo(after, undo, cx);
+                            }
                         }
                         if let (Some(editor), Some(previous)) = (&mut app.editor, &editor_task) {
                             if let Some(index) = tasks.iter().position(|task| {
@@ -247,11 +300,6 @@ impl TodoApp {
                         {
                             app.editor = None;
                         }
-                        if matches!(app.view, View::Status(_)) && app.view_count(app.view) == 0 {
-                            app.view = View::Today;
-                            app.selected = None;
-                            app.list.reset(0);
-                        }
                     }
                     Err(error) => {
                         let refresh =
@@ -269,6 +317,113 @@ impl TodoApp {
         })
         .detach();
         cx.notify();
+    }
+
+    fn animate_status(
+        &mut self,
+        before: Task,
+        after: &Task,
+        undo: Option<StatusUndo>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(undo) = undo {
+            self.show_undo(after, undo, cx);
+        }
+        if after.status != TaskMarker::Done {
+            self.completed
+                .retain(|(_, task)| !task.same_position(after));
+        }
+        let leaving =
+            self.view.includes(&before, self.today) && !self.view.includes(after, self.today);
+        if leaving && after.status == TaskMarker::Done && matches!(self.view, View::Status(_)) {
+            self.completed.push((self.view, after.clone()));
+        }
+        let started = Instant::now();
+        let height = self
+            .tasks
+            .iter()
+            .position(|task| before.same_position(task))
+            .and_then(|index| {
+                self.entries
+                    .iter()
+                    .position(|entry| entry.task_index() == Some(index))
+            })
+            .and_then(|entry| self.list.bounds_for_item(entry + 1))
+            .map(|bounds| bounds.size.height);
+        self.motion = Some(StatusMotion {
+            started,
+            before,
+            leaving,
+            collapsing: false,
+            height,
+        });
+        cx.spawn(async move |this, cx| {
+            Timer::after(if leaving {
+                LEAVE_HOLD
+            } else {
+                STATUS_ANIMATION
+            })
+            .await;
+            if leaving {
+                this.update(cx, |app, cx| {
+                    if let Some(motion) = &mut app.motion
+                        && motion.started == started
+                    {
+                        motion.collapsing = true;
+                        cx.notify();
+                    }
+                })
+                .ok();
+                Timer::after(LEAVE_ANIMATION).await;
+            }
+            this.update(cx, |app, cx| {
+                if app
+                    .motion
+                    .as_ref()
+                    .is_some_and(|motion| motion.started == started)
+                {
+                    app.motion = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_undo(&mut self, task: &Task, undo: StatusUndo, cx: &mut Context<Self>) {
+        let shown = Instant::now();
+        self.undo = Some(UndoStatus {
+            shown,
+            task: task.clone(),
+            undo,
+        });
+        cx.spawn(async move |this, cx| {
+            Timer::after(UNDO_TIMEOUT).await;
+            this.update(cx, |app, cx| {
+                if app.undo.as_ref().is_some_and(|undo| undo.shown == shown) {
+                    app.undo = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn undo_status(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if let Some(UndoStatus { task, undo, .. }) = self.undo.take()
+            && let Some(index) = self
+                .tasks
+                .iter()
+                .position(|current| task.same_position(current))
+        {
+            self.motion = None;
+            self.update_graph(Some((index, Change::Undo(Box::new(undo)))), cx);
+        }
     }
 
     fn show_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -337,8 +492,7 @@ impl TodoApp {
             return false;
         }
         let index = editor.task;
-        let status = task.status;
-        self.update_graph(Some((index, Change::Details { title, status })), cx);
+        self.update_graph(Some((index, Change::Title(title))), cx);
         true
     }
 
@@ -393,6 +547,8 @@ impl TodoApp {
 
     fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         self.view = view;
+        self.motion = None;
+        self.show_completed = false;
         self.selected = None;
         self.list.reset(0);
         self.focus.focus(window);
@@ -438,16 +594,48 @@ impl TodoApp {
 
     fn groups(&self) -> Vec<Vec<usize>> {
         if self.terminal_view() {
-            let indices =
+            let mut groups = self.activity.groups(
+                &self.tasks,
                 self.tasks.iter().enumerate().filter_map(|(index, task)| {
                     self.view.includes(task, self.today).then_some(index)
-                });
-            return self.activity.groups(&self.tasks, indices);
+                }),
+            );
+            if let Some(motion) = self.motion.as_ref().filter(|motion| motion.leaving)
+                && let Some(index) = self
+                    .tasks
+                    .iter()
+                    .position(|task| motion.before.same_position(task))
+            {
+                for (group, old_group) in self
+                    .entries
+                    .split(|entry| matches!(entry, appearance::Entry::Activity { .. }))
+                    .skip(1)
+                    .enumerate()
+                {
+                    if let Some(position) = old_group
+                        .iter()
+                        .position(|entry| entry.task_index() == Some(index))
+                    {
+                        if let Some(group) = groups.get_mut(group) {
+                            group.insert(position.min(group.len()), index);
+                        } else {
+                            groups.push(vec![index]);
+                        }
+                        break;
+                    }
+                }
+            }
+            return groups;
         }
         let mut pages = HashMap::new();
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for (index, task) in self.tasks.iter().enumerate() {
-            if !self.view.includes(task, self.today) {
+            if !self.view.includes(task, self.today)
+                && !self
+                    .motion
+                    .as_ref()
+                    .is_some_and(|motion| motion.leaving && motion.before.same_position(task))
+            {
                 continue;
             }
             let group = pages.entry(task.page()).or_insert_with(|| {
@@ -457,6 +645,22 @@ impl TodoApp {
             groups[*group].push(index);
         }
         groups
+    }
+
+    fn completed_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.tasks.iter().enumerate().filter_map(|(index, task)| {
+            (task.status == TaskMarker::Done
+                && !self
+                    .motion
+                    .as_ref()
+                    .is_some_and(|motion| motion.leaving && motion.before.same_position(task))
+                && (self.view.matches_date(task, self.today)
+                    || self
+                        .completed
+                        .iter()
+                        .any(|(view, before)| *view == self.view && before.same_position(task))))
+            .then_some(index)
+        })
     }
 
     fn terminal_view(&self) -> bool {
@@ -495,7 +699,7 @@ impl TodoApp {
                     self.switch_view(view, window, cx);
                 }
             }
-            key @ ("j" | "k" | "e" | "x" | "s") => {
+            key @ ("j" | "k" | "e" | "x" | "w") => {
                 let rows: Vec<_> = self
                     .groups()
                     .iter()
@@ -521,21 +725,13 @@ impl TodoApp {
                     "e" => self.show_editor(rows[current].1, window, cx),
                     "x" => {
                         let index = rows[current].1;
-                        let task = &self.tasks[index];
-                        if task.is_active() || task.status == TaskMarker::Done {
-                            self.update_graph(Some((index, Change::Complete)), cx);
-                        }
+                        self.update_graph(Some((index, Change::Complete)), cx);
                     }
-                    "s" => {
+                    "w" => {
                         let index = rows[current].1;
-                        let status = status_group(self.tasks[index].status);
-                        let Some(position) =
-                            STATUS_ORDER.iter().position(|&marker| marker == status)
-                        else {
-                            return;
-                        };
-                        let next = STATUS_ORDER[(position + 1) % STATUS_ORDER.len()];
-                        self.update_graph(Some((index, Change::Status(next))), cx);
+                        if let Some(next) = work_status(self.tasks[index].status) {
+                            self.update_graph(Some((index, Change::Status(next))), cx);
+                        }
                     }
                     _ => unreachable!(),
                 }

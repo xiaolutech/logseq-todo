@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use chrono::{DateTime, Datelike, Days, Local};
 use gpui::{
-    AnyElement, Context, Div, FontWeight, HighlightStyle, Render, Stateful, StyledText, WeakEntity,
-    Window, div, list, prelude::*, px, relative, rgb,
+    Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, HighlightStyle, Render,
+    Stateful, StyledText, WeakEntity, Window, div, list, prelude::*, px, relative, rgb,
 };
 use gpui_component::{
     Disableable, Sizable,
@@ -16,7 +16,7 @@ use logseq_graph::document::{extract_page_refs, extract_tags};
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use logseq_todo::tasks::{Change, Task, View, status_group};
 
-use super::{Editor, STATUS_ORDER, TodoApp};
+use super::{Editor, LEAVE_ANIMATION, STATUS_ANIMATION, STATUS_ORDER, TodoApp, work_status};
 
 #[derive(Clone, Copy)]
 struct Palette {
@@ -96,7 +96,8 @@ impl Palette {
     }
 }
 
-enum Entry {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Entry {
     Page {
         first: usize,
         count: usize,
@@ -110,6 +111,16 @@ enum Entry {
         index: usize,
         ordinal: usize,
     },
+    Completed(usize),
+}
+
+impl Entry {
+    pub(super) fn task_index(self) -> Option<usize> {
+        match self {
+            Self::Task { index, .. } => Some(index),
+            _ => None,
+        }
+    }
 }
 
 impl TodoApp {
@@ -265,8 +276,8 @@ impl TodoApp {
                         [
                             ("j / k", lang.tr("Move", "移动")),
                             ("x", lang.tr("Complete", "完成")),
+                            ("w", lang.tr("Start / pause", "开始 / 暂停")),
                             ("e", lang.tr("Edit", "编辑")),
-                            ("s", lang.tr("Next status", "下一状态")),
                             ("1–0", lang.tr("Switch view", "切换视图")),
                             ("t / d", lang.tr("Theme / density", "主题 / 密度")),
                         ]
@@ -346,13 +357,17 @@ impl TodoApp {
         ordinal: usize,
         p: Palette,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let task = &self.tasks[index];
+        let motion = self
+            .motion
+            .as_ref()
+            .filter(|motion| motion.before.same_position(task));
+        let can_edit = !self.busy && !self.motion.as_ref().is_some_and(|motion| motion.leaving);
         let done = task.status == TaskMarker::Done;
         let priority = task
             .priority()
             .map(|priority| (priority, p.priority(priority)));
-        let can_complete = task.is_active() || done;
         let selected = self.selected == Some(ordinal);
         let title = self.task_title(task);
         let lang = self.locale;
@@ -385,7 +400,108 @@ impl TodoApp {
             .into_iter()
             .filter_map(|kind| task.date(kind).map(|date| (kind, date)))
             .collect();
-        div()
+        let circle = div()
+            .id("complete")
+            .size(px(14.))
+            .mt(px(3.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .text_xs()
+            .text_color(rgb(p.canvas))
+            .when(can_edit, |el| {
+                el.cursor_pointer()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        cx.stop_propagation();
+                        app.focus.focus(window);
+                        app.update_graph(Some((index, Change::Complete)), cx);
+                    }))
+            });
+        let ring = priority.map_or(p.faint, |(_, tone)| tone);
+        let check = |progress: f32| {
+            div()
+                .w(px(10. * progress))
+                .overflow_hidden()
+                .child(div().w(px(10.)).child("✓"))
+        };
+        let circle = if let Some(motion) = motion {
+            let was_done = motion.before.status == TaskMarker::Done;
+            circle
+                .child(check(0.).with_animation(
+                    "check",
+                    Animation::new(STATUS_ANIMATION).with_easing(ease_out),
+                    move |el, delta| {
+                        el.w(px(10.
+                            * if done {
+                                delta
+                            } else if was_done {
+                                1. - delta
+                            } else {
+                                0.
+                            }))
+                    },
+                ))
+                .with_animation(
+                    "ring",
+                    Animation::new(STATUS_ANIMATION).with_easing(ease_out),
+                    move |el, delta| {
+                        let amount = if done {
+                            delta
+                        } else if was_done {
+                            1. - delta
+                        } else {
+                            0.
+                        };
+                        el.border_color(mix(ring, p.green, amount))
+                            .bg(gpui::rgba(p.green << 8 | (255. * amount) as u32))
+                    },
+                )
+                .into_any_element()
+        } else {
+            circle
+                .border_color(rgb(if done { p.green } else { ring }))
+                .when(done, |el| el.bg(rgb(p.green)).child(check(1.)))
+                .into_any_element()
+        };
+        let next = work_status(task.status);
+        let pill = div()
+            .id("row-status")
+            .rounded_full()
+            .border_1()
+            .px_2()
+            .py(px(2.))
+            .text_xs()
+            .font_family("monospace")
+            .child(task.status.as_str())
+            .when_some(next.filter(|_| can_edit), |el, next| {
+                el.cursor_pointer()
+                    .hover(move |el| el.bg(rgb(p.hover)))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.focus.focus(window);
+                        app.update_graph(Some((index, Change::Status(next))), cx);
+                    }))
+            });
+        let tone = p.status(task.status);
+        let pill = if let Some(motion) = motion {
+            let previous = p.status(motion.before.status);
+            pill.with_animation(
+                "pill-tone",
+                Animation::new(STATUS_ANIMATION).with_easing(ease_out),
+                move |el, delta| {
+                    el.border_color(mix(previous, tone, delta))
+                        .text_color(mix(previous, tone, delta))
+                },
+            )
+            .into_any_element()
+        } else {
+            pill.border_color(rgb(tone))
+                .text_color(rgb(tone))
+                .into_any_element()
+        };
+        let row = div()
             .id(("task", index))
             .flex()
             .items_start()
@@ -395,34 +511,7 @@ impl TodoApp {
             .rounded_md()
             .when(selected, |el| el.bg(rgb(p.blue_tint)))
             .hover(move |el| el.bg(rgb(if selected { p.blue_tint } else { p.hover })))
-            .child(
-                div()
-                    .id("complete")
-                    .size(px(14.))
-                    .mt(px(3.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .border_1()
-                    .text_xs()
-                    .border_color(rgb(if done {
-                        p.green
-                    } else {
-                        priority.map_or(p.faint, |(_, tone)| tone)
-                    }))
-                    .when(done, |el| {
-                        el.bg(rgb(p.green)).text_color(rgb(p.canvas)).child("✓")
-                    })
-                    .when(can_complete, |el| {
-                        el.on_click(cx.listener(move |app, _, window, cx| {
-                            cx.stop_propagation();
-                            app.focus.focus(window);
-                            app.update_graph(Some((index, Change::Complete)), cx);
-                        }))
-                    }),
-            )
+            .child(circle)
             .child(
                 div()
                     .id("edit-task")
@@ -510,8 +599,24 @@ impl TodoApp {
                                 .child(format!("⚑ {}", priority.as_str())),
                         )
                     })
-                    .child(self.status_menu(index, "row-status", cx)),
-            )
+                    .child(pill),
+            );
+        if let Some(motion) = motion.filter(|motion| motion.collapsing) {
+            let height = motion
+                .height
+                .unwrap_or(px(if self.compact { 48. } else { 58. }));
+            div()
+                .overflow_hidden()
+                .child(row)
+                .with_animation(
+                    "leave",
+                    Animation::new(LEAVE_ANIMATION).with_easing(ease_out),
+                    move |el, delta| el.h(height * (1. - delta)).opacity(1. - delta),
+                )
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     fn status_menu(&self, index: usize, id: &'static str, cx: &Context<Self>) -> impl IntoElement {
@@ -841,11 +946,37 @@ impl Render for TodoApp {
                 Entry::Task { index, ordinal }
             }));
         }
-        let len = entries.len() + 1;
-        let old_len = self.list.item_count();
-        if old_len != len {
-            self.list.splice(0..old_len, len);
+        let completed = self.completed_indices().collect::<Vec<_>>();
+        if !completed.is_empty() {
+            entries.push(Entry::Completed(completed.len()));
+            if self.show_completed {
+                entries.extend(completed.into_iter().map(|index| Entry::Task {
+                    index,
+                    ordinal: usize::MAX,
+                }));
+            }
         }
+        let len = entries.len() + 1;
+        let old_len = self.entries.len() + 1;
+        if self.list.item_count() != old_len {
+            self.list.splice(0..self.list.item_count(), len);
+        } else if self.entries != entries {
+            let prefix = self
+                .entries
+                .iter()
+                .zip(&entries)
+                .take_while(|(old, new)| old == new)
+                .count();
+            let suffix = self.entries[prefix..]
+                .iter()
+                .rev()
+                .zip(entries[prefix..].iter().rev())
+                .take_while(|(old, new)| old == new)
+                .count();
+            self.list
+                .splice(prefix + 1..old_len - suffix, len - prefix - suffix - 1);
+        }
+        self.entries.clone_from(&entries);
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
@@ -856,9 +987,26 @@ impl Render for TodoApp {
                         Entry::Page { first, count, gap } => app
                             .page_header(&app.tasks[first], count, gap, p)
                             .into_any_element(),
-                        Entry::Task { index, ordinal } => {
-                            app.task_row(index, ordinal, p, cx).into_any_element()
-                        }
+                        Entry::Task { index, ordinal } => app.task_row(index, ordinal, p, cx),
+                        Entry::Completed(count) => div()
+                            .id("completed")
+                            .mt_4()
+                            .py_2()
+                            .border_t_1()
+                            .border_color(rgb(p.line))
+                            .text_color(rgb(p.muted))
+                            .text_xs()
+                            .cursor_pointer()
+                            .child(format!(
+                                "{} {} ({count})",
+                                if app.show_completed { "▾" } else { "▸" },
+                                lang.tr("Completed", "已完成")
+                            ))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.show_completed = !app.show_completed;
+                                cx.notify();
+                            }))
+                            .into_any_element(),
                         Entry::Activity { known, gap } => div()
                             .when(gap, |el| el.pt(px(22.)))
                             .pb(px(6.))
@@ -902,6 +1050,36 @@ impl Render for TodoApp {
                     .h_full()
                     .flex_1()
                     .child(body.size_full())
+                    .when(self.undo.is_some(), |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .bottom_4()
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(rgb(p.line))
+                                        .bg(rgb(p.panel))
+                                        .px_3()
+                                        .py_2()
+                                        .shadow_md()
+                                        .child(lang.tr("Task updated", "任务已更新"))
+                                        .child(
+                                            button("undo", lang.tr("Undo", "撤销"), p).on_click(
+                                                cx.listener(|app, _, _, cx| app.undo_status(cx)),
+                                            ),
+                                        ),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .absolute()
@@ -934,6 +1112,19 @@ impl Render for TodoApp {
                 el.child(self.details(editor, p, cx))
             })
     }
+}
+
+fn ease_out(progress: f32) -> f32 {
+    1. - (1. - progress).powi(3)
+}
+
+fn mix(from: u32, to: u32, progress: f32) -> gpui::Rgba {
+    let channel = |shift: u32| {
+        let start = ((from >> shift) & 255u32) as f32;
+        let end = ((to >> shift) & 255u32) as f32;
+        ((start + (end - start) * progress).round() as u32) << shift
+    };
+    rgb(channel(16) | channel(8) | channel(0))
 }
 
 fn button(id: &'static str, label: &'static str, p: Palette) -> Stateful<Div> {

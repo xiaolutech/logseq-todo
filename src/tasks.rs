@@ -1,17 +1,18 @@
 use std::{
     collections::HashMap,
+    fs,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use directories::ProjectDirs;
-use logseq_graph::document::{EditError, PageDocument, PageFacts};
+use logseq_graph::document::{PageDocument, PageFacts};
 use logseq_graph::domain::{
     BlockView, JournalDate, PageCommit, PageOperation, PlanningKind, Priority, QueryBlock,
-    QueryContext, QueryOutcome, TaskEdit, TaskMarker,
+    QueryContext, QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker,
 };
-use logseq_graph::engine::{Freshness, Graph, OpenOptions, WriteError};
+use logseq_graph::engine::{Freshness, Graph, OpenOptions};
 use sha2::{Digest, Sha256};
 
 pub fn status_group(marker: TaskMarker) -> TaskMarker {
@@ -19,6 +20,22 @@ pub fn status_group(marker: TaskMarker) -> TaskMarker {
         TaskMarker::Wait => TaskMarker::Waiting,
         TaskMarker::Cancelled => TaskMarker::Canceled,
         _ => marker,
+    }
+}
+
+fn reopen_marker(root: &Path) -> TaskMarker {
+    let Ok(config) = fs::read_to_string(root.join("logseq/config.edn")) else {
+        return TaskMarker::Todo;
+    };
+    if umol_edn::read_string(&config).ok().is_some_and(|config| {
+        config
+            .get_keyword("preferred-workflow")
+            .and_then(|value| value.as_keyword())
+            .is_some_and(|workflow| workflow.as_str().eq_ignore_ascii_case("now"))
+    }) {
+        TaskMarker::Later
+    } else {
+        TaskMarker::Todo
     }
 }
 
@@ -47,12 +64,16 @@ impl View {
         if !task.is_active() {
             return false;
         }
+        self.matches_date(task, today)
+    }
+
+    pub fn matches_date(self, task: &Task, today: NaiveDate) -> bool {
         let dates = task.dates();
         match self {
             Self::Today => dates.into_iter().any(|date| date == today),
             Self::Overdue => dates.into_iter().any(|date| date < today),
             Self::Upcoming => dates.into_iter().any(|date| date > today),
-            Self::Status(_) => unreachable!(),
+            Self::Status(_) => false,
         }
     }
 }
@@ -277,12 +298,18 @@ pub enum Change {
     Status(TaskMarker),
     Priority(Option<Priority>),
     Planning(PlanningKind, Option<NaiveDate>),
-    Details { title: String, status: TaskMarker },
+    Title(String),
+    Undo(Box<StatusUndo>),
+}
+
+#[derive(Debug)]
+pub struct StatusUndo {
+    before: String,
+    after: RootedSnapshot,
 }
 
 #[derive(Debug)]
 pub enum TaskEditError {
-    Repeating,
     InvalidTitle,
     Stale,
     Metadata,
@@ -291,9 +318,6 @@ pub enum TaskEditError {
 impl std::fmt::Display for TaskEditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Repeating => {
-                "This version can't complete repeating tasks yet. No changes were made."
-            }
             Self::InvalidTitle => "Enter non-empty task text.",
             Self::Stale => {
                 "This task changed in Logseq. Refresh the graph before editing it again."
@@ -390,13 +414,21 @@ impl TaskStore {
         Ok(tasks)
     }
 
-    pub fn edit(&mut self, task: &Task, change: Change) -> Result<()> {
+    pub fn edit(&mut self, task: &Task, change: Change) -> Result<Option<StatusUndo>> {
         let edit = match change {
             Change::Status(status) if status_group(status) == status_group(task.status) => {
-                return Ok(());
+                return Ok(None);
             }
+            Change::Complete if status_group(task.status) == TaskMarker::Canceled => {
+                TaskEdit::SetMarker(reopen_marker(&self.root))
+            }
+            // An explicit DONE is also a completion, not a raw marker rewrite.
             Change::Complete | Change::Status(TaskMarker::Done) => TaskEdit::ToggleDone {
-                reopen_as: TaskMarker::Todo,
+                reopen_as: if task.status == TaskMarker::Done {
+                    reopen_marker(&self.root)
+                } else {
+                    TaskMarker::Todo
+                },
             },
             Change::Status(status) => TaskEdit::SetMarker(status_group(status)),
             Change::Priority(priority) => TaskEdit::SetPriority(priority),
@@ -409,30 +441,61 @@ impl TaskStore {
                     })
                     .transpose()?,
             },
-            Change::Details { title, status } => return self.edit_details(task, &title, status),
+            Change::Title(title) => return self.edit_title(task, &title).map(|()| None),
+            Change::Undo(undo) => {
+                self.graph.commit_page(&PageCommit::new(
+                    undo.after.page(),
+                    undo.after.version().clone(),
+                    vec![PageOperation::EditText {
+                        block: undo.after.root().child_path().to_vec(),
+                        text: undo.before,
+                    }],
+                ))?;
+                return Ok(None);
+            }
         };
-        match self.graph.edit_task(task.block.selector(), edit) {
-            Ok(_) => Ok(()),
-            Err(WriteError::Edit(EditError::RepeatingTask)) => Err(TaskEditError::Repeating.into()),
-            Err(err) => Err(err.into()),
-        }
+        let before = if matches!(edit, TaskEdit::SetMarker(_) | TaskEdit::ToggleDone { .. }) {
+            self.status_snapshot(task.block.selector(), task.page())
+        } else {
+            None
+        };
+        let edited = self
+            .graph
+            .edit_task(task.block.selector(), edit)?
+            .into_value();
+        let Some(before) = before else {
+            return Ok(None);
+        };
+        let Some(after) = self.status_snapshot(edited.selector(), edited.page()) else {
+            return Ok(None);
+        };
+        Ok(
+            (before.root().text() != after.root().text()).then(|| StatusUndo {
+                before: before.root().text().to_owned(),
+                after,
+            }),
+        )
     }
 
-    fn edit_details(&mut self, task: &Task, title: &str, status: TaskMarker) -> Result<()> {
+    fn status_snapshot(
+        &mut self,
+        selector: &logseq_graph::domain::BlockSelector,
+        page: &str,
+    ) -> Option<RootedSnapshot> {
+        let version = self.graph.page_versions(page).ok()?.into_value()?;
+        let snapshot = self.graph.block_snapshot(selector).ok()?.into_value()?;
+        (snapshot.version() == version.index()).then_some(snapshot)
+    }
+
+    fn edit_title(&mut self, task: &Task, title: &str) -> Result<()> {
         let title = title.trim();
-        let same_title = title == task.editable_text();
-        ensure!(
-            same_title || (!title.is_empty() && !title.contains('\r')),
-            TaskEditError::InvalidTitle
-        );
-        let status = if status_group(status) == status_group(task.status) {
-            task.status
-        } else {
-            status_group(status)
-        };
-        if same_title && status == task.status {
+        if title == task.editable_text() {
             return Ok(());
         }
+        ensure!(
+            !title.is_empty() && !title.contains('\r'),
+            TaskEditError::InvalidTitle
+        );
         let stale = TaskEditError::Stale;
         let current = self
             .graph
@@ -459,14 +522,9 @@ impl TaskStore {
         );
         let parts = editable_parts(before, task.status);
         ensure!(parts.text() == task.editable_text(), TaskEditError::Stale);
-        let mut text = if same_title {
-            before.to_owned()
-        } else {
-            parts.replace(title)
-        };
-        text.replace_range(..task.status.as_str().len(), status.as_str());
+        let text = parts.replace(title);
         ensure!(
-            same_title || editable_parts(&text, status).text() == title,
+            editable_parts(&text, task.status).text() == title,
             TaskEditError::Metadata
         );
         let old = editable_facts(before);
@@ -484,11 +542,7 @@ impl TaskStore {
             .first()
             .context("Couldn't read the edited task text.")?;
         ensure!(
-            status != TaskMarker::Done || status == task.status || !old.timestamps().repeated(),
-            TaskEditError::Repeating
-        );
-        ensure!(
-            new.task_marker() == Some(status)
+            new.task_marker() == Some(task.status)
                 && old.priority() == new.priority()
                 && old.timestamps() == new.timestamps(),
             TaskEditError::Metadata
@@ -660,14 +714,12 @@ mod tests {
         };
         for change in [
             Change::Status(TaskMarker::Now),
-            Change::Details {
-                title: "Share the homepage mockups 文案".into(),
-                status: TaskMarker::Doing,
-            },
+            Change::Title("Share the homepage mockups 文案".into()),
+            Change::Status(TaskMarker::Doing),
             Change::Complete,
         ] {
             let task = find(&mut store);
-            let updates_details = matches!(&change, Change::Details { .. });
+            let updates_details = matches!(&change, Change::Status(TaskMarker::Doing));
             store.edit(&task, change).unwrap();
             if updates_details {
                 let updated = find(&mut store);
@@ -702,10 +754,7 @@ mod tests {
         store
             .edit(
                 &task,
-                Change::Details {
-                    title: "Send the homepage mockups\nReview the Chinese copy".into(),
-                    status: task.status,
-                },
+                Change::Title("Send the homepage mockups\nReview the Chinese copy".into()),
             )
             .unwrap();
         assert_eq!(
@@ -766,13 +815,7 @@ mod tests {
             .unwrap();
         let before = fs::read_to_string(&file).unwrap();
         let error = store
-            .edit(
-                &task,
-                Change::Details {
-                    title: "[#A] Book the main room".into(),
-                    status: task.status,
-                },
-            )
+            .edit(&task, Change::Title("[#A] Book the main room".into()))
             .unwrap_err();
         assert!(error.to_string().contains("Change priority or dates"));
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
@@ -780,39 +823,67 @@ mod tests {
         fs::write(&file, &external).unwrap();
         assert!(
             store
-                .edit(
-                    &task,
-                    Change::Details {
-                        title: "Book the main room".into(),
-                        status: task.status
-                    }
-                )
+                .edit(&task, Change::Title("Book the main room".into()))
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), external);
     }
 
     #[test]
-    fn rejects_repeating_completion_without_altering_the_file() {
+    fn advances_a_repeater_and_undo_restores_the_written_occurrence() {
         let (_tmp, mut store, file) = fixture();
-        let task = store
-            .list(date(1), false)
+        let before = "- DOING Water the studio plants\n  SCHEDULED: <2026-12-01 Tue +1w>\n";
+        fs::write(&file, before).unwrap();
+        let task = store.list(date(1), true).unwrap().remove(0);
+        let undo = store
+            .edit(&task, Change::Status(TaskMarker::Done))
             .unwrap()
-            .into_iter()
-            .find(|task| task.title == "Water the studio plants")
             .unwrap();
-        let before = fs::read_to_string(&file).unwrap();
-        for change in [
-            Change::Complete,
-            Change::Status(TaskMarker::Done),
-            Change::Details {
-                title: "Water all the plants".into(),
-                status: TaskMarker::Done,
-            },
-        ] {
-            let error = store.edit(&task, change).unwrap_err();
-            assert!(error.to_string().contains("repeating tasks"));
-            assert_eq!(fs::read_to_string(&file).unwrap(), before);
-        }
+        let task = store.list(date(1), false).unwrap().remove(0);
+        assert_eq!(task.status, TaskMarker::Todo);
+        assert_eq!(task.date(PlanningKind::Scheduled), Some(date(8)));
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("* State \"DONE\" from \"DOING\"")
+        );
+        store.edit(&task, Change::Undo(Box::new(undo))).unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), before);
+    }
+
+    #[test]
+    fn completing_closes_the_clock_and_unchecking_respects_preferred_workflow() {
+        let (_tmp, mut store, file) = fixture();
+        let before = "- DOING Review\n  :LOGBOOK:\n  CLOCK: [2000-01-01 Sat 00:00:00]\n  :END:\n";
+        fs::write(&file, before).unwrap();
+        let task = store.list(date(1), true).unwrap().remove(0);
+        store.edit(&task, Change::Complete).unwrap();
+        let done = store.list(date(1), false).unwrap().remove(0);
+        assert_eq!(done.status, TaskMarker::Done);
+        let content = fs::read_to_string(&file).unwrap();
+        assert!(content.contains("CLOCK: [2000-01-01 Sat 00:00:00]--["));
+        assert!(content.contains("] =>  "));
+        assert!(!content.contains("* State"));
+        store.edit(&done, Change::Complete).unwrap();
+        let todo = store.list(date(1), false).unwrap().remove(0);
+        assert_eq!(todo.status, TaskMarker::Todo);
+        store.edit(&todo, Change::Complete).unwrap();
+        let logseq = store.root().join("logseq");
+        fs::create_dir(&logseq).unwrap();
+        fs::write(
+            logseq.join("config.edn"),
+            "{:nested {:preferred-workflow :todo}\n :preferred-workflow :now}",
+        )
+        .unwrap();
+        let done = store.list(date(1), true).unwrap().remove(0);
+        store.edit(&done, Change::Complete).unwrap();
+        assert_eq!(
+            store.list(date(1), false).unwrap()[0].status,
+            TaskMarker::Later
+        );
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            content.replacen("DONE", "LATER", 1)
+        );
     }
 }

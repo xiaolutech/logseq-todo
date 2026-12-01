@@ -4,7 +4,8 @@ A GPUI desktop task manager for Logseq Markdown graphs. Browse Today, Overdue,
 Upcoming, or a Logseq status. Click a task or press `e` to open its detail pane
 and edit text, status, priority, scheduled date, or deadline. Text saves on
 blur or Cmd/Ctrl+Enter; Esc closes the pane. Use the circle or `x` to complete
-tasks, or choose another status from the row's status menu. Edits are saved through
+tasks. Click the status pill to start or pause; use the detail pane to choose
+`CANCELED` or another status. Edits are saved through
 [logseq-graph](https://github.com/xiaolutech/logseq-graph).
 Logseq DB graphs aren't supported. Create tasks and subtasks in Logseq itself.
 Completed and canceled tasks are sorted by activity recorded on this device;
@@ -30,5 +31,15 @@ Status markers such as `TODO` and `DOING` are not translated. Only statuses
 with tasks appear in the sidebar; all statuses remain available when changing
 a task's status.
 
-Use `mise exec -- just check` to check the project. Repeating tasks can be
-viewed and edited but can't be marked done in this version.
+The checkbox and `x` complete tasks directly. Unchecking `DONE` reopens it as
+`LATER` if the graph sets `:preferred-workflow :now`, or `TODO` otherwise.
+Use `w` to start or pause work (`TODO` ↔ `DOING`, `LATER` ↔ `NOW`).
+Logseq's time-tracking settings control ordinary clock entries. Completing a
+repeating task logs the occurrence and advances the repeating planning dates
+instead of moving the task to `DONE`.
+Rows that leave a view briefly stay in place before collapsing. Completed
+tasks are available in the collapsed Completed section of date views and of
+the status view where they were completed. The Undo button briefly lets you
+revert a status change, including a repeating completion.
+
+Use `mise exec -- just check` to check the project.

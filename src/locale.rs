@@ -135,10 +135,6 @@ impl Locale {
             return self.error("Could not edit task", "无法修改任务", error);
         };
         match error_kind {
-            TaskEditError::Repeating => self.tr(
-                "This version can't complete repeating tasks yet. No changes were made.",
-                "此版本暂不支持完成重复任务，未保存任何更改。",
-            ),
             TaskEditError::InvalidTitle => {
                 self.tr("Enter non-empty task text.", "请输入非空的任务内容。")
             }
