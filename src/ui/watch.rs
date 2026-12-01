@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_channel::Receiver;
-use gpui::{Context, Task, Timer};
+use gpui::{Context, Task};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::TodoApp;
@@ -31,16 +31,15 @@ impl FileChanges {
         self.paths.extend(other.paths);
     }
 
-    fn add(&mut self, root: &Path, event: notify::Result<Event>) {
+    fn add(&mut self, root: &Path, event: notify::Result<Event>) -> bool {
         let Ok(event) = event else {
             self.full = true;
-            return;
+            return true;
         };
-        if event.need_rescan() {
-            self.full = true;
-        }
+        let mut relevant = event.need_rescan();
+        self.full |= relevant;
         if matches!(event.kind, EventKind::Access(_)) {
-            return;
+            return relevant;
         }
         for path in event.paths {
             let Ok(path) = path.strip_prefix(root) else {
@@ -55,6 +54,7 @@ impl FileChanges {
                             | EventKind::Modify(notify::event::ModifyKind::Name(_))
                     ))
             {
+                relevant = true;
                 self.full = true;
             } else if path.components().count() == 2
                 && (path.starts_with("pages") || path.starts_with("journals"))
@@ -65,9 +65,11 @@ impl FileChanges {
                     .file_name()
                     .is_some_and(|name| !name.as_encoded_bytes().starts_with(b"."))
             {
+                relevant = true;
                 self.paths.insert(path.to_owned());
             }
         }
+        relevant
     }
 }
 
@@ -84,29 +86,32 @@ pub(super) fn watch(root: &Path) -> notify::Result<(RecommendedWatcher, Events)>
 
 /// How long to wait for a single save's burst of events to stop before refreshing.
 const SETTLE: Duration = Duration::from_millis(60);
+const MAX_WAIT: Duration = Duration::from_millis(250);
 
 pub(super) fn listen(root: PathBuf, events: Events, cx: &mut Context<TodoApp>) -> Task<()> {
     cx.spawn(async move |this, cx| {
+        let executor = cx.background_executor().clone();
         while let Ok(event) = events.recv().await {
             let mut changes = FileChanges::default();
-            changes.add(&root, event);
-            // One save can emit several events; keep folding them into this batch until the
-            // channel has been quiet for `SETTLE`. Anything arriving while a refresh is running
-            // is still coalesced by the command queue itself.
+            if !changes.add(&root, event) {
+                continue;
+            }
+            let deadline = executor.now() + MAX_WAIT;
             loop {
-                Timer::after(SETTLE).await;
+                let remaining = deadline.saturating_duration_since(executor.now());
+                executor.timer(SETTLE.min(remaining)).await;
                 let mut quiet = true;
                 while let Ok(event) = events.try_recv() {
-                    changes.add(&root, event);
-                    quiet = false;
+                    quiet &= !changes.add(&root, event);
+                    if executor.now() >= deadline {
+                        break;
+                    }
                 }
-                if quiet {
+                if quiet || executor.now() >= deadline {
                     break;
                 }
             }
-            if (changes.full || !changes.paths.is_empty())
-                && this.update(cx, |app, cx| app.refresh(changes, cx)).is_err()
-            {
+            if this.update(cx, |app, cx| app.refresh(changes, cx)).is_err() {
                 return;
             }
         }

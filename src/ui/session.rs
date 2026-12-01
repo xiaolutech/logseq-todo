@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use chrono::{Local, NaiveDate};
 use gpui::Context;
 use logseq_graph::engine::WriteError;
 use logseq_todo::tasks::{Change, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View};
@@ -65,7 +64,7 @@ impl TodoApp {
     }
 
     fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
+        let today = (self.clock)().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let path = path.canonicalize()?;
             let watcher = watch::watch(&path);
@@ -98,7 +97,6 @@ impl TodoApp {
                         app.undo = None;
                         app.completed.clear();
                         app.show_completed = false;
-                        app.today = today;
                         app.activity = activity.unwrap_or_else(|error| {
                             app.error = Some(app.locale.error("error-load-activity", error));
                             Activity::default()
@@ -109,6 +107,7 @@ impl TodoApp {
                     }
                 }
                 app.pump(cx);
+                app.refresh_day(cx);
                 cx.notify();
             })
             .ok();
@@ -149,7 +148,7 @@ impl TodoApp {
         changes: watch::FileChanges,
         cx: &mut Context<Self>,
     ) {
-        let today = Local::now().date_naive();
+        let today = (self.clock)().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let tasks = if changes.full {
                 store.list(today, true).map(Some)
@@ -164,11 +163,12 @@ impl TodoApp {
                 app.in_flight = false;
                 app.store = Some(store);
                 match tasks {
-                    Ok(Some(tasks)) => app.apply_external(tasks, today, cx),
+                    Ok(Some(tasks)) => app.apply_external(tasks, cx),
                     Ok(None) => {}
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
                 app.pump(cx);
+                app.refresh_day(cx);
                 cx.notify();
             })
             .ok();
@@ -183,7 +183,7 @@ impl TodoApp {
         change: Change,
         cx: &mut Context<Self>,
     ) {
-        let today = Local::now().date_naive();
+        let today = (self.clock)().date_naive();
         let before = target.clone();
         let saving_title = matches!(change, Change::Title(_));
         let operation = cx.background_executor().spawn(async move {
@@ -220,11 +220,12 @@ impl TodoApp {
                 }
                 match tasks {
                     Ok(tasks) => {
-                        app.apply_edit(tasks, today, &before, edited, edit_error.is_none(), cx);
+                        app.apply_edit(tasks, &before, edited, edit_error.is_none(), cx);
                     }
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
                 app.pump(cx);
+                app.refresh_day(cx);
                 cx.notify();
             })
             .ok();
@@ -236,13 +237,11 @@ impl TodoApp {
     fn apply_edit(
         &mut self,
         tasks: Vec<Task>,
-        today: NaiveDate,
         target: &Task,
         edited: Option<(Task, Option<StatusUndo>)>,
         edit_ok: bool,
         cx: &mut Context<Self>,
     ) {
-        self.today = today;
         self.sync_dates = true;
         let after = tasks.iter().find(|task| target.same_position(task));
         let edited_id = after.map(|task| task.id().clone());
@@ -292,12 +291,7 @@ impl TodoApp {
         });
     }
 
-    pub(super) fn apply_external(
-        &mut self,
-        tasks: Vec<Task>,
-        today: NaiveDate,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn apply_external(&mut self, tasks: Vec<Task>, cx: &mut Context<Self>) {
         let offset = self.list.logical_scroll_top();
         // Entries are rebuilt from fresh indexes, so the anchor row travels as a task id.
         let anchor = offset
@@ -325,7 +319,6 @@ impl TodoApp {
             }
         }
         self.tasks = tasks;
-        self.today = today;
         self.sync_dates = true;
         self.external_anchor = Some((offset, anchor));
     }

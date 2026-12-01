@@ -2,13 +2,14 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
-    JournalDate, PageCommit, PageOperation, QueryContext, QueryOutcome, RootedSnapshot, TaskEdit,
-    TaskMarker,
+    EphemeralId, JournalDate, PageCommit, PageOperation, QueryContext, QueryOutcome,
+    RootedSnapshot, TaskEdit, TaskMarker,
 };
 use logseq_graph::engine::{Freshness, Graph, OpenOptions};
 
@@ -35,6 +36,12 @@ fn reopen_marker(root: &Path) -> TaskMarker {
 pub struct TaskStore {
     graph: Graph,
     root: PathBuf,
+    ancestry: HashMap<String, PageAncestry>,
+}
+
+struct PageAncestry {
+    revision_marker: EphemeralId,
+    titles: HashMap<u32, Arc<[String]>>,
 }
 
 impl TaskStore {
@@ -61,7 +68,11 @@ impl TaskStore {
 
     fn open_index(root: PathBuf, index: &Path) -> Result<Self> {
         let graph = Graph::open(OpenOptions::new(&root, index))?;
-        Ok(Self { graph, root })
+        Ok(Self {
+            graph,
+            root,
+            ancestry: HashMap::new(),
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -94,6 +105,7 @@ impl TaskStore {
             .filter_map(Task::from_block)
             .collect();
         if tasks.is_empty() {
+            self.ancestry.clear();
             return Ok(tasks);
         }
         let mut reads = self.graph.reads(Freshness::LastScan);
@@ -116,10 +128,44 @@ impl TaskStore {
                     .push(index);
             }
         }
+        self.ancestry.retain(|page, _| nested.contains_key(page));
         for (page, indices) in nested {
-            if let Some(blocks) = reads.page_blocks(&page)?.into_value() {
+            // Logseq Graph replaces a page's ephemeral selectors when its source bytes change,
+            // including parent-only rewrites. Durable IDs alone cannot validate this cache.
+            let revision_marker = indices
+                .iter()
+                .find_map(|&index| tasks[index].block.selector().ephemeral_id())
+                .cloned();
+            if let Some(cached) = self.ancestry.get(&page)
+                && revision_marker.as_ref() == Some(&cached.revision_marker)
+                && indices
+                    .iter()
+                    .all(|&index| cached.titles.contains_key(&tasks[index].block.preorder()))
+            {
                 for index in indices {
-                    tasks[index].ancestors = parent_titles(&tasks[index], &blocks);
+                    let task = &mut tasks[index];
+                    task.ancestors = cached.titles[&task.block.preorder()].clone();
+                }
+                continue;
+            }
+            self.ancestry.remove(&page);
+            if let Some(blocks) = reads.page_blocks(&page)?.into_value() {
+                let mut titles = HashMap::new();
+                for index in indices {
+                    let task = &mut tasks[index];
+                    task.ancestors = parent_titles(task, &blocks).into();
+                    if revision_marker.is_some() {
+                        titles.insert(task.block.preorder(), task.ancestors.clone());
+                    }
+                }
+                if let Some(revision_marker) = revision_marker {
+                    self.ancestry.insert(
+                        page,
+                        PageAncestry {
+                            revision_marker,
+                            titles,
+                        },
+                    );
                 }
             }
         }

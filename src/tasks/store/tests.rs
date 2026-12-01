@@ -120,6 +120,24 @@ fn classifies_dates_and_keeps_terminal_tasks_in_status_views() {
 }
 
 #[test]
+fn external_parent_rewrite_refreshes_context_for_unchanged_task_text() {
+    let (_tmp, mut store, _) = fixture();
+    for (page, property) in [
+        ("Durable", "    id:: 61111111-1111-1111-1111-111111111111\n"),
+        ("Ephemeral", ""),
+    ] {
+        let path = PathBuf::from(format!("pages/{page}.md"));
+        let file = store.root().join(&path);
+        fs::write(&file, format!("- Original\n  - TODO {page}\n{property}")).unwrap();
+        store.list(date(1), true).unwrap();
+        fs::write(&file, format!("- Revised\n  - TODO {page}\n{property}")).unwrap();
+        let tasks = store.reload_paths(date(1), &[path]).unwrap().unwrap();
+        let task = tasks.iter().find(|task| task.title == page).unwrap();
+        assert_eq!(task.ancestors(), ["Revised"]);
+    }
+}
+
+#[test]
 fn groups_status_spellings_without_rewriting_existing_markers() {
     let (_tmp, mut store, file) = fixture();
     let before = format!(
