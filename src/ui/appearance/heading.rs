@@ -1,5 +1,10 @@
 use gpui::{ClipboardItem, Context, Div, FontWeight, div, prelude::*, px, rgb};
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+    input::Input,
+    menu::{DropdownMenu, PopupMenuItem},
+};
 use logseq_todo::tasks::View;
 
 use super::super::TodoApp;
@@ -52,6 +57,9 @@ impl TodoApp {
                     })
                     .child(lang.count("task-count", total)),
             )
+            .when(self.store.is_some(), |el| {
+                el.child(self.filter_controls(cx))
+            })
             .when(self.busy(), |el| {
                 el.child(
                     div()
@@ -74,14 +82,69 @@ impl TodoApp {
             })
     }
 
+    fn filter_controls(&self, cx: &Context<Self>) -> Div {
+        let lang = self.locale;
+        let selected = self.filters.tag.as_ref();
+        let label = selected.map_or_else(|| lang.text("all-tags"), |tag| format!("#{}", tag.name));
+        let this = cx.weak_entity();
+        div()
+            .mt_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.filters.input).small().cleanable(true)),
+            )
+            .child(
+                Button::new("tag-filter")
+                    .small()
+                    .outline()
+                    .max_w(px(160.))
+                    .child(div().truncate().child(label))
+                    .child("▾")
+                    .dropdown_menu(move |menu, _, cx| {
+                        let Some(entity) = this.upgrade() else {
+                            return menu;
+                        };
+                        let app = entity.read(cx);
+                        let selected = app.filters.tag.as_ref().map(|tag| tag.key.clone());
+                        let tags = app.view_tags();
+                        std::iter::once(None)
+                            .chain(tags.into_iter().map(Some))
+                            .fold(menu.scrollable(true), |menu, tag| {
+                                let checked = tag.as_ref().map(|tag| &tag.key) == selected.as_ref();
+                                let label = tag.as_ref().map_or_else(
+                                    || lang.text("all-tags"),
+                                    |tag| format!("#{}", tag.name),
+                                );
+                                let app = this.clone();
+                                menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                                    move |_, _, cx| {
+                                        app.update(cx, |app, cx| app.set_tag(tag.clone(), cx)).ok();
+                                    },
+                                ))
+                            })
+                    }),
+            )
+    }
+
     fn empty_state(&self, p: Palette) -> Div {
         let lang = self.locale;
-        div()
+        let empty = div()
             .py(px(96.))
             .flex()
             .flex_col()
             .items_center()
-            .text_center()
+            .text_center();
+        if self.filters.is_active() {
+            return empty
+                .text_color(rgb(p.muted))
+                .child(lang.text("no-filter-matches"));
+        }
+        empty
             .when(self.view == View::Today, |empty| {
                 empty
                     .child(

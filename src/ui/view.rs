@@ -1,12 +1,12 @@
 //! Which rows the selected view shows: counts, groups and the completed section.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use gpui::{Context, ListOffset, Window, px};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
     presentation::{Group, completed_in_view, populated_statuses, task_group, terminal_view},
-    tasks::View,
+    tasks::{Tag, Task, View},
 };
 
 use super::{TodoApp, appearance};
@@ -21,6 +21,20 @@ impl TodoApp {
 
     pub(super) fn status_views(&self) -> Vec<(View, usize)> {
         populated_statuses(|view| self.view_count(view))
+    }
+
+    pub(super) fn view_tags(&self) -> Vec<Tag> {
+        self.tasks
+            .iter()
+            .filter(|task| {
+                self.view.includes(task, self.today) || self.completed_in_current_view(task)
+            })
+            .flat_map(Task::tags)
+            .map(|tag| (tag.key.as_str(), tag))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .cloned()
+            .collect()
     }
 
     pub(super) fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
@@ -58,14 +72,14 @@ impl TodoApp {
             let mut groups = self.activity.groups(
                 &self.tasks,
                 self.tasks.iter().enumerate().filter_map(|(index, task)| {
-                    self.view.includes(task, self.today).then_some(index)
+                    (self.view.includes(task, self.today) && self.filters.matches(task))
+                        .then_some(index)
                 }),
             );
             if let Some(motion) = self.motion.as_ref().filter(|motion| motion.leaving)
-                && let Some(index) = self
-                    .tasks
-                    .iter()
-                    .position(|task| motion.before.same_position(task))
+                && let Some(index) = self.tasks.iter().position(|task| {
+                    motion.before.same_position(task) && self.filters.matches(task)
+                })
             {
                 for (group, old_group) in self
                     .entries
@@ -102,7 +116,9 @@ impl TodoApp {
                         && self.view.includes(&motion.before, self.today)
                 })
                 .map(|motion| &motion.before);
-            if before.is_none() && !self.view.includes(task, self.today) {
+            if (before.is_none() && !self.view.includes(task, self.today))
+                || !self.filters.matches(task)
+            {
                 continue;
             }
             let key = task_group(self.view, before.unwrap_or(task), self.today);
@@ -121,18 +137,23 @@ impl TodoApp {
 
     pub(super) fn completed_indices(&self) -> impl Iterator<Item = usize> + '_ {
         self.tasks.iter().enumerate().filter_map(|(index, task)| {
-            (task.status == TaskMarker::Done
+            (self.completed_in_current_view(task)
                 && !self
                     .motion
                     .as_ref()
                     .is_some_and(|motion| motion.leaving && motion.before.same_position(task))
-                && (completed_in_view(self.view, task, self.today, self.activity.time(task))
-                    || self
-                        .completed
-                        .iter()
-                        .any(|(view, before)| *view == self.view && before.same_position(task))))
+                && self.filters.matches(task))
             .then_some(index)
         })
+    }
+
+    fn completed_in_current_view(&self, task: &Task) -> bool {
+        task.status == TaskMarker::Done
+            && (completed_in_view(self.view, task, self.today, self.activity.time(task))
+                || self
+                    .completed
+                    .iter()
+                    .any(|(view, before)| *view == self.view && before.same_position(task)))
     }
 
     pub(super) fn terminal_view(&self) -> bool {

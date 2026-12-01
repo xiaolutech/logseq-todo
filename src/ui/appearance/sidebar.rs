@@ -136,6 +136,8 @@ impl TodoApp {
                     ("w", lang.text("shortcut-work")),
                     ("e", lang.text("shortcut-edit")),
                     ("1–0", lang.text("shortcut-view")),
+                    ("/", lang.text("shortcut-search")),
+                    ("Esc", lang.text("shortcut-clear-filters")),
                     ("t / d", lang.text("shortcut-appearance")),
                 ]
                 .map(|(key, text)| {

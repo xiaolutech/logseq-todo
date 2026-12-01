@@ -7,6 +7,88 @@ use gpui::IntoElement as _;
 use super::*;
 
 #[gpui::test]
+fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+    use logseq_graph::domain::TaskMarker;
+
+    let (_tmp, view, window) = open_graph(
+        cx,
+        concat!(
+            "- DOING Journal draft #Client\n",
+            "- DOING Unrelated #Other\n",
+            "- DOING Mockups #Client\n",
+            "- DONE Journal sent #client\n",
+            "  :LOGBOOK:\n  * State \"DONE\" from \"TODO\" [2026-12-01 Tue 10:00]\n  :END:\n",
+            "- DONE Unrelated old #archive\n",
+            "- TODO Later #elsewhere\n",
+        ),
+    );
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone().into_element()
+        });
+    };
+    let titles = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            app.entries
+                .iter()
+                .filter_map(|entry| entry.task_index())
+                .map(|index| app.tasks[index].title.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let tags = app.view_tags();
+            assert_eq!(
+                tags.iter().map(|tag| tag.key.as_str()).collect::<Vec<_>>(),
+                ["client", "other"]
+            );
+            app.set_tag(tags.into_iter().next(), cx);
+            app.toggle_completed(cx);
+        });
+    });
+    draw(window);
+    assert_eq!(
+        titles(window),
+        [
+            "Journal draft #Client",
+            "Mockups #Client",
+            "Journal sent #client"
+        ]
+    );
+    window.simulate_keystrokes("/ j");
+    draw(window);
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "j");
+        assert!(app.selected.is_none());
+        assert_eq!(app.view_count(View::Today), 3);
+    });
+    assert_eq!(
+        titles(window),
+        ["Journal draft #Client", "Journal sent #client"]
+    );
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Done), window, cx)
+        });
+    });
+    draw(window);
+    assert_eq!(titles(window), ["Journal sent #client"]);
+    window.simulate_keystrokes("escape");
+    draw(window);
+    assert_eq!(titles(window), ["Journal sent #client"]);
+    window.simulate_keystrokes("escape");
+    draw(window);
+    assert_eq!(titles(window).len(), 2);
+}
+
+#[gpui::test]
 fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{ListOffset, point, px, size};
 

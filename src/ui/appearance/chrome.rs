@@ -123,9 +123,11 @@ impl TodoApp {
                             menu.item(
                                 PopupMenuItem::new(locale.text("language-name"))
                                     .checked(locale == lang)
-                                    .on_click(move |_, _, cx| {
-                                        app.update(cx, |app, cx| app.switch_language(locale, cx))
-                                            .ok();
+                                    .on_click(move |_, window, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.switch_language(locale, window, cx)
+                                        })
+                                        .ok();
                                     }),
                             )
                         })

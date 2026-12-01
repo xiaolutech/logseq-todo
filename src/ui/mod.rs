@@ -5,6 +5,7 @@ mod appearance;
 mod command;
 mod day;
 mod editor;
+mod filter;
 mod motion;
 mod session;
 mod view;
@@ -26,6 +27,7 @@ use activity::Activity;
 use command::Command;
 // Bound here rather than in each child, because `ui::appearance::*` reads them as `super::super::*`.
 use editor::Editor;
+use filter::Filters;
 use motion::{LEAVE_ANIMATION, STATUS_ANIMATION, StatusMotion, UndoStatus};
 
 pub struct TodoApp {
@@ -35,6 +37,7 @@ pub struct TodoApp {
     graph_generation: u64,
     tasks: Vec<Task>,
     view: View,
+    filters: Filters,
     today: NaiveDate,
     clock: Box<dyn Fn() -> DateTime<Local>>,
     _day_timer: gpui::Task<()>,
@@ -83,6 +86,7 @@ impl TodoApp {
             graph_generation: 0,
             tasks: Vec::new(),
             view: View::Today,
+            filters: Filters::new(locale, window, cx),
             today: clock().date_naive(),
             clock: Box::new(clock),
             _day_timer,
@@ -149,9 +153,17 @@ impl TodoApp {
         .detach();
     }
 
-    pub(super) fn switch_language(&mut self, locale: Locale, cx: &mut Context<Self>) {
+    pub(super) fn switch_language(
+        &mut self,
+        locale: Locale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.locale = locale;
         gpui_component::set_locale(self.locale.code());
+        self.filters.input.update(cx, |input, cx| {
+            input.set_placeholder(locale.text("search-tasks"), window, cx);
+        });
         self.error = self
             .locale
             .save()
@@ -183,6 +195,9 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
+        if self.search_focused(window, cx) {
+            return;
+        }
         if self.editor.is_some() {
             if key.key == "escape" {
                 self.close_editor(window, cx);
@@ -194,6 +209,8 @@ impl TodoApp {
             return;
         }
         match key.key.as_str() {
+            "/" if self.store.is_some() => self.focus_search(window, cx),
+            "escape" if self.clear_filter(window, cx) => {}
             "t" => self.toggle_theme(window, cx),
             "d" => self.toggle_density(cx),
             key @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0") => {

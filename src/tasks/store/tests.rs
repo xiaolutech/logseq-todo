@@ -6,7 +6,7 @@ use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use tempfile::TempDir;
 
 use super::*;
-use crate::tasks::{Change, View};
+use crate::tasks::{Change, TaskSearch, View};
 
 fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
@@ -25,6 +25,37 @@ fn fixture() -> (TempDir, TaskStore, PathBuf) {
     .unwrap();
     let store = TaskStore::open_index(root, &tmp.path().join("index.sqlite")).unwrap();
     (tmp, store, file)
+}
+
+#[test]
+fn searches_titles_and_pages_and_reads_logseq_task_tags() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        file,
+        "- TODO [#A] Review café #CLIENT #[[Design Team]] [[Not a tag]] `#code`\n  notes:: #not-a-tag\n  tags:: client, ops, [[Release Plan]]\n  - Child #child\n",
+    )
+    .unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let [task] = tasks.as_slice() else {
+        panic!("expected one task")
+    };
+    assert!(TaskSearch::new("  VIE AFÉ ").matches(task));
+    assert!(TaskSearch::new("STUDIO CAFÉ review").matches(task));
+    assert!(TaskSearch::new(" ").matches(task));
+    assert!(!TaskSearch::new("studio missing").matches(task));
+    assert!(!TaskSearch::new("release plan").matches(task));
+    assert_eq!(
+        task.tags()
+            .iter()
+            .map(|tag| (tag.name.as_str(), tag.key.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("CLIENT", "client"),
+            ("Design Team", "design team"),
+            ("ops", "ops"),
+            ("Release Plan", "release plan")
+        ],
+    );
 }
 
 #[test]

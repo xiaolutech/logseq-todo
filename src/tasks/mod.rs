@@ -11,5 +11,5 @@ mod view;
 
 pub use change::{Change, StatusUndo, TaskEditError};
 pub use store::TaskStore;
-pub use task::{Task, TaskId};
+pub use task::{Tag, Task, TaskId, TaskSearch};
 pub use view::{View, deadline_soon, status_group};

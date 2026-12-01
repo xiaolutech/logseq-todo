@@ -1,8 +1,13 @@
-use std::sync::Arc;
+use std::{
+    collections::HashSet,
+    sync::{Arc, OnceLock},
+};
 
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
-use logseq_graph::document::{PageDocument, PageFacts};
-use logseq_graph::domain::{PlanningKind, Priority, QueryBlock, TaskMarker};
+use logseq_graph::document::{PageDocument, PageFacts, PropertyRules};
+use logseq_graph::domain::{
+    PlanningKind, Priority, PropertyValue, QueryBlock, TaskMarker, page_name_key,
+};
 use sha2::{Digest, Sha256};
 
 use super::view::{active, planning_date, working};
@@ -48,8 +53,39 @@ pub struct Task {
     pub(super) journal_date: Option<NaiveDate>,
     pub(super) ancestors: Arc<[String]>,
     logbook_time: Option<i64>,
+    tags: OnceLock<Vec<Tag>>,
     pub title: String,
     pub status: TaskMarker,
+}
+
+#[derive(Clone, Debug)]
+pub struct Tag {
+    pub name: String,
+    pub key: String,
+}
+
+#[derive(Default)]
+pub struct TaskSearch(Vec<String>);
+
+impl TaskSearch {
+    pub fn new(query: &str) -> Self {
+        Self(query.split_whitespace().map(str::to_lowercase).collect())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn matches(&self, task: &Task) -> bool {
+        if self.is_empty() {
+            return true;
+        }
+        let title = task.title_text().to_lowercase();
+        let page = task.page().to_lowercase();
+        self.0
+            .iter()
+            .all(|term| title.contains(term) || page.contains(term))
+    }
 }
 
 impl Task {
@@ -67,6 +103,38 @@ impl Task {
 
     pub fn page(&self) -> &str {
         self.block.page()
+    }
+
+    pub fn tags(&self) -> &[Tag] {
+        self.tags.get_or_init(|| {
+            let facts = editable_facts(self.block.text());
+            let Some(block) = facts.blocks().first() else {
+                return Vec::new();
+            };
+            let property_tags = block
+                .property("tags")
+                .and_then(
+                    |property| match property.interpret(&PropertyRules::default()).value {
+                        PropertyValue::Refs(names) => Some(names),
+                        _ => None,
+                    },
+                )
+                .unwrap_or_default();
+            let links = block.content_links();
+            let mut seen = HashSet::new();
+            links
+                .tags()
+                .iter()
+                .chain(&property_tags)
+                .filter_map(|name| {
+                    let key = page_name_key(name);
+                    seen.insert(key.clone()).then(|| Tag {
+                        name: name.clone(),
+                        key,
+                    })
+                })
+                .collect()
+        })
     }
 
     pub fn journal_date(&self) -> Option<NaiveDate> {
@@ -145,6 +213,7 @@ impl Task {
             journal_date: None,
             ancestors: Arc::default(),
             logbook_time,
+            tags: OnceLock::new(),
             title,
             status,
         })

@@ -282,6 +282,7 @@ impl Render for TodoApp {
         div()
             .id("logseq-todo")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::search_key_down))
             .capture_key_down(cx.listener(Self::editor_key_down))
             .on_key_down(cx.listener(Self::key_down))
             .relative()
