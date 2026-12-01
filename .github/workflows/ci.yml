@@ -34,15 +34,14 @@ jobs:
       - run: just check
       - if: runner.os == 'macOS'
         name: Package macOS app
-        run: |
-          cargo build --release --locked
-          app="Logseq Todo.app"
-          mkdir -p "$app/Contents/MacOS"
-          cp target/release/logseq-todo "$app/Contents/MacOS/"
-          cp packaging/Info.plist "$app/Contents/"
-          codesign --force --sign - "$app"
-          codesign --verify --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "Logseq Todo.zip"
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+        run: packaging/macos-app.sh
       - if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7
         with:
