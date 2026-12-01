@@ -1,24 +1,21 @@
-use std::{ops::Range, path::PathBuf};
+mod appearance;
+
+use std::{collections::HashMap, path::PathBuf};
 
 use chrono::{Local, NaiveDate};
 use gpui::{
-    Context, Div, Entity, FontWeight, PathPromptOptions, Stateful, Subscription, Window, div,
-    prelude::*, px, rgb, uniform_list,
+    Context, Entity, FocusHandle, KeyDownEvent, ListAlignment, ListState, PathPromptOptions,
+    Subscription, Window, prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
-use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
-use logseq_todo::tasks::{Change, Task, TaskStore, View, status_group};
+use gpui_component::{
+    Theme, ThemeMode,
+    input::{InputEvent, InputState},
+};
+use logseq_graph::domain::TaskMarker;
+use logseq_todo::tasks::{Change, Task, TaskEditError, TaskStore, View, status_group};
 
 use crate::locale::Locale;
 
-const INK: u32 = 0x272522;
-const MUTED: u32 = 0x6c6660;
-const LINE: u32 = 0xede8e3;
-const SURFACE: u32 = 0xfffdfb;
-const WHITE: u32 = 0xffffff;
-const RAIL: u32 = 0xf8f5f1;
-const ACCENT: u32 = 0x9c3626;
-const TINT: u32 = 0xf8e6df;
 const STATUS_ORDER: [TaskMarker; 8] = [
     TaskMarker::Todo,
     TaskMarker::Doing,
@@ -39,9 +36,11 @@ fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
         .collect()
 }
 
-struct TextEditor {
+struct Editor {
     task: usize,
+    status: TaskMarker,
     input: Entity<InputState>,
+    error: Option<String>,
     _subscription: Subscription,
 }
 
@@ -54,12 +53,18 @@ pub struct TodoApp {
     today: NaiveDate,
     busy: bool,
     error: Option<String>,
-    status_task: Option<usize>,
-    text_editor: Option<TextEditor>,
+    editor: Option<Editor>,
+    focus: FocusHandle,
+    list: ListState,
+    selected: Option<usize>,
+    dark: bool,
+    compact: bool,
 }
 
 impl TodoApp {
-    pub fn new(locale: Locale) -> Self {
+    pub fn new(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window);
         Self {
             locale,
             store: None,
@@ -69,8 +74,12 @@ impl TodoApp {
             today: Local::now().date_naive(),
             busy: false,
             error: None,
-            status_task: None,
-            text_editor: None,
+            editor: None,
+            focus,
+            list: ListState::new(0, ListAlignment::Top, px(240.)),
+            selected: None,
+            dark: false,
+            compact: false,
         }
     }
 
@@ -80,8 +89,9 @@ impl TodoApp {
         }
         self.busy = true;
         self.error = None;
-        self.status_task = None;
-        self.text_editor = None;
+        self.editor = None;
+        self.selected = None;
+        self.list.reset(0);
         let today = Local::now().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let mut store = TaskStore::open(&path)?;
@@ -158,8 +168,7 @@ impl TodoApp {
         };
         self.busy = true;
         self.error = None;
-        self.status_task = None;
-        self.text_editor = None;
+        self.editor = None;
         let today = Local::now().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let editing = change.is_some();
@@ -181,6 +190,8 @@ impl TodoApp {
                         app.tasks = tasks;
                         if matches!(app.view, View::Status(_)) && app.view_count(app.view) == 0 {
                             app.view = View::Today;
+                            app.selected = None;
+                            app.list.reset(0);
                         }
                     }
                     Err(error) => {
@@ -201,60 +212,49 @@ impl TodoApp {
         cx.notify();
     }
 
-    fn show_status(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.busy {
+    fn show_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.editor.is_some() {
             return;
         }
-        self.text_editor = None;
-        self.status_task = (self.status_task != Some(index)).then_some(index);
-        cx.notify();
-    }
-
-    fn show_text_editor(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let title = self.tasks[index].title_text().to_owned();
+        let task = &self.tasks[index];
+        let title = task.title_text().to_owned();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
-        let subscription = cx.subscribe(&input, |app, _, event, cx| {
+        let subscription = cx.subscribe_in(&input, window, |app, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { secondary: false }) {
-                app.save_text(cx);
+                app.save_editor(window, cx);
             }
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.status_task = None;
         self.error = None;
-        self.text_editor = Some(TextEditor {
+        self.editor = Some(Editor {
             task: index,
+            status: status_group(task.status),
             input,
+            error: None,
             _subscription: subscription,
         });
         cx.notify();
     }
 
-    fn save_text(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &self.text_editor else {
+    fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
             return;
         };
-        let text = editor.input.read(cx).value();
-        if text.trim().is_empty() {
-            self.error = Some(
-                self.locale
-                    .tr(
-                        "Enter one non-empty line of task text.",
-                        "请输入一行非空的任务内容。",
-                    )
-                    .into(),
-            );
+        let title = editor.input.read(cx).value().to_string();
+        if title.trim().is_empty() && !self.tasks[editor.task].title_text().is_empty() {
+            editor.error = Some(self.locale.edit_error(&TaskEditError::InvalidTitle.into()));
             cx.notify();
             return;
         }
-        self.update_graph(Some((editor.task, Change::Text(text.to_string()))), cx);
+        let index = editor.task;
+        let status = editor.status;
+        self.close_editor(window, cx);
+        self.update_graph(Some((index, Change::Details { title, status })), cx);
     }
 
-    fn cancel_text(&mut self, cx: &mut Context<Self>) {
-        self.text_editor = None;
-        self.error = None;
+    fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor = None;
+        self.focus.focus(window);
         cx.notify();
     }
 
@@ -263,6 +263,18 @@ impl TodoApp {
             .iter()
             .filter(|task| view.includes(task, self.today))
             .count()
+    }
+
+    fn status_views(&self) -> Vec<(View, usize)> {
+        populated_statuses(|view| self.view_count(view))
+    }
+
+    fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = view;
+        self.selected = None;
+        self.list.reset(0);
+        self.focus.focus(window);
+        cx.notify();
     }
 
     fn switch_language(&mut self, cx: &mut Context<Self>) {
@@ -278,6 +290,22 @@ impl TodoApp {
         cx.notify();
     }
 
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dark = !self.dark;
+        let mode = if self.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        Theme::change(mode, Some(window), cx);
+        cx.notify();
+    }
+
+    fn toggle_density(&mut self, cx: &mut Context<Self>) {
+        self.compact = !self.compact;
+        cx.notify();
+    }
+
     fn task_title<'a>(&self, task: &'a Task) -> &'a str {
         if task.title_text().is_empty() {
             self.locale.tr("Untitled task", "未命名任务")
@@ -286,625 +314,99 @@ impl TodoApp {
         }
     }
 
-    fn nav(&self, view: View, count: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let selected = self.view == view;
-        let (icon, tone) = match view {
-            View::Today => ("◉", ACCENT),
-            View::Overdue => ("◷", ACCENT),
-            View::Upcoming => ("▦", 0x44765f),
-            View::Status(marker) => ("•", status_color(marker)),
-        };
-        div()
-            .id(view.label())
-            .flex()
-            .items_center()
-            .h_8()
-            .gap_2()
-            .px_2()
-            .rounded_md()
-            .bg(rgb(if selected { TINT } else { RAIL }))
-            .hover(move |style| style.bg(rgb(if selected { TINT } else { LINE })))
-            .cursor_pointer()
-            .text_sm()
-            .text_color(rgb(if selected { ACCENT } else { INK }))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.view = view;
-                app.status_task = None;
-                app.text_editor = None;
-                cx.notify();
-            }))
-            .child(div().w_5().text_center().text_color(rgb(tone)).child(icon))
-            .child(div().flex_1().child(self.locale.view(view)))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(if selected { ACCENT } else { MUTED }))
-                    .child(count.to_string()),
-            )
-    }
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let lang = self.locale;
-        let status_views = populated_statuses(|view| self.view_count(view));
-        div()
-            .w(px(228.))
-            .flex_shrink_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(RAIL))
-            .border_r_1()
-            .border_color(rgb(LINE))
-            .px_4()
-            .child(
-                div()
-                    .h(px(80.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .size_8()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .bg(rgb(ACCENT))
-                            .text_color(rgb(WHITE))
-                            .text_lg()
-                            .child("✓"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Logseq Todo"))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(lang.tr("Graph workspace", "图谱工作区")),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .id("nav-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(section_label(lang.tr("PLANNING", "计划")))
-                            .children(
-                                [View::Today, View::Overdue, View::Upcoming]
-                                    .map(|view| self.nav(view, self.view_count(view), cx)),
-                            )
-                            .when(!status_views.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .mt_4()
-                                        .child(section_label(lang.tr("BY STATUS", "按状态"))),
-                                )
-                                .children(
-                                    status_views
-                                        .into_iter()
-                                        .map(|(view, count)| self.nav(view, count, cx)),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .py_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().text_sm().truncate().text_color(rgb(MUTED)).child(
-                        self.root.as_ref().map_or_else(
-                            || lang.tr("No graph selected", "未选择图谱").to_owned(),
-                            |root| {
-                                root.file_name()
-                                    .unwrap_or(root.as_os_str())
-                                    .to_string_lossy()
-                                    .into_owned()
-                            },
-                        ),
-                    ))
-                    .child(
-                        button("open-graph", lang.tr("Open graph…", "打开图谱…"))
-                            .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
-                    )
-                    .child(
-                        button(
-                            "switch-language",
-                            lang.tr("语言：简体中文", "Language: English"),
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| app.switch_language(cx))),
-                    ),
-            )
-    }
-
-    fn row(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let task = &self.tasks[index];
-        let done = task.status == TaskMarker::Done;
-        let tone = task.priority().map_or(0xa49b91, priority_color);
-        div()
-            .id(("task", index))
-            .h(px(88.))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap_3()
-            .border_b_1()
-            .border_color(rgb(LINE))
-            .child(
-                div()
-                    .id("complete")
-                    .size(px(21.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(if done { 0x44765f } else { tone }))
-                    .bg(rgb(if done { 0x44765f } else { SURFACE }))
-                    .text_color(rgb(WHITE))
-                    .text_xs()
-                    .when(done, |el| el.child("✓"))
-                    .when(task.is_active() || done, |el| {
-                        el.cursor_pointer()
-                            .hover(|style| style.bg(rgb(TINT)))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.update_graph(Some((index, Change::Complete)), cx)
-                            }))
-                    }),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(self.row_title(index, cx))
-                    .child(
-                        div().min_w_0().flex().items_center().gap_2().child(
-                            chip(
-                                "status",
-                                task.status.as_str(),
-                                status_color(task.status),
-                                RAIL,
-                            )
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgb(TINT)))
-                            .on_click(cx.listener(move |app, _, _, cx| app.show_status(index, cx))),
-                        ),
-                    )
-                    .child(self.block_context(task)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .children(
-                        task.priority()
-                            .map(|priority| chip("priority", priority.as_str(), tone, RAIL)),
-                    )
-                    .children(
-                        [PlanningKind::Scheduled, PlanningKind::Deadline]
-                            .into_iter()
-                            .filter_map(|kind| {
-                                let date = task.date(kind)?;
-                                let (id, prefix) = match kind {
-                                    PlanningKind::Scheduled => {
-                                        ("scheduled", self.locale.tr("S", "计划"))
-                                    }
-                                    PlanningKind::Deadline => {
-                                        ("deadline", self.locale.tr("D", "截止"))
-                                    }
-                                };
-                                let overdue = task.is_active() && date < self.today;
-                                Some(chip(
-                                    id,
-                                    format!("{prefix} {}", self.locale.date(date, false)),
-                                    if overdue { ACCENT } else { MUTED },
-                                    if overdue { TINT } else { RAIL },
-                                ))
-                            }),
-                    ),
-            )
-    }
-
-    fn block_context(&self, task: &Task) -> Div {
-        let location = self.locale.tr("Block", "块");
-        let page = task
-            .journal_date()
-            .map_or_else(|| task.page().to_owned(), |date| self.locale.journal(date));
-        let trail = std::iter::once(page.as_str())
-            .chain(task.ancestors().iter().map(|title| {
-                if title.is_empty() {
-                    self.locale.tr("Untitled block", "未命名块")
-                } else {
-                    title
-                }
-            }))
-            .collect::<Vec<_>>()
-            .join(" › ");
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .text_xs()
-            .text_color(rgb(MUTED))
-            .child(div().min_w_0().truncate().child(trail))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(format!("· {location} #{}", task.block_position())),
-            )
-    }
-
-    fn row_title(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let task = &self.tasks[index];
-        if let Some(editor) = self
-            .text_editor
-            .as_ref()
-            .filter(|editor| editor.task == index)
-        {
-            return div()
-                .id("edit-task-text")
-                .flex()
-                .items_center()
-                .gap_1()
-                .capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        app.cancel_text(cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(div().flex_1().min_w_0().child(Input::new(&editor.input)))
-                .child(
-                    button("save-text", self.locale.tr("Save", "保存"))
-                        .on_click(cx.listener(|app, _, _, cx| app.save_text(cx))),
-                )
-                .child(
-                    button("cancel-text", self.locale.tr("Cancel", "取消"))
-                        .on_click(cx.listener(|app, _, _, cx| app.cancel_text(cx))),
-                );
-        }
-        div()
-            .id("task-title")
-            .font_weight(FontWeight::MEDIUM)
-            .truncate()
-            .when(!task.is_active(), |el| el.text_color(rgb(MUTED)))
-            .when(task.status == TaskMarker::Done, |el| el.line_through())
-            .when(!self.busy, |el| {
-                el.cursor_pointer()
-                    .hover(|style| style.text_color(rgb(ACCENT)))
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.show_text_editor(index, window, cx)
-                    }))
-            })
-            .child(self.task_title(task).to_owned())
-    }
-
-    fn status_picker(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let task = &self.tasks[index];
-        div()
-            .id("status-picker")
-            .w(px(268.))
-            .flex_shrink_0()
-            .h_full()
-            .overflow_y_scroll()
-            .bg(rgb(WHITE))
-            .border_l_1()
-            .border_color(rgb(LINE))
-            .p_4()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.locale.tr("Change status", "更改状态")),
-                    )
-                    .child(
-                        button("close-status-picker", self.locale.tr("Close", "关闭")).on_click(
-                            cx.listener(|app, _, _, cx| {
-                                app.status_task = None;
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .mt_3()
-                    .mb_5()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child(self.task_title(task).to_owned()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(STATUS_ORDER.map(|marker| {
-                        chip(
-                            marker.as_str(),
-                            marker.as_str(),
-                            status_color(marker),
-                            if status_group(task.status) == marker {
-                                TINT
-                            } else {
-                                RAIL
-                            },
-                        )
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(TINT)))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.update_graph(Some((index, Change::Status(marker))), cx)
-                        }))
-                    })),
-            )
-    }
-}
-
-impl Render for TodoApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = self.view;
-        let lang = self.locale;
-        let matching: Vec<_> = self
-            .tasks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, task)| view.includes(task, self.today).then_some(index))
-            .collect();
-        let summary = match view {
-            View::Today => lang.date(self.today, true),
-            View::Overdue => lang
-                .tr(
-                    "Past scheduled dates and deadlines",
-                    "已过计划日期或截止日期的任务",
-                )
-                .into(),
-            View::Upcoming => lang
-                .tr(
-                    "Future scheduled dates and deadlines",
-                    "计划日期或截止日期在未来的任务",
-                )
-                .into(),
-            View::Status(_) => lang
-                .tr("Tasks with this Logseq status", "处于此 Logseq 状态的任务")
-                .into(),
-        };
-        let heading = div()
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap_3()
-            .pb_6()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_3xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child(lang.view(view)),
-                    )
-                    .child(div().text_sm().text_color(rgb(MUTED)).child(summary)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(self.busy, |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .child(lang.tr("Working…", "处理中…")),
-                        )
-                    })
-                    .when(self.root.is_some(), |el| {
-                        el.child(
-                            button("refresh", lang.tr("Refresh", "刷新"))
-                                .on_click(cx.listener(|app, _, _, cx| app.update_graph(None, cx))),
-                        )
-                    }),
-            );
-        let body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .px_7()
-            .pt_8()
-            .pb_5()
-            .child(heading)
-            .when_some(self.error.clone(), |el, error| {
-                el.child(
-                    div()
-                        .mb_4()
-                        .p_3()
-                        .rounded_md()
-                        .bg(rgb(TINT))
-                        .text_color(rgb(ACCENT))
-                        .text_sm()
-                        .child(error),
-                )
-            })
-            .when(self.root.is_none(), |el| {
-                el.child(empty(
-                    lang.tr("Open a Logseq graph", "打开 Logseq 图谱"),
-                    lang.tr(
-                        "Choose your graph folder to see and manage its tasks.",
-                        "选择图谱文件夹以查看和管理任务。",
-                    ),
-                ))
-                .child(
-                    div().mt_4().child(
-                        button(
-                            "open-first",
-                            lang.tr("Choose graph folder…", "选择图谱文件夹…"),
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
-                    ),
-                )
-            })
-            .when(self.root.is_some() && matching.is_empty(), |el| {
-                el.child(empty(
-                    lang.tr("Nothing here yet", "暂无任务"),
-                    lang.tr(
-                        "Tasks that match this view will appear here.",
-                        "符合当前视图条件的任务将显示在这里。",
-                    ),
-                ))
-            })
-            .when(!matching.is_empty(), |el| {
-                let total = matching.len();
-                el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .pb_3()
-                        .border_b_1()
-                        .border_color(rgb(LINE))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(MUTED))
-                                .child(lang.count(total)),
-                        )
-                        .child(div().flex_1().h(px(1.)).bg(rgb(LINE))),
-                )
-                .child(
-                    uniform_list(
-                        gpui::SharedString::from(format!("task-list-{}", view.label())),
-                        total,
-                        cx.processor(move |app, range: Range<usize>, _, cx| {
-                            range
-                                .map(|row| app.row(matching[row], cx))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .flex_1()
-                    .min_h_0(),
-                )
+    fn groups(&self) -> Vec<Vec<usize>> {
+        let mut pages = HashMap::new();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (index, task) in self.tasks.iter().enumerate() {
+            if !self.view.includes(task, self.today) {
+                continue;
+            }
+            let group = pages.entry(task.page()).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
             });
-        div()
-            .size_full()
-            .flex()
-            .bg(rgb(SURFACE))
-            .text_color(rgb(INK))
-            .child(self.sidebar(cx))
-            .child(body)
-            .when_some(self.status_task, |el, index| {
-                el.child(self.status_picker(index, cx))
-            })
+            groups[*group].push(index);
+        }
+        groups
     }
-}
 
-fn section_label(label: &'static str) -> Div {
-    div()
-        .px_2()
-        .pb_1()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(MUTED))
-        .child(label)
-}
-
-fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .px_3()
-        .h_8()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(LINE))
-        .bg(rgb(WHITE))
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(TINT)))
-        .child(label)
-}
-
-fn chip(
-    id: &'static str,
-    label: impl Into<gpui::SharedString>,
-    color: u32,
-    background: u32,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .justify_center()
-        .items_center()
-        .h_6()
-        .px_2()
-        .rounded_md()
-        .bg(rgb(background))
-        .text_color(rgb(color))
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .child(label.into())
-}
-
-fn empty(title: &'static str, description: &'static str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p_5()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(LINE))
-        .bg(rgb(WHITE))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(div().text_sm().text_color(rgb(MUTED)).child(description))
-}
-
-fn priority_color(priority: Priority) -> u32 {
-    match priority {
-        Priority::A => 0xa73731,
-        Priority::B => 0x985017,
-        Priority::C => 0x315d92,
-    }
-}
-
-fn status_color(status: TaskMarker) -> u32 {
-    match status {
-        TaskMarker::Doing | TaskMarker::InProgress | TaskMarker::Now => 0x315d92,
-        TaskMarker::Done => 0x44765f,
-        TaskMarker::Wait | TaskMarker::Waiting => 0x985017,
-        _ => MUTED,
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if self.editor.is_some() {
+            if key.key == "escape" {
+                self.close_editor(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if key.modifiers.control || key.modifiers.platform || key.modifiers.alt {
+            return;
+        }
+        match key.key.as_str() {
+            "t" => self.toggle_theme(window, cx),
+            "d" => self.toggle_density(cx),
+            key @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0") => {
+                let digit = key.as_bytes()[0] - b'0';
+                let index = if digit == 0 {
+                    9
+                } else {
+                    usize::from(digit - 1)
+                };
+                let views = [View::Today, View::Overdue, View::Upcoming]
+                    .into_iter()
+                    .chain(self.status_views().into_iter().map(|(view, _)| view));
+                if let Some(view) = views.into_iter().nth(index) {
+                    self.switch_view(view, window, cx);
+                }
+            }
+            key @ ("j" | "k" | "e" | "x" | "s") => {
+                let rows: Vec<_> = self
+                    .groups()
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(group, tasks)| tasks.iter().map(move |task| (group, *task)))
+                    .collect();
+                let Some(last) = rows.len().checked_sub(1) else {
+                    return;
+                };
+                let current = self.selected.unwrap_or(0).min(last);
+                match key {
+                    "j" | "k" => {
+                        let selected = match (key, self.selected) {
+                            ("j", Some(_)) => (current + 1).min(last),
+                            ("k", Some(_)) => current.saturating_sub(1),
+                            _ => 0,
+                        };
+                        self.selected = Some(selected);
+                        self.list
+                            .scroll_to_reveal_item(selected + rows[selected].0 + 1);
+                        cx.notify();
+                    }
+                    "e" => self.show_editor(rows[current].1, window, cx),
+                    "x" => {
+                        let index = rows[current].1;
+                        let task = &self.tasks[index];
+                        if task.is_active() || task.status == TaskMarker::Done {
+                            self.update_graph(Some((index, Change::Complete)), cx);
+                        }
+                    }
+                    "s" => {
+                        let index = rows[current].1;
+                        let status = status_group(self.tasks[index].status);
+                        let Some(position) =
+                            STATUS_ORDER.iter().position(|&marker| marker == status)
+                        else {
+                            return;
+                        };
+                        let next = STATUS_ORDER[(position + 1) % STATUS_ORDER.len()];
+                        self.update_graph(Some((index, Change::Status(next))), cx);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 }
 

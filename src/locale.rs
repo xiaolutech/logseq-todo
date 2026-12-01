@@ -94,9 +94,21 @@ impl Locale {
     }
 
     pub fn journal(self, date: NaiveDate) -> String {
-        match self {
-            Self::English => format!("Journal: {}", date.format("%b %-d, %Y")),
-            Self::Chinese => format!("日记：{}", date.format("%Y年%-m月%-d日")),
+        format!("{} / {}", self.tr("Journal", "日记"), self.full_date(date))
+    }
+
+    fn full_date(self, date: NaiveDate) -> String {
+        date.format(self.tr("%b %-d, %Y", "%Y年%-m月%-d日"))
+            .to_string()
+    }
+
+    pub fn task_date(self, date: NaiveDate, today: NaiveDate) -> String {
+        if date == today {
+            self.view(View::Today).to_owned()
+        } else if date.year() == today.year() {
+            self.date(date, false)
+        } else {
+            self.full_date(date)
         }
     }
 
@@ -110,7 +122,7 @@ impl Locale {
     }
 
     pub fn count(self, total: usize) -> String {
-        let noun = if total == 1 { "TASK" } else { "TASKS" };
+        let noun = if total == 1 { "task" } else { "tasks" };
         format!("{total} {}", self.tr(noun, "项任务"))
     }
 
@@ -160,6 +172,19 @@ mod tests {
         assert_eq!(Locale::Chinese.date(date, true), "12月1日 星期二");
         assert_eq!(Locale::Chinese.date(date, false), "12月1日");
         assert_eq!(Locale::Chinese.view(View::Today), "今天");
+    }
+
+    #[test]
+    fn task_dates_show_year_when_different_from_today() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let future = NaiveDate::from_ymd_opt(2027, 3, 5).unwrap();
+        let past = NaiveDate::from_ymd_opt(2025, 3, 5).unwrap();
+        let same_year = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        assert_eq!(Locale::English.task_date(future, today), "Mar 5, 2027");
+        assert_eq!(Locale::Chinese.task_date(future, today), "2027年3月5日");
+        assert_eq!(Locale::English.task_date(past, today), "Mar 5, 2025");
+        assert_eq!(Locale::English.task_date(same_year, today), "Dec 19");
+        assert_eq!(Locale::Chinese.task_date(today, today), "今天");
     }
 
     #[test]

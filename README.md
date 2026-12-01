@@ -1,9 +1,9 @@
 # Logseq Todo
 
 A GPUI desktop task manager for Logseq Markdown graphs. Browse Today, Overdue,
-Upcoming, or a Logseq status. Click a task title to edit its first line inline
-(Enter to save, Esc to cancel), or use the circle and status chip to complete
-tasks and change their status. Edits are saved through
+Upcoming, or a Logseq status. Click a task or press `e` to open the edit dialog
+for its first line and status (Enter to save, Esc to cancel). Use the circle or
+`x` to complete tasks. Edits are saved through
 [logseq-graph](https://github.com/xiaolutech/logseq-graph).
 Logseq DB graphs aren't supported. Create tasks and subtasks, edit multiline
 content, or change priorities and dates in Logseq itself.

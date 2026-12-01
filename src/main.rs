@@ -36,7 +36,7 @@ fn main() {
             },
             |window, cx| {
                 let view = cx.new(|cx| {
-                    let mut app = ui::TodoApp::new(locale);
+                    let mut app = ui::TodoApp::new(locale, window, cx);
                     if let Some(path) = initial {
                         app.open(path, cx);
                     }

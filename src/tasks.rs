@@ -177,7 +177,7 @@ fn editable_facts(text: &str) -> PageFacts {
 pub enum Change {
     Complete,
     Status(TaskMarker),
-    Text(String),
+    Details { title: String, status: TaskMarker },
 }
 
 #[derive(Debug)]
@@ -297,7 +297,7 @@ impl TaskStore {
                 reopen_as: TaskMarker::Todo,
             },
             Change::Status(status) => TaskEdit::SetMarker(status_group(status)),
-            Change::Text(title) => return self.edit_text(task, &title),
+            Change::Details { title, status } => return self.edit_details(task, &title, status),
         };
         match self.graph.edit_task(task.block.selector(), edit) {
             Ok(_) => Ok(()),
@@ -306,13 +306,19 @@ impl TaskStore {
         }
     }
 
-    fn edit_text(&mut self, task: &Task, title: &str) -> Result<()> {
+    fn edit_details(&mut self, task: &Task, title: &str, status: TaskMarker) -> Result<()> {
         let title = title.trim();
+        let same_title = title == task.title_text();
         ensure!(
-            !title.is_empty() && !title.contains(['\r', '\n']),
+            same_title || (!title.is_empty() && !title.contains(['\r', '\n'])),
             TaskEditError::InvalidTitle
         );
-        if title == task.title_text() {
+        let status = if status_group(status) == status_group(task.status) {
+            task.status
+        } else {
+            status_group(status)
+        };
+        if same_title && status == task.status {
             return Ok(());
         }
         let stale = TaskEditError::Stale;
@@ -346,7 +352,12 @@ impl TaskStore {
         } else {
             " "
         };
-        let text = format!("{prefix}{separator}{title}{tail}");
+        let mut text = if same_title {
+            before.to_owned()
+        } else {
+            format!("{prefix}{separator}{title}{tail}")
+        };
+        text.replace_range(..task.status.as_str().len(), status.as_str());
         let old = editable_facts(before);
         let new = editable_facts(&text);
         let old = old
@@ -358,7 +369,13 @@ impl TaskStore {
             .first()
             .context("Couldn't read the edited task text.")?;
         ensure!(
-            old.priority() == new.priority() && old.timestamps() == new.timestamps(),
+            status != TaskMarker::Done || status == task.status || !old.timestamps().repeated(),
+            TaskEditError::Repeating
+        );
+        ensure!(
+            new.task_marker() == Some(status)
+                && old.priority() == new.priority()
+                && old.timestamps() == new.timestamps(),
             TaskEditError::Metadata
         );
         self.graph.commit_page(&PageCommit::new(
@@ -528,11 +545,20 @@ mod tests {
         };
         for change in [
             Change::Status(TaskMarker::Now),
-            Change::Text("Share the homepage mockups 文案".into()),
+            Change::Details {
+                title: "Share the homepage mockups 文案".into(),
+                status: TaskMarker::Doing,
+            },
             Change::Complete,
         ] {
             let task = find(&mut store);
+            let updates_details = matches!(&change, Change::Details { .. });
             store.edit(&task, change).unwrap();
+            if updates_details {
+                let updated = find(&mut store);
+                assert_eq!(updated.status, TaskMarker::Doing);
+                assert_eq!(updated.title, "Share the homepage mockups 文案");
+            }
         }
         let content = fs::read_to_string(file).unwrap();
         assert_eq!(find(&mut store).title, "Share the homepage mockups 文案");
@@ -556,7 +582,13 @@ mod tests {
             .unwrap();
         let before = fs::read_to_string(&file).unwrap();
         let error = store
-            .edit(&task, Change::Text("[#A] Book the main room".into()))
+            .edit(
+                &task,
+                Change::Details {
+                    title: "[#A] Book the main room".into(),
+                    status: task.status,
+                },
+            )
             .unwrap_err();
         assert!(error.to_string().contains("Change priority or dates"));
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
@@ -564,7 +596,13 @@ mod tests {
         fs::write(&file, &external).unwrap();
         assert!(
             store
-                .edit(&task, Change::Text("Book the main room".into()))
+                .edit(
+                    &task,
+                    Change::Details {
+                        title: "Book the main room".into(),
+                        status: task.status
+                    }
+                )
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), external);
@@ -580,7 +618,14 @@ mod tests {
             .find(|task| task.title == "Water the studio plants")
             .unwrap();
         let before = fs::read_to_string(&file).unwrap();
-        for change in [Change::Complete, Change::Status(TaskMarker::Done)] {
+        for change in [
+            Change::Complete,
+            Change::Status(TaskMarker::Done),
+            Change::Details {
+                title: "Water all the plants".into(),
+                status: TaskMarker::Done,
+            },
+        ] {
             let error = store.edit(&task, change).unwrap_err();
             assert!(error.to_string().contains("repeating tasks"));
             assert_eq!(fs::read_to_string(&file).unwrap(), before);
