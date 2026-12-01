@@ -120,6 +120,40 @@ fn classifies_dates_and_keeps_terminal_tasks_in_status_views() {
 }
 
 #[test]
+fn batches_mixed_breadcrumb_cache_hits_and_misses() {
+    let (_tmp, mut store, _) = fixture();
+    let pages = store.root().join("pages");
+    fs::write(
+        pages.join("One.md"),
+        "- Project one\n  - TODO [#A] Parent task\n    - Notes\n      - DOING First leaf\n",
+    )
+    .unwrap();
+    store.list(date(1), true).unwrap();
+
+    fs::write(
+        pages.join("Two.md"),
+        "- Project two\n  - TODO Second leaf\n",
+    )
+    .unwrap();
+    let tasks = store
+        .reload_paths(date(1), &[PathBuf::from("pages/Two.md")])
+        .unwrap()
+        .unwrap();
+    let ancestors = |title: &str| {
+        tasks
+            .iter()
+            .find(|task| task.title == title)
+            .unwrap()
+            .ancestors()
+    };
+    assert_eq!(
+        ancestors("First leaf"),
+        ["Project one", "Parent task", "Notes"]
+    );
+    assert_eq!(ancestors("Second leaf"), ["Project two"]);
+}
+
+#[test]
 fn external_parent_rewrite_refreshes_context_for_unchanged_task_text() {
     let (_tmp, mut store, _) = fixture();
     for (page, property) in [

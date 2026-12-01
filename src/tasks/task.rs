@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
 use logseq_graph::document::{PageDocument, PageFacts};
-use logseq_graph::domain::{BlockView, PlanningKind, Priority, QueryBlock, TaskMarker};
+use logseq_graph::domain::{PlanningKind, Priority, QueryBlock, TaskMarker};
 use sha2::{Digest, Sha256};
 
 use super::view::{active, planning_date, working};
@@ -159,31 +159,11 @@ impl Task {
     }
 }
 
-pub(super) fn parent_titles(task: &Task, blocks: &[BlockView]) -> Vec<String> {
-    let by_position = |position| {
-        let index = blocks
-            .binary_search_by_key(&position, BlockView::preorder)
-            .ok()?;
-        blocks.get(index)
-    };
-    let Some(block) = by_position(task.block.preorder())
-        .filter(|block| block.selector() == task.block.selector())
-    else {
-        return Vec::new();
-    };
-    let mut titles = Vec::new();
-    let mut next = block.parent_preorder();
-    while let Some(parent) = next.and_then(by_position) {
-        let text = parent.text();
-        let title = TaskMarker::leading(text).map_or_else(
-            || text.lines().next().unwrap_or_default().trim(),
-            |marker| title_parts(text, marker).1,
-        );
-        titles.push(title.to_owned());
-        next = parent.parent_preorder();
-    }
-    titles.reverse();
-    titles
+pub(super) fn parent_title(text: &str) -> &str {
+    TaskMarker::leading(text).map_or_else(
+        || text.lines().next().unwrap_or_default().trim(),
+        |marker| title_parts(text, marker).1,
+    )
 }
 
 fn title_parts(text: &str, status: TaskMarker) -> (&str, &str, &str) {

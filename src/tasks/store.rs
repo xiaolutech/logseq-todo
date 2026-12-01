@@ -14,7 +14,7 @@ use logseq_graph::domain::{
 use logseq_graph::engine::{Freshness, Graph, OpenOptions};
 
 use super::change::{Change, StatusUndo, TaskEditError};
-use super::task::{Task, editable_facts, editable_parts, parent_titles};
+use super::task::{Task, editable_facts, editable_parts, parent_title};
 use super::view::status_group;
 
 fn reopen_marker(root: &Path) -> TaskMarker {
@@ -129,6 +129,7 @@ impl TaskStore {
             }
         }
         self.ancestry.retain(|page, _| nested.contains_key(page));
+        let mut misses = Vec::new();
         for (page, indices) in nested {
             // Logseq Graph replaces a page's ephemeral selectors when its source bytes change,
             // including parent-only rewrites. Durable IDs alone cannot validate this cache.
@@ -149,11 +150,29 @@ impl TaskStore {
                 continue;
             }
             self.ancestry.remove(&page);
-            if let Some(blocks) = reads.page_blocks(&page)?.into_value() {
+            misses.push((page, indices, revision_marker));
+        }
+        if !misses.is_empty() {
+            let blocks: Vec<_> = misses
+                .iter()
+                .flat_map(|(_, indices, _)| indices)
+                .map(|&index| {
+                    let task = &tasks[index];
+                    (task.page(), task.block.preorder(), task.block.selector())
+                })
+                .collect();
+            let mut paths = reads
+                .block_ancestor_texts(&blocks)?
+                .into_value()
+                .into_iter();
+            for (page, indices, revision_marker) in misses {
                 let mut titles = HashMap::new();
-                for index in indices {
+                for (index, path) in indices.into_iter().zip(paths.by_ref()) {
                     let task = &mut tasks[index];
-                    task.ancestors = parent_titles(task, &blocks).into();
+                    task.ancestors = path
+                        .into_iter()
+                        .map(|text| parent_title(&text).to_owned())
+                        .collect();
                     if revision_marker.is_some() {
                         titles.insert(task.block.preorder(), task.ancestors.clone());
                     }
