@@ -74,14 +74,25 @@ jobs:
       - if: env.DEVELOPER_ID_SIGNING == 'true'
         name: Import Developer ID intermediates
         run: |
-          intermediates=$(mktemp)
-          trap 'rm -f "$intermediates"' EXIT
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
           security find-certificate -a -c "Developer ID Certification Authority" -p \
             "$HOME/Library/Keychains/login.keychain-db" /Library/Keychains/System.keychain \
-            >"$intermediates" 2>/dev/null || true
-          if [[ -s $intermediates ]]; then
-            security import "$intermediates" -k signing_temp.keychain -T /usr/bin/codesign
-          fi
+            >"$work/intermediates.pem" 2>/dev/null || true
+          awk -v dir="$work" '
+            /-----BEGIN CERTIFICATE-----/ { file = dir "/cert-" ++n ".pem" }
+            file { print > file }
+            /-----END CERTIFICATE-----/ { close(file); file = "" }
+          ' "$work/intermediates.pem"
+          shopt -s nullglob
+          for cert in "$work"/cert-*.pem; do
+            if ! output=$(security import "$cert" -k signing_temp.keychain -T /usr/bin/codesign 2>&1); then
+              if [[ $output != *"The specified item already exists in the keychain."* ]]; then
+                printf '%s\n' "$output" >&2
+                exit 1
+              fi
+            fi
+          done
       - name: Sign macOS app
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
