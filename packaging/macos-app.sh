@@ -21,14 +21,19 @@ cd -- "$root"
 app="Logseq Todo.app"
 zip="Logseq Todo.zip"
 
+work=""
 keychain=""
-key_dir=""
+original_keychains=()
 cleanup() {
   if [[ -n $keychain ]]; then
+    # codesign finds identities through the search list, so put it back.
+    if (( ${#original_keychains[@]} )); then
+      security list-keychains -d user -s "${original_keychains[@]}" 2>/dev/null || true
+    fi
     security delete-keychain "$keychain" 2>/dev/null || true
   fi
-  if [[ -n $key_dir ]]; then
-    rm -rf -- "$key_dir"
+  if [[ -n $work ]]; then
+    rm -rf -- "$work"
   fi
 }
 trap cleanup EXIT
@@ -45,22 +50,33 @@ cp -- target/release/logseq-todo "$app/Contents/MacOS/"
 cp -- packaging/Info.plist "$app/Contents/"
 
 if [[ -n ${APPLE_SIGNING_IDENTITY:-} && -n ${APPLE_CERTIFICATE_P12:-} ]]; then
-  keychain=$(mktemp -d)/signing.keychain-db
+  work=$(mktemp -d)
+  keychain="$work/signing.keychain-db"
   password=$(openssl rand -hex 24)
   security create-keychain -p "$password" "$keychain"
   security set-keychain-settings -lut 21600 "$keychain"
   security unlock-keychain -p "$password" "$keychain"
-  certificate=$(mktemp -d)/certificate.p12
-  decode "$APPLE_CERTIFICATE_P12" "$certificate"
-  security import "$certificate" -k "$keychain" -A \
+  decode "$APPLE_CERTIFICATE_P12" "$work/certificate.p12"
+  security import "$work/certificate.p12" -k "$keychain" -A \
     -P "${APPLE_CERTIFICATE_PASSWORD:-}" \
     -T /usr/bin/codesign -T /usr/bin/security
-  rm -f -- "$certificate"
+  # codesign builds the chain from the signing keychain alone, so copy in the
+  # Developer ID intermediate when the .p12 does not carry it.
+  security find-certificate -a -c "Developer ID Certification Authority" -p \
+    "$HOME/Library/Keychains/login.keychain-db" /Library/Keychains/System.keychain \
+    >"$work/intermediates.pem" 2>/dev/null || true
+  if [[ -s $work/intermediates.pem ]]; then
+    security import "$work/intermediates.pem" -k "$keychain" -T /usr/bin/codesign
+  fi
   # Let codesign read the private key without an interactive prompt.
   security set-key-partition-list -S apple-tool:,apple:,codesign: \
     -s -k "$password" "$keychain" >/dev/null
-  sign_args=(--force --options runtime --timestamp --keychain "$keychain"
-    --sign "$APPLE_SIGNING_IDENTITY")
+  while IFS= read -r existing; do
+    [[ -n $existing ]] && original_keychains+=("$existing")
+  done <<<"$(security list-keychains -d user |
+    sed -e 's/^[[:space:]]*//' -e 's/^"//' -e 's/"$//')"
+  security list-keychains -d user -s "$keychain" "${original_keychains[@]}"
+  sign_args=(--force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY")
 else
   sign_args=(--force --sign -)
 fi
