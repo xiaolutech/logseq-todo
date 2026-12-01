@@ -11,6 +11,14 @@ use logseq_graph::domain::{
 use logseq_graph::engine::{Freshness, Graph, OpenOptions, WriteError};
 use sha2::{Digest, Sha256};
 
+pub fn status_group(marker: TaskMarker) -> TaskMarker {
+    match marker {
+        TaskMarker::Wait => TaskMarker::Waiting,
+        TaskMarker::Cancelled => TaskMarker::Canceled,
+        _ => marker,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum View {
     Today,
@@ -25,13 +33,13 @@ impl View {
             Self::Today => "Today",
             Self::Overdue => "Overdue",
             Self::Upcoming => "Upcoming",
-            Self::Status(marker) => marker.as_str(),
+            Self::Status(marker) => status_group(marker).as_str(),
         }
     }
 
     pub fn includes(self, task: &Task, today: NaiveDate) -> bool {
         if let Self::Status(marker) = self {
-            return marker == task.status;
+            return status_group(marker) == status_group(task.status);
         }
         if !task.is_active() {
             return false;
@@ -180,11 +188,13 @@ impl TaskStore {
 
     pub fn edit(&mut self, task: &Task, change: Change) -> Result<()> {
         let edit = match change {
-            Change::Status(status) if status == task.status => return Ok(()),
+            Change::Status(status) if status_group(status) == status_group(task.status) => {
+                return Ok(());
+            }
             Change::Complete | Change::Status(TaskMarker::Done) => TaskEdit::ToggleDone {
                 reopen_as: TaskMarker::Todo,
             },
-            Change::Status(status) => TaskEdit::SetMarker(status),
+            Change::Status(status) => TaskEdit::SetMarker(status_group(status)),
             Change::Text(title) => return self.edit_text(task, &title),
         };
         match self.graph.edit_task(task.block.selector(), edit) {
@@ -310,6 +320,63 @@ mod tests {
         assert_eq!(
             titles(View::Status(TaskMarker::Done)),
             ["Set up the shared project board"]
+        );
+    }
+
+    #[test]
+    fn groups_status_spellings_without_rewriting_existing_markers() {
+        let (_tmp, mut store, file) = fixture();
+        let before = format!(
+            "{}- WAITING Waiting too\n- CANCELED Canceled here\n- CANCELLED Also canceled\n",
+            fs::read_to_string(&file).unwrap(),
+        );
+        fs::write(&file, &before).unwrap();
+        let tasks = store.list(date(1), true).unwrap();
+        for (marker, label, spellings) in [
+            (
+                TaskMarker::Waiting,
+                "WAITING",
+                [TaskMarker::Wait, TaskMarker::Waiting],
+            ),
+            (
+                TaskMarker::Canceled,
+                "CANCELED",
+                [TaskMarker::Canceled, TaskMarker::Cancelled],
+            ),
+        ] {
+            let view = View::Status(marker);
+            assert_eq!(view.label(), label);
+            let matched = tasks
+                .iter()
+                .filter(|task| view.includes(task, date(1)))
+                .collect::<Vec<_>>();
+            assert_eq!(matched.len(), 2);
+            for spelling in spellings {
+                let task = matched.iter().find(|task| task.status == spelling).unwrap();
+                store.edit(task, Change::Status(marker)).unwrap();
+            }
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+        let task = tasks
+            .iter()
+            .find(|task| task.title == "Water the studio plants")
+            .unwrap();
+        store
+            .edit(task, Change::Status(TaskMarker::Waiting))
+            .unwrap();
+        let tasks = store.list(date(1), false).unwrap();
+        let task = tasks
+            .iter()
+            .find(|task| task.title == "Water the studio plants")
+            .unwrap();
+        assert_eq!(task.status, TaskMarker::Waiting);
+        store
+            .edit(task, Change::Status(TaskMarker::Canceled))
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            before.replace("TODO [#C] Water", "CANCELED [#C] Water"),
         );
     }
 

@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
-use logseq_todo::tasks::{Change, Task, TaskStore, View};
+use logseq_todo::tasks::{Change, Task, TaskStore, View, status_group};
 
 const INK: u32 = 0x272522;
 const MUTED: u32 = 0x6c6660;
@@ -17,17 +17,15 @@ const WHITE: u32 = 0xffffff;
 const RAIL: u32 = 0xf8f5f1;
 const ACCENT: u32 = 0x9c3626;
 const TINT: u32 = 0xf8e6df;
-const STATUS_ORDER: [TaskMarker; 10] = [
+const STATUS_ORDER: [TaskMarker; 8] = [
     TaskMarker::Todo,
     TaskMarker::Doing,
     TaskMarker::Now,
     TaskMarker::Later,
     TaskMarker::Waiting,
-    TaskMarker::Wait,
     TaskMarker::InProgress,
     TaskMarker::Done,
     TaskMarker::Canceled,
-    TaskMarker::Cancelled,
 ];
 
 struct TextEditor {
@@ -411,7 +409,7 @@ impl TodoApp {
                             .child(
                                 chip(
                                     "status",
-                                    task.status.as_str(),
+                                    status_group(task.status).as_str(),
                                     status_color(task.status),
                                     RAIL,
                                 )
@@ -554,7 +552,11 @@ impl TodoApp {
                             marker.as_str(),
                             marker.as_str(),
                             status_color(marker),
-                            if task.status == marker { TINT } else { RAIL },
+                            if status_group(task.status) == marker {
+                                TINT
+                            } else {
+                                RAIL
+                            },
                         )
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(TINT)))
