@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Datelike, Local, NaiveDate};
+use chrono::{Local, NaiveDate};
 use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListOffset, ListState,
     PathPromptOptions, Pixels, Subscription, Timer, Window, prelude::*, px,
@@ -20,92 +20,14 @@ use gpui_component::{
     input::{InputEvent, InputState},
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
+use logseq_todo::presentation::{
+    Group, STATUS_ORDER, completed_in_view, find_external_task, populated_statuses, task_group,
+    terminal_view, work_status,
+};
 use logseq_todo::tasks::{Change, StatusUndo, Task, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
-
-fn find_external_task(tasks: &[Task], previous: &Task) -> Option<usize> {
-    if previous.durable() {
-        return tasks.iter().position(|task| previous.same_position(task));
-    }
-    if let Some(index) = tasks
-        .iter()
-        .position(|task| previous.same_position(task) && previous.same_text(task))
-    {
-        return Some(index);
-    }
-    let mut matches = tasks.iter().enumerate().filter(|(_, task)| {
-        !task.durable() && task.page() == previous.page() && previous.same_text(task)
-    });
-    let (index, _) = matches.next()?;
-    matches.next().is_none().then_some(index)
-}
-
-const STATUS_ORDER: [TaskMarker; 8] = [
-    TaskMarker::Todo,
-    TaskMarker::Doing,
-    TaskMarker::Now,
-    TaskMarker::Later,
-    TaskMarker::Waiting,
-    TaskMarker::InProgress,
-    TaskMarker::Done,
-    TaskMarker::Canceled,
-];
-
-fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
-    STATUS_ORDER
-        .into_iter()
-        .map(View::Status)
-        .map(|view| (view, count(view)))
-        .filter(|&(_, count)| count > 0)
-        .collect()
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-enum Group {
-    Working,
-    Today,
-    Overdue,
-    Date(NaiveDate),
-    Month(NaiveDate),
-    Page,
-    Activity,
-}
-
-fn task_group(view: View, task: &Task, today: NaiveDate) -> Group {
-    match view {
-        View::Today if task.is_working() => Group::Working,
-        View::Today if View::Overdue.matches_date(task, today) => Group::Overdue,
-        View::Today => Group::Today,
-        View::Upcoming => task.planning_date().map_or(Group::Page, Group::Date),
-        View::Someday => task
-            .planning_date()
-            .and_then(|date| date.with_day(1))
-            .map_or(Group::Page, Group::Month),
-        _ => Group::Page,
-    }
-}
-
-fn work_status(marker: TaskMarker) -> Option<TaskMarker> {
-    Some(match marker {
-        TaskMarker::Todo => TaskMarker::Doing,
-        TaskMarker::Doing => TaskMarker::Todo,
-        TaskMarker::Later => TaskMarker::Now,
-        TaskMarker::Now => TaskMarker::Later,
-        _ => return None,
-    })
-}
-
-fn completed_in_view(view: View, task: &Task, today: NaiveDate, completed_at: Option<i64>) -> bool {
-    if view == View::Today {
-        completed_at
-            .and_then(DateTime::from_timestamp_micros)
-            .is_some_and(|time| time.with_timezone(&Local).date_naive() == today)
-    } else {
-        view.matches_date(task, today)
-    }
-}
 
 const STATUS_ANIMATION: Duration = Duration::from_millis(200);
 const LEAVE_HOLD: Duration = Duration::from_millis(1500);
@@ -825,10 +747,7 @@ impl TodoApp {
     }
 
     fn terminal_view(&self) -> bool {
-        matches!(
-            self.view,
-            View::Status(TaskMarker::Done | TaskMarker::Canceled | TaskMarker::Cancelled)
-        )
+        terminal_view(self.view)
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -910,95 +829,6 @@ impl TodoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn today_groups_put_working_first_and_overdue_last() {
-        let graph = tempfile::tempdir().unwrap();
-        let pages = graph.path().join("pages");
-        std::fs::create_dir(&pages).unwrap();
-        std::fs::write(
-            pages.join("Studio.md"),
-            include_str!("../fixtures/demo/pages/Studio.md"),
-        )
-        .unwrap();
-        let mut store = TaskStore::open(graph.path()).unwrap();
-        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        let mut grouped = store
-            .list(today, false)
-            .unwrap()
-            .into_iter()
-            .filter(|task| View::Today.includes(task, today))
-            .map(|task| (task_group(View::Today, &task, today), task.title))
-            .collect::<Vec<_>>();
-        grouped.sort_by_key(|(group, _)| *group);
-        assert_eq!(
-            grouped
-                .iter()
-                .map(|(group, title)| (*group, title.as_str()))
-                .collect::<Vec<_>>(),
-            [
-                (Group::Working, "Review the onboarding copy"),
-                (Group::Today, "Send the homepage mockups"),
-                (Group::Today, "Water the studio plants"),
-                (Group::Overdue, "Book a room for the design review"),
-            ]
-        );
-    }
-
-    #[test]
-    fn sidebar_omits_zero_count_statuses() {
-        let todo = View::Status(TaskMarker::Todo);
-        let canceled = View::Status(TaskMarker::Canceled);
-        assert_eq!(
-            populated_statuses(|view| match view {
-                view if view == todo => 3,
-                view if view == canceled => 1,
-                _ => 0,
-            }),
-            [(todo, 3), (canceled, 1)]
-        );
-        assert!(populated_statuses(|_| 0).is_empty());
-    }
-
-    #[test]
-    fn today_completed_requires_a_completion_timestamp_from_today() {
-        let graph = tempfile::tempdir().unwrap();
-        let pages = graph.path().join("pages");
-        std::fs::create_dir(&pages).unwrap();
-        std::fs::write(
-            pages.join("Completed.md"),
-            concat!(
-                "- DONE completed today\n",
-                "  SCHEDULED: <2021-10-21 Thu>\n",
-                "  :LOGBOOK:\n",
-                "  * State \"DONE\" from \"TODO\" [2026-12-01 Tue 09:00]\n",
-                "  :END:\n",
-                "- DONE completed yesterday\n",
-                "  SCHEDULED: <2021-10-21 Thu>\n",
-                "  :LOGBOOK:\n",
-                "  * State \"DONE\" from \"TODO\" [2026-11-30 Mon 09:00]\n",
-                "  :END:\n",
-                "- DONE planned today without a completion time\n",
-                "  SCHEDULED: <2026-12-01 Tue>\n",
-            ),
-        )
-        .unwrap();
-        let mut store = TaskStore::open(graph.path()).unwrap();
-        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        let tasks = store.list(today, false).unwrap();
-        let activity = Activity::default();
-        let visible = tasks
-            .iter()
-            .filter(|task| completed_in_view(View::Today, task, today, activity.time(task)))
-            .map(|task| task.title.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(visible, ["completed today"]);
-        let yesterday = tasks
-            .iter()
-            .find(|task| task.title == "completed yesterday")
-            .unwrap();
-        assert!(completed_in_view(View::Overdue, yesterday, today, None));
-    }
 
     #[gpui::test]
     fn expanded_completed_rows_keep_their_content_height_at_the_bottom(
