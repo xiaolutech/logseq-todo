@@ -44,38 +44,107 @@ pub enum View {
     Today,
     Overdue,
     Upcoming,
+    Anytime,
+    Someday,
     Status(TaskMarker),
 }
 
 impl View {
+    pub const PLANNING: [Self; 5] = [
+        Self::Today,
+        Self::Overdue,
+        Self::Upcoming,
+        Self::Anytime,
+        Self::Someday,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Today => "Today",
             Self::Overdue => "Overdue",
             Self::Upcoming => "Upcoming",
+            Self::Anytime => "Anytime",
+            Self::Someday => "Someday",
             Self::Status(marker) => status_group(marker).as_str(),
         }
     }
 
     pub fn includes(self, task: &Task, today: NaiveDate) -> bool {
+        self.includes_planning(
+            task.status,
+            task.date(PlanningKind::Scheduled),
+            task.date(PlanningKind::Deadline),
+            today,
+        )
+    }
+
+    fn includes_planning(
+        self,
+        status: TaskMarker,
+        scheduled: Option<NaiveDate>,
+        deadline: Option<NaiveDate>,
+        today: NaiveDate,
+    ) -> bool {
         if let Self::Status(marker) = self {
-            return status_group(marker) == status_group(task.status);
+            return status_group(marker) == status_group(status);
         }
-        if !task.is_active() {
-            return false;
-        }
-        self.matches_date(task, today)
+        active(status)
+            && match self {
+                Self::Today if working(status) => true,
+                Self::Anytime => {
+                    matches!(status, TaskMarker::Todo | TaskMarker::Later)
+                        && scheduled.is_none()
+                        && deadline.is_none()
+                }
+                _ => self.matches_dates(scheduled, deadline, today),
+            }
     }
 
     pub fn matches_date(self, task: &Task, today: NaiveDate) -> bool {
-        let dates = task.dates();
+        self.matches_dates(
+            task.date(PlanningKind::Scheduled),
+            task.date(PlanningKind::Deadline),
+            today,
+        )
+    }
+
+    fn matches_dates(
+        self,
+        scheduled: Option<NaiveDate>,
+        deadline: Option<NaiveDate>,
+        today: NaiveDate,
+    ) -> bool {
+        let days = planning_date(scheduled, deadline).map(|date| (date - today).num_days());
         match self {
-            Self::Today => dates.into_iter().any(|date| date == today),
-            Self::Overdue => dates.into_iter().any(|date| date < today),
-            Self::Upcoming => dates.into_iter().any(|date| date > today),
-            Self::Status(_) => false,
+            Self::Today => {
+                days.is_some_and(|days| days <= 0)
+                    || deadline.is_some_and(|day| deadline_soon(day, today))
+            }
+            Self::Overdue => days.is_some_and(|days| days < 0),
+            Self::Upcoming => days.is_some_and(|days| (1..=14).contains(&days)),
+            Self::Someday => days.is_some_and(|days| days > 14),
+            Self::Anytime | Self::Status(_) => false,
         }
     }
+}
+
+fn planning_date(scheduled: Option<NaiveDate>, deadline: Option<NaiveDate>) -> Option<NaiveDate> {
+    scheduled.into_iter().chain(deadline).min()
+}
+
+pub fn deadline_soon(deadline: NaiveDate, today: NaiveDate) -> bool {
+    (1..=3).contains(&(deadline - today).num_days())
+}
+
+fn active(status: TaskMarker) -> bool {
+    !matches!(
+        status_group(status),
+        TaskMarker::Done | TaskMarker::Canceled
+    )
+}
+
+fn working(status: TaskMarker) -> bool {
+    matches!(status, TaskMarker::Doing | TaskMarker::Now)
 }
 
 #[derive(Clone)]
@@ -89,10 +158,11 @@ pub struct Task {
 
 impl Task {
     pub fn is_active(&self) -> bool {
-        !matches!(
-            self.status,
-            TaskMarker::Done | TaskMarker::Canceled | TaskMarker::Cancelled
-        )
+        active(self.status)
+    }
+
+    pub fn is_working(&self) -> bool {
+        working(self.status)
     }
 
     pub fn priority(&self) -> Option<Priority> {
@@ -145,10 +215,11 @@ impl Task {
         NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)
     }
 
-    fn dates(&self) -> impl Iterator<Item = NaiveDate> {
-        [PlanningKind::Scheduled, PlanningKind::Deadline]
-            .into_iter()
-            .filter_map(|kind| self.date(kind))
+    pub fn planning_date(&self) -> Option<NaiveDate> {
+        planning_date(
+            self.date(PlanningKind::Scheduled),
+            self.date(PlanningKind::Deadline),
+        )
     }
 
     fn from_block(block: QueryBlock) -> Option<Self> {
@@ -569,6 +640,70 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
     }
 
+    #[test]
+    fn planning_views_apply_early_deadline_and_fourteen_day_boundaries() {
+        let today = date(10);
+        let views = |scheduled, deadline| {
+            View::PLANNING
+                .into_iter()
+                .filter(|view| view.includes_planning(TaskMarker::Todo, scheduled, deadline, today))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            views(Some(date(9)), Some(date(24))),
+            [View::Today, View::Overdue]
+        );
+        assert_eq!(views(Some(date(10)), None), [View::Today]);
+        assert_eq!(views(None, Some(date(10))), [View::Today]);
+        assert_eq!(views(Some(date(13)), None), [View::Upcoming]);
+        assert_eq!(
+            views(Some(date(25)), Some(date(13))),
+            [View::Today, View::Upcoming]
+        );
+        assert_eq!(views(None, Some(date(14))), [View::Upcoming]);
+        assert_eq!(views(Some(date(24)), Some(date(25))), [View::Upcoming]);
+        assert_eq!(views(None, Some(date(25))), [View::Someday]);
+        assert_eq!(views(Some(date(25)), None), [View::Someday]);
+        assert!(deadline_soon(date(13), today));
+        assert!(!deadline_soon(date(14), today));
+        assert!(!deadline_soon(today, today));
+    }
+
+    #[test]
+    fn working_tasks_are_always_today_and_undated_todos_are_anytime() {
+        let today = date(10);
+        for marker in [TaskMarker::Doing, TaskMarker::Now] {
+            assert!(View::Today.includes_planning(marker, None, None, today));
+            assert!(View::Today.includes_planning(marker, Some(date(25)), None, today));
+            assert!(!View::Anytime.includes_planning(marker, None, None, today));
+        }
+        for marker in [TaskMarker::Todo, TaskMarker::Later] {
+            assert!(!View::Today.includes_planning(marker, None, None, today));
+            assert!(View::Anytime.includes_planning(marker, None, None, today));
+            assert!(!View::Anytime.includes_planning(marker, None, Some(date(25)), today));
+        }
+        for marker in [
+            TaskMarker::Done,
+            TaskMarker::Canceled,
+            TaskMarker::Cancelled,
+        ] {
+            for day in [
+                None,
+                Some(date(9)),
+                Some(date(10)),
+                Some(date(24)),
+                Some(date(25)),
+            ] {
+                assert!(
+                    View::PLANNING
+                        .into_iter()
+                        .all(|view| !view.includes_planning(marker, day, day, today))
+                );
+            }
+            assert!(View::Status(marker).includes_planning(marker, None, None, today));
+        }
+    }
+
     fn fixture() -> (tempfile::TempDir, TaskStore, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("graph");
@@ -624,14 +759,12 @@ mod tests {
             [
                 "Send the homepage mockups",
                 "Review the onboarding copy",
-                "Water the studio plants"
+                "Water the studio plants",
+                "Book a room for the design review"
             ]
         );
         assert_eq!(titles(View::Overdue), ["Book a room for the design review"]);
-        assert_eq!(
-            titles(View::Upcoming),
-            ["Review the onboarding copy", "Outline next week's sprint"]
-        );
+        assert_eq!(titles(View::Upcoming), ["Outline next week's sprint"]);
         assert_eq!(
             titles(View::Status(TaskMarker::Done)),
             ["Set up the shared project board"]

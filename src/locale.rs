@@ -125,13 +125,21 @@ impl Locale {
         self.date("journal-date", date)
     }
 
+    pub fn month(self, date: NaiveDate) -> String {
+        self.date("date-month", date)
+    }
+
+    pub fn full_date(self, date: NaiveDate) -> String {
+        self.date("date-full", date)
+    }
+
     pub fn task_date(self, date: NaiveDate, today: NaiveDate) -> String {
         if date == today {
             self.view(View::Today)
         } else if date.year() == today.year() {
             self.date("date-short", date)
         } else {
-            self.date("date-full", date)
+            self.full_date(date)
         }
     }
 
@@ -140,6 +148,8 @@ impl Locale {
             View::Today => self.text("today"),
             View::Overdue => self.text("overdue"),
             View::Upcoming => self.text("upcoming"),
+            View::Anytime => self.text("anytime"),
+            View::Someday => self.text("someday"),
             View::Status(_) => view.label().to_owned(),
         }
     }

@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListState,
     PathPromptOptions, Pixels, Subscription, Timer, Window, prelude::*, px,
@@ -42,6 +42,27 @@ fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
         .map(|view| (view, count(view)))
         .filter(|&(_, count)| count > 0)
         .collect()
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+enum Group {
+    Working,
+    Date(NaiveDate),
+    Month(NaiveDate),
+    Page,
+    Activity,
+}
+
+fn task_group(view: View, task: &Task) -> Group {
+    match view {
+        View::Today if task.is_working() => Group::Working,
+        View::Upcoming => task.planning_date().map_or(Group::Page, Group::Date),
+        View::Someday => task
+            .planning_date()
+            .and_then(|date| date.with_day(1))
+            .map_or(Group::Page, Group::Month),
+        _ => Group::Page,
+    }
 }
 
 fn work_status(marker: TaskMarker) -> Option<TaskMarker> {
@@ -319,7 +340,8 @@ impl TodoApp {
         }
         let leaving =
             self.view.includes(&before, self.today) && !self.view.includes(after, self.today);
-        if leaving && after.status == TaskMarker::Done && matches!(self.view, View::Status(_)) {
+        if leaving && after.status == TaskMarker::Done && !self.view.matches_date(after, self.today)
+        {
             self.completed.push((self.view, after.clone()));
         }
         let started = Instant::now();
@@ -566,7 +588,7 @@ impl TodoApp {
         cx.notify();
     }
 
-    fn groups(&self) -> Vec<Vec<usize>> {
+    fn groups(&self) -> Vec<(Group, Vec<usize>)> {
         if self.terminal_view() {
             let mut groups = self.activity.groups(
                 &self.tasks,
@@ -599,24 +621,37 @@ impl TodoApp {
                     }
                 }
             }
-            return groups;
+            return groups
+                .into_iter()
+                .map(|tasks| (Group::Activity, tasks))
+                .collect();
         }
-        let mut pages = HashMap::new();
-        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut positions = HashMap::new();
+        let mut groups: Vec<(Group, Vec<usize>)> = Vec::new();
         for (index, task) in self.tasks.iter().enumerate() {
-            if !self.view.includes(task, self.today)
-                && !self
-                    .motion
-                    .as_ref()
-                    .is_some_and(|motion| motion.leaving && motion.before.same_position(task))
-            {
+            let before = self
+                .motion
+                .as_ref()
+                .filter(|motion| {
+                    motion.before.same_position(task)
+                        && self.view.includes(&motion.before, self.today)
+                })
+                .map(|motion| &motion.before);
+            if before.is_none() && !self.view.includes(task, self.today) {
                 continue;
             }
-            let group = pages.entry(task.page()).or_insert_with(|| {
-                groups.push(Vec::new());
+            let key = task_group(self.view, before.unwrap_or(task));
+            let page = (key == Group::Page).then(|| task.page());
+            let group = positions.entry((key, page)).or_insert_with(|| {
+                groups.push((key, Vec::new()));
                 groups.len() - 1
             });
-            groups[*group].push(index);
+            groups[*group].1.push(index);
+        }
+        if matches!(self.view, View::Upcoming | View::Someday) {
+            groups.sort_by_key(|(key, _)| *key);
+        } else if let Some(index) = groups.iter().position(|(key, _)| *key == Group::Working) {
+            groups[..=index].rotate_right(1);
         }
         groups
     }
@@ -666,7 +701,7 @@ impl TodoApp {
                 } else {
                     usize::from(digit - 1)
                 };
-                let views = [View::Today, View::Overdue, View::Upcoming]
+                let views = View::PLANNING
                     .into_iter()
                     .chain(self.status_views().into_iter().map(|(view, _)| view));
                 if let Some(view) = views.into_iter().nth(index) {
@@ -678,7 +713,7 @@ impl TodoApp {
                     .groups()
                     .iter()
                     .enumerate()
-                    .flat_map(|(group, tasks)| tasks.iter().map(move |task| (group, *task)))
+                    .flat_map(|(group, (_, tasks))| tasks.iter().map(move |task| (group, *task)))
                     .collect();
                 let Some(last) = rows.len().checked_sub(1) else {
                     return;

@@ -1,7 +1,6 @@
 # Logseq Todo
 
-A GPUI desktop task manager for Logseq Markdown graphs. Browse Today, Overdue,
-Upcoming, or a Logseq status. Click a task or press `e` to open its detail pane
+A GPUI desktop task manager for Logseq Markdown graphs. Click a task or press `e` to open its detail pane
 and edit text, status, priority, scheduled date, or deadline. Text saves on
 blur or Cmd/Ctrl+Enter; Esc closes the pane. Use the circle or `x` to complete
 tasks. Click the status pill to start or pause; use the detail pane to choose
@@ -10,6 +9,13 @@ tasks. Click the status pill to start or pause; use the detail pane to choose
 Logseq DB graphs aren't supported. Create tasks and subtasks in Logseq itself.
 Completed and canceled tasks are sorted by activity recorded on this device;
 tasks without a local record appear under Time unknown.
+
+Today starts with work in progress (`DOING` and `NOW`), then includes tasks
+planned for today, overdue, or due in the next three days. An undated `TODO`
+or `LATER` goes in Anytime; set **Scheduled → Today** to bring it into Today.
+Upcoming groups the next 14 days by date, and Someday groups later work by
+month. Both use the earlier of the scheduled date and deadline. The Settings
+menu holds density and Refresh; the top-right button switches the theme.
 
 On Apple silicon Macs, download the **Logseq Todo macOS** artifact from a
 successful [CI run](https://github.com/xiaolutech/logseq-todo/actions/workflows/ci.yml).

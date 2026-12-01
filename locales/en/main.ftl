@@ -3,6 +3,9 @@ language-name = English
 today = Today
 overdue = Overdue
 upcoming = Upcoming
+anytime = Anytime
+someday = Someday
+working-group = In progress
 no-graph = No graph
 by-status = BY STATUS
 shortcuts = ⌨ Shortcuts
@@ -34,12 +37,8 @@ block-number = Block #{ $count }
 loading = Loading…
 open-graph-hint = Open a Logseq Markdown graph to see its tasks.
 no-tasks = No tasks in this view.
-empty-today = Nothing scheduled for today
-empty-today-hint = Tasks scheduled for or due today will appear here.
-empty-today-overdue = { $count ->
-    [one] { $count } overdue task →
-   *[other] { $count } overdue tasks →
-    }
+empty-today = Nothing on your list today
+empty-today-hint = Tasks in progress, scheduled for today, overdue, or due soon appear here.
 open-graph = Open graph
 open-graph-action = Open graph…
 completed-count = Completed ({ $count })
@@ -70,6 +69,7 @@ task-count = { $count ->
 date-heading = { weekday-name }, { month-long-name } { $day }
 date-short = { month-short-name } { $day }
 date-full = { date-short }, { $year }
+date-month = { month-long-name } { $year }
 journal-date = Journal / { date-full }
 weekday-name = { $weekday ->
      [1] Monday
