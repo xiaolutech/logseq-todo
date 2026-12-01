@@ -20,10 +20,10 @@ menu holds density and Refresh; the top-right button switches the theme.
 On Apple silicon Macs, download the **Logseq Todo macOS** artifact from a
 successful [CI run](https://github.com/xiaolutech/logseq-todo/actions/workflows/ci.yml).
 Unzip the artifact, then unzip `Logseq Todo.zip`. Open **Logseq Todo.app**
-and choose a graph folder. Builds from this repository are signed with a
-Developer ID certificate and notarized. An artifact built without the signing
-secrets, such as one from a fork, is ad-hoc signed and needs approval in
-Privacy & Security.
+and choose a graph folder. For an artifact that is both signed and notarized,
+use a `v*` tag build or a manual run with notarization enabled. Ordinary
+`main` builds are Developer ID signed but not notarized. An artifact built
+without the signing secrets, such as one from a fork, is ad-hoc signed.
 
 From source: run `mise install`, then `mise exec -- cargo run -- /path/to/graph`.
 You can omit the path to use the folder picker, or set `LOGSEQ_GRAPH`. On

@@ -1,7 +1,9 @@
 # Packaging
 
-The [CI macOS job](../.github/workflows/ci.yml) builds `Logseq Todo.app` from the
-release binary, signs it with a Developer ID certificate, and notarizes it.
+The [CI macOS packaging job](../.github/workflows/ci.yml) builds and signs
+`Logseq Todo.app` in parallel with the checks. It notarizes and staples the app
+only on a `v*` tag push or when a manual run enables **Notarize and staple the
+macOS app**.
 
 Both steps are opt-in. CI builds without signing secrets, such as pull requests
 from forks, still produce an ad-hoc-signed artifact and skip notarization.
