@@ -23,7 +23,7 @@ impl TaskId {
         hash.update(block.page().as_bytes());
         hash.update([0]);
         hash.update(block.text().as_bytes());
-        Self(format!("block:{:x}", hash.finalize()))
+        Self(format!("block:{}", hex::encode(hash.finalize())))
     }
 }
 

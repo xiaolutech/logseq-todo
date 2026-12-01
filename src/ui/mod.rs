@@ -60,7 +60,7 @@ pub struct TodoApp {
 impl TodoApp {
     pub fn new(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window);
+        focus.focus(window, cx);
         Self {
             locale,
             store: None,

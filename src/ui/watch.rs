@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_channel::Receiver;
-use gpui::{Context, Task, Timer};
+use gpui::{Context, Task};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::TodoApp;
@@ -94,7 +94,7 @@ pub(super) fn listen(root: PathBuf, events: Events, cx: &mut Context<TodoApp>) -
             // channel has been quiet for `SETTLE`. Anything arriving while a refresh is running
             // is still coalesced by the command queue itself.
             loop {
-                Timer::after(SETTLE).await;
+                cx.background_executor().timer(SETTLE).await;
                 let mut quiet = true;
                 while let Ok(event) = events.try_recv() {
                     changes.add(&root, event);

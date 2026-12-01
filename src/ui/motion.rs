@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Pixels, Timer};
+use gpui::{Context, Pixels};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::{Change, StatusUndo, Task};
 
@@ -68,12 +68,13 @@ impl TodoApp {
             height,
         });
         cx.spawn(async move |this, cx| {
-            Timer::after(if leaving {
-                LEAVE_HOLD
-            } else {
-                STATUS_ANIMATION
-            })
-            .await;
+            cx.background_executor()
+                .timer(if leaving {
+                    LEAVE_HOLD
+                } else {
+                    STATUS_ANIMATION
+                })
+                .await;
             if leaving {
                 this.update(cx, |app, cx| {
                     if let Some(motion) = &mut app.motion
@@ -84,7 +85,7 @@ impl TodoApp {
                     }
                 })
                 .ok();
-                Timer::after(LEAVE_ANIMATION).await;
+                cx.background_executor().timer(LEAVE_ANIMATION).await;
             }
             this.update(cx, |app, cx| {
                 if app
@@ -109,7 +110,7 @@ impl TodoApp {
             undo,
         });
         cx.spawn(async move |this, cx| {
-            Timer::after(UNDO_TIMEOUT).await;
+            cx.background_executor().timer(UNDO_TIMEOUT).await;
             this.update(cx, |app, cx| {
                 if app.undo.as_ref().is_some_and(|undo| undo.shown == shown) {
                     app.undo = None;

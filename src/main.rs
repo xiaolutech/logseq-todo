@@ -4,7 +4,7 @@ mod ui;
 use std::{borrow::Cow, path::PathBuf};
 
 use gpui::{
-    App, AppContext, Application, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds,
+    App, AppContext, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
 
@@ -56,14 +56,14 @@ fn main() {
         .or_else(|| std::env::var_os("LOGSEQ_GRAPH"))
         .map(PathBuf::from);
 
-    Application::new()
+    gpui_platform::application()
         .with_assets(Icons)
         .run(move |cx: &mut App| {
             let locale = locale::Locale::load();
             gpui_component::init(cx);
             gpui_component::set_locale(locale.code());
             let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }

@@ -4,7 +4,7 @@ use gpui_component::{
     Disableable, Sizable,
     button::Button,
     date_picker::{DatePicker, DateRangePreset},
-    input::Input,
+    input::Textarea,
     menu::{DropdownMenu, PopupMenuItem},
 };
 use logseq_graph::document::{extract_page_refs, extract_tags};
@@ -80,7 +80,7 @@ impl TodoApp {
                     .child(lang.text("task-text")),
             )
             .child(
-                Input::new(&editor.input)
+                Textarea::new(&editor.input)
                     .appearance(false)
                     .h(px(92.))
                     .text_lg(),

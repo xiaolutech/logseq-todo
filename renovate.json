@@ -1,12 +1,4 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>zhaochunqi/renovate-config"],
-  "packageRules": [
-    {
-      "description": "GPUI's transitive xattr 0.2 dependency still uses libc::ENOATTR",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["libc"],
-      "enabled": false
-    }
-  ]
+  "extends": ["github>zhaochunqi/renovate-config"]
 }

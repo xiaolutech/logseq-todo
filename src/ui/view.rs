@@ -29,7 +29,7 @@ impl TodoApp {
         self.show_completed = false;
         self.selected = None;
         self.list.reset(0);
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 

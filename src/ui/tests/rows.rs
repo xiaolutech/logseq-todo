@@ -2,11 +2,13 @@
 
 use std::collections::HashSet;
 
+use gpui::IntoElement as _;
+
 use super::*;
 
 #[gpui::test]
 fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
-    use gpui::{AppContext as _, ListOffset, point, px, size};
+    use gpui::{ListOffset, point, px, size};
 
     let source = (0..200)
         .map(|index| {
@@ -24,25 +26,22 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
     let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let tasks = store.list(today, false).unwrap();
     cx.update(gpui_component::init);
-    let window = cx.add_empty_window();
-    let view = window.update(|window, cx| {
-        cx.new(|cx| {
-            let mut app = TodoApp::new(Locale::load(), window, cx);
-            app.store = Some(store);
-            app.tasks = tasks;
-            app.today = today;
-            app.show_completed = false;
-            app
-        })
+    let (view, window) = cx.add_window_view(|window, cx| {
+        let mut app = TodoApp::new(Locale::load(), window, cx);
+        app.store = Some(store);
+        app.tasks = tasks;
+        app.today = today;
+        app.show_completed = false;
+        app
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone()
+        view.clone().into_any_element()
     });
     window.update(|_, cx| {
         view.update(cx, |app, cx| app.toggle_completed(cx));
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone()
+        view.clone().into_any_element()
     });
     let ids = window.update(|_, cx| {
         let app = view.read(cx);
@@ -76,7 +75,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
         });
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone()
+        view.clone().into_any_element()
     });
     let heights = window.update(|_, cx| {
         let list = &view.read(cx).list;
@@ -109,7 +108,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
         id
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone()
+        view.clone().into_any_element()
     });
     let heights = window.update(|_, cx| {
         let app = view.read(cx);
@@ -136,7 +135,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
         view.update(cx, |app, cx| app.apply_external(tasks, today, cx));
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone()
+        view.clone().into_any_element()
     });
     let heights = window.update(|_, cx| {
         let list = &view.read(cx).list;

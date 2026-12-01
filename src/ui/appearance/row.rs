@@ -90,7 +90,7 @@ impl TodoApp {
                 el.cursor_pointer()
                     .on_click(cx.listener(move |app, _, window, cx| {
                         cx.stop_propagation();
-                        app.focus.focus(window);
+                        app.focus.focus(window, cx);
                         app.update_graph(Some((index, Change::Complete)), cx);
                     }))
             });
@@ -180,7 +180,7 @@ impl TodoApp {
                 el.cursor_pointer()
                     .hover(move |el| el.bg(rgb(p.hover)))
                     .on_click(cx.listener(move |app, _, window, cx| {
-                        app.focus.focus(window);
+                        app.focus.focus(window, cx);
                         app.update_graph(Some((index, Change::Status(next))), cx);
                     }))
             });
