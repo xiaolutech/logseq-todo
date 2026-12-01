@@ -46,7 +46,7 @@ impl TodoApp {
                     })
                     .child(lang.count("task-count", total)),
             )
-            .when(self.busy, |el| {
+            .when(self.busy(), |el| {
                 el.child(
                     div()
                         .mt_6()
@@ -57,13 +57,13 @@ impl TodoApp {
             })
             .when(
                 self.store.is_some()
-                    && !self.busy
+                    && !self.busy()
                     && total + completed == 0
                     && self.error.is_none(),
                 |el| el.child(self.empty_state(p)),
             )
             .when_some(error, |el, error| el.child(self.error_banner(error, p, cx)))
-            .when(self.store.is_none() && !self.busy, |el| {
+            .when(self.store.is_none() && !self.busy(), |el| {
                 el.child(self.no_graph(p, cx))
             })
     }
@@ -141,7 +141,7 @@ impl TodoApp {
                         ))
                     })
                     .when(
-                        self.external_draft.is_none() && self.store.is_some() && !self.busy,
+                        self.external_draft.is_none() && self.store.is_some() && !self.busy(),
                         |el| {
                             el.child(div().mt_2().child(
                                 button("error-refresh", lang.text("refresh"), p).on_click(

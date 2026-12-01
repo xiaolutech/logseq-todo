@@ -1,11 +1,10 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use async_channel::Receiver;
-use gpui::{Context, Task, Timer};
+use gpui::{Context, Task};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::TodoApp;
@@ -17,6 +16,20 @@ pub(super) struct FileChanges {
 }
 
 impl FileChanges {
+    /// Changes that cover the whole graph, e.g. a manual refresh.
+    pub(super) fn everything() -> Self {
+        Self {
+            full: true,
+            ..Self::default()
+        }
+    }
+
+    /// Folds another batch in; `full` is sticky and the paths union.
+    pub(super) fn merge(&mut self, other: Self) {
+        self.full |= other.full;
+        self.paths.extend(other.paths);
+    }
+
     fn add(&mut self, root: &Path, event: notify::Result<Event>) {
         let Ok(event) = event else {
             self.full = true;
@@ -73,26 +86,15 @@ pub(super) fn listen(root: PathBuf, events: Events, cx: &mut Context<TodoApp>) -
         while let Ok(event) = events.recv().await {
             let mut changes = FileChanges::default();
             changes.add(&root, event);
-            loop {
-                Timer::after(Duration::from_millis(200)).await;
-                while let Ok(event) = events.try_recv() {
-                    changes.add(&root, event);
-                }
-                if !changes.full && changes.paths.is_empty() {
-                    break;
-                }
-                let Ok(handled) = this.update(cx, |app, cx| {
-                    if app.busy {
-                        return false;
-                    }
-                    app.refresh_external(std::mem::take(&mut changes), cx);
-                    true
-                }) else {
-                    return;
-                };
-                if handled {
-                    break;
-                }
+            // Drain the events already queued for the same write; anything that arrives while a
+            // refresh is running is coalesced by the command queue itself.
+            while let Ok(event) = events.try_recv() {
+                changes.add(&root, event);
+            }
+            if (changes.full || !changes.paths.is_empty())
+                && this.update(cx, |app, cx| app.refresh(changes, cx)).is_err()
+            {
+                return;
             }
         }
     })

@@ -1,9 +1,10 @@
 mod activity;
 mod appearance;
+mod command;
 mod watch;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -28,6 +29,7 @@ use logseq_todo::tasks::{Change, StatusUndo, Task, TaskId, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
+use command::Command;
 
 const STATUS_ANIMATION: Duration = Duration::from_millis(200);
 const LEAVE_HOLD: Duration = Duration::from_millis(1500);
@@ -63,7 +65,8 @@ pub struct TodoApp {
     tasks: Vec<Task>,
     view: View,
     today: NaiveDate,
-    busy: bool,
+    pending: VecDeque<Command>,
+    in_flight: bool,
     error: Option<String>,
     editor: Option<Editor>,
     focus: FocusHandle,
@@ -95,7 +98,8 @@ impl TodoApp {
             tasks: Vec::new(),
             view: View::Today,
             today: Local::now().date_naive(),
-            busy: false,
+            pending: VecDeque::new(),
+            in_flight: false,
             error: None,
             editor: None,
             focus,
@@ -117,15 +121,69 @@ impl TodoApp {
         }
     }
 
-    pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
+    /// Whether any work is queued or running; every disabled control and loading line reads this.
+    fn busy(&self) -> bool {
+        self.in_flight || !self.pending.is_empty()
+    }
+
+    /// Queues one command and lets the worker take it if it is idle.
+    ///
+    /// Returns whether the command is queued; one issued for the previous graph while an open is
+    /// pending is discarded.
+    fn enqueue(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        let queued = command::enqueue(&mut self.pending, command);
+        self.pump(cx);
+        cx.notify();
+        queued
+    }
+
+    /// Runs exactly one command at a time against the store.
+    ///
+    /// Each command takes the store and its completion pumps the next, so two commands can never
+    /// touch the store at once and queued work is never dropped.
+    fn pump(&mut self, cx: &mut Context<Self>) {
+        while !self.in_flight {
+            let Some(command) = self.pending.pop_front() else {
+                return;
+            };
+            match command {
+                Command::Open(path) => {
+                    self.in_flight = true;
+                    self.spawn_open(path, cx);
+                }
+                Command::Edit { id, change } => {
+                    let Some(index) = self.task_index(&id) else {
+                        // The task is gone: a refresh removed it, or a title edit rewrote an
+                        // idless task's id.
+                        continue;
+                    };
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    let target = self.tasks[index].clone();
+                    self.in_flight = true;
+                    self.spawn_edit(store, target, change, cx);
+                }
+                Command::Refresh(changes) => {
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    self.in_flight = true;
+                    self.spawn_refresh(store, changes, cx);
+                }
+            }
         }
-        self.busy = true;
+    }
+
+    pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.error = None;
         self.editor = None;
         self.selected = None;
         self.list.reset(0);
+        self.enqueue(Command::Open(path), cx);
+    }
+
+    fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let today = Local::now().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let path = path.canonicalize()?;
@@ -138,7 +196,7 @@ impl TodoApp {
         cx.spawn(async move |this, cx| {
             let result = operation.await;
             this.update(cx, |app, cx| {
-                app.busy = false;
+                app.in_flight = false;
                 match result {
                     Ok((store, tasks, activity, watcher)) => {
                         app.watcher = None;
@@ -169,16 +227,16 @@ impl TodoApp {
                         app.error = Some(app.locale.error("error-open-graph", error));
                     }
                 }
+                app.pump(cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
-        cx.notify();
     }
 
     fn choose_graph(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         let picker = cx.prompt_for_paths(PathPromptOptions {
@@ -206,109 +264,122 @@ impl TodoApp {
         .detach();
     }
 
+    /// Queues an edit of the task at `index`, or a full refresh when no change is given.
     fn update_graph(&mut self, change: Option<(usize, Change)>, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
         let change =
-            change.and_then(|(index, change)| Some((self.tasks.get(index)?.clone(), change)));
-        let Some(mut store) = self.store.take() else {
-            return;
+            change.and_then(|(index, change)| Some((self.tasks.get(index)?.id().clone(), change)));
+        let command = match change {
+            Some((id, change)) => Command::Edit { id, change },
+            None => Command::Refresh(watch::FileChanges::everything()),
         };
-        self.busy = true;
-        self.error = None;
+        // Only an action that is actually queued clears a message the user has not read yet.
+        if self.enqueue(command, cx) {
+            self.error = None;
+        }
+    }
+
+    fn spawn_edit(
+        &mut self,
+        mut store: TaskStore,
+        target: Task,
+        change: Change,
+        cx: &mut Context<Self>,
+    ) {
         let today = Local::now().date_naive();
-        let target = change.as_ref().map(|(task, _)| task.clone());
-        let editing = change.is_some();
+        let before = target.clone();
         let operation = cx.background_executor().spawn(async move {
-            let (edited, error) = match change {
-                Some((task, change)) => match store.edit(&task, change) {
-                    Ok(undo) => (Some((task, undo)), None),
-                    Err(error) => (None, Some(error)),
-                },
-                None => (None, None),
+            let (edited, error) = match store.edit(&target, change) {
+                Ok(undo) => (Some((target, undo)), None),
+                Err(error) => (None, Some(error)),
             };
-            let tasks = store.list(today, !editing || error.is_some());
+            let tasks = store.list(today, error.is_some());
             (store, tasks, edited, error)
         });
         cx.spawn(async move |this, cx| {
             let (store, tasks, edited, edit_error) = operation.await;
             this.update(cx, |app, cx| {
-                app.busy = false;
+                app.in_flight = false;
                 app.store = Some(store);
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
                 match tasks {
-                    Ok(tasks) if !editing => app.apply_external(tasks, today, cx),
                     Ok(tasks) => {
-                        app.today = today;
-                        app.sync_dates = true;
-                        let after = target.as_ref().and_then(|before| {
-                            tasks.iter().find(|task| before.same_position(task))
-                        });
-                        let edited_id = after.map(|task| task.id().clone());
-                        if let Some((before, undo)) = edited
-                            && let Some(after) = after
-                        {
-                            if let Err(error) = app.activity.record(&before, after) {
-                                app.error = Some(app.locale.error("error-record-activity", error));
-                            }
-                            if before.status != after.status {
-                                app.animate_status(before, after, undo, cx);
-                            } else if let Some(undo) = undo {
-                                app.show_undo(after, undo, cx);
-                            }
-                        }
-                        app.tasks = tasks;
-                        // A title edit rewrites an idless task's text, so it gets a new id.
-                        if let Some(editor) = &mut app.editor
-                            && target
-                                .as_ref()
-                                .is_some_and(|before| *before.id() == editor.task)
-                            && let Some(after) = edited_id
-                        {
-                            editor.task = after;
-                        }
-                        if app
-                            .editor
-                            .as_ref()
-                            .is_some_and(|editor| app.task_index(&editor.task).is_none())
-                        {
-                            app.editor = None;
-                        }
-                        if edit_error.is_none()
-                            && let Some(editor) = &app.editor
-                            && editor.close_after_save
-                            && app.task_index(&editor.task).is_some_and(|index| {
-                                editor.input.read(cx).value().trim()
-                                    == app.tasks[index].editable_text()
-                            })
-                        {
-                            app.editor = None;
-                        }
+                        app.apply_edit(tasks, today, &before, edited, edit_error.is_none(), cx);
                     }
-                    Err(error) => {
-                        let refresh = app.locale.error("error-refresh", error);
-                        app.error = Some(match app.error.take() {
-                            Some(edit_error) => format!("{edit_error} {refresh}"),
-                            None => refresh,
-                        });
-                    }
+                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
+                app.pump(cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
-        cx.notify();
     }
 
-    fn refresh_external(&mut self, changes: watch::FileChanges, cx: &mut Context<Self>) {
-        let Some(mut store) = self.store.take() else {
-            return;
-        };
-        self.busy = true;
+    /// Applies one completed edit: activity, animation, undo toast and editor bookkeeping.
+    fn apply_edit(
+        &mut self,
+        tasks: Vec<Task>,
+        today: NaiveDate,
+        target: &Task,
+        edited: Option<(Task, Option<StatusUndo>)>,
+        edit_ok: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.today = today;
+        self.sync_dates = true;
+        let after = tasks.iter().find(|task| target.same_position(task));
+        let edited_id = after.map(|task| task.id().clone());
+        if let Some((before, undo)) = edited
+            && let Some(after) = after
+        {
+            if let Err(error) = self.activity.record(&before, after) {
+                self.error = Some(self.locale.error("error-record-activity", error));
+            }
+            if before.status != after.status {
+                self.animate_status(before, after, undo, cx);
+            } else if let Some(undo) = undo {
+                self.show_undo(after, undo, cx);
+            }
+        }
+        self.tasks = tasks;
+        // A title edit rewrites an idless task's text, so it gets a new id.
+        if let Some(editor) = &mut self.editor
+            && *target.id() == editor.task
+            && let Some(after) = edited_id
+        {
+            editor.task = after;
+        }
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| self.task_index(&editor.task).is_none())
+        {
+            self.editor = None;
+        }
+        if edit_ok
+            && let Some(editor) = &self.editor
+            && editor.close_after_save
+            && self.task_index(&editor.task).is_some_and(|index| {
+                editor.input.read(cx).value().trim() == self.tasks[index].editable_text()
+            })
+        {
+            self.editor = None;
+        }
+    }
+
+    /// Queues a reload after the file watcher reported external changes.
+    fn refresh(&mut self, changes: watch::FileChanges, cx: &mut Context<Self>) {
+        self.enqueue(Command::Refresh(changes), cx);
+    }
+
+    fn spawn_refresh(
+        &mut self,
+        mut store: TaskStore,
+        changes: watch::FileChanges,
+        cx: &mut Context<Self>,
+    ) {
         let today = Local::now().date_naive();
         let operation = cx.background_executor().spawn(async move {
             let tasks = if changes.full {
@@ -321,13 +392,14 @@ impl TodoApp {
         cx.spawn(async move |this, cx| {
             let (store, tasks) = operation.await;
             this.update(cx, |app, cx| {
-                app.busy = false;
+                app.in_flight = false;
                 app.store = Some(store);
                 match tasks {
                     Ok(Some(tasks)) => app.apply_external(tasks, today, cx),
                     Ok(None) => {}
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
+                app.pump(cx);
                 cx.notify();
             })
             .ok();
@@ -462,7 +534,7 @@ impl TodoApp {
     }
 
     fn undo_status(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy() {
             return;
         }
         if let Some(UndoStatus { task, undo, .. }) = self.undo.take()
@@ -480,7 +552,7 @@ impl TodoApp {
         let Some(id) = self.tasks.get(index).map(|task| task.id().clone()) else {
             return;
         };
-        if self.busy || self.editor.as_ref().is_some_and(|editor| editor.task == id) {
+        if self.busy() || self.editor.as_ref().is_some_and(|editor| editor.task == id) {
             return;
         }
         if self.save_editor(cx) {
@@ -520,7 +592,6 @@ impl TodoApp {
             );
             picker
         });
-        self.error = None;
         self.editor = Some(Editor {
             task: id,
             input,
@@ -911,6 +982,85 @@ mod tests {
                 .map(|task| (task.title.clone(), task.id().clone()))
                 .collect()
         })
+    }
+
+    #[gpui::test]
+    fn back_to_back_edits_both_take_effect(cx: &mut gpui::TestAppContext) {
+        use logseq_graph::domain::TaskMarker;
+
+        let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+        let ids = ids_by_title(window, &view);
+        window.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                let alpha = app.task_index(&ids["alpha"]).unwrap();
+                let beta = app.task_index(&ids["beta"]).unwrap();
+                app.update_graph(Some((alpha, Change::Complete)), cx);
+                // The first edit owns the store now; the second used to be dropped on the floor.
+                app.update_graph(Some((beta, Change::Complete)), cx);
+                assert!(app.busy());
+                assert!(app.in_flight);
+                assert_eq!(app.pending.len(), 1);
+            });
+        });
+        window.run_until_parked();
+        let statuses = window.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(!app.in_flight);
+            assert!(app.pending.is_empty());
+            app.tasks
+                .iter()
+                .map(|task| (task.title.clone(), task.status))
+                .collect::<HashMap<_, _>>()
+        });
+        assert_eq!(statuses["alpha"], TaskMarker::Done);
+        assert_eq!(statuses["beta"], TaskMarker::Done);
+        let page = std::fs::read_to_string(graph.path().join("pages/Tasks.md")).unwrap();
+        assert!(
+            page.contains("DONE alpha"),
+            "page did not keep the first edit: {page}"
+        );
+        assert!(
+            page.contains("DONE beta"),
+            "page did not keep the second edit: {page}"
+        );
+    }
+
+    #[gpui::test]
+    fn an_edit_issued_during_a_refresh_still_lands(cx: &mut gpui::TestAppContext) {
+        use logseq_graph::domain::TaskMarker;
+
+        let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+        let ids = ids_by_title(window, &view);
+        window.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                let alpha = app.task_index(&ids["alpha"]).unwrap();
+                // A full reload from disk is in flight; the user's completion must still be queued.
+                app.update_graph(None, cx);
+                app.update_graph(Some((alpha, Change::Complete)), cx);
+                assert!(app.busy());
+                assert!(app.in_flight);
+                assert_eq!(app.pending.len(), 1);
+            });
+        });
+        window.run_until_parked();
+        let (status, error) = window.update(|_, cx| {
+            let app = view.read(cx);
+            let status = app
+                .tasks
+                .iter()
+                .find(|task| task.title == "alpha")
+                .map(|task| task.status);
+            assert!(!app.in_flight);
+            assert!(app.pending.is_empty());
+            (status, app.error.clone())
+        });
+        assert_eq!(status, Some(TaskMarker::Done));
+        assert_eq!(error, None);
+        let page = std::fs::read_to_string(graph.path().join("pages/Tasks.md")).unwrap();
+        assert!(
+            page.contains("DONE alpha"),
+            "page did not keep the edit made during the refresh: {page}"
+        );
     }
 
     #[gpui::test]

@@ -92,7 +92,7 @@ impl TodoApp {
                 div()
                     .text_xs()
                     .text_color(rgb(p.faint))
-                    .child(if self.busy {
+                    .child(if self.busy() {
                         lang.text("saving")
                     } else {
                         lang.text("save-hint")
@@ -114,7 +114,7 @@ impl TodoApp {
                     || format!("{}  ▾", lang.text("no-priority")),
                     |priority| format!("⚑ {}  ▾", priority.as_str()),
                 ))
-                .disabled(self.busy),
+                .disabled(self.busy()),
             cx,
         );
         let next_week =
@@ -170,7 +170,7 @@ impl TodoApp {
                                 DatePicker::new(state)
                                     .placeholder(lang.text("no-date"))
                                     .cleanable(true)
-                                    .disabled(self.busy)
+                                    .disabled(self.busy())
                                     .presets(
                                         presets
                                             .iter()
@@ -227,7 +227,7 @@ impl TodoApp {
     fn status_menu(&self, index: usize, id: &'static str, cx: &Context<Self>) -> impl IntoElement {
         let status = self.tasks[index].status;
         let this = cx.weak_entity();
-        let busy = self.busy;
+        let busy = self.busy();
         Button::new(id)
             .small()
             .outline()

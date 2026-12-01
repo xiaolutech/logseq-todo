@@ -22,7 +22,7 @@ impl TodoApp {
             .motion
             .as_ref()
             .filter(|motion| motion.before.same_position(task));
-        let can_edit = !self.busy && !self.motion.as_ref().is_some_and(|motion| motion.leaving);
+        let can_edit = !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving);
         let selected = self
             .selected
             .as_ref()
