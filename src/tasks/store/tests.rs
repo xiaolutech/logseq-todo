@@ -85,7 +85,7 @@ fn source_link_assigns_one_id_to_the_nested_task() {
     let source = "- Parent\n  - TODO Nested\n    custom:: keep\n    - Child\n- TODO Next\n";
     fs::write(&file, source).unwrap();
     let task = store
-        .list(date(1), false)
+        .list(date(1), true)
         .unwrap()
         .into_iter()
         .find(|task| task.title == "Nested")
@@ -132,7 +132,7 @@ fn source_link_leaves_a_malformed_existing_property_untouched() {
     let (_tmp, mut store, file) = fixture();
     let source = "- TODO Original\n  ID:: not-a-uuid\n";
     fs::write(&file, source).unwrap();
-    let tasks = store.list(date(1), false).unwrap();
+    let tasks = store.list(date(1), true).unwrap();
     assert_eq!(
         store.source_link(&tasks[0]).unwrap(),
         ("logseq://graph/graph?page=Studio".into(), None)
