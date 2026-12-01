@@ -13,10 +13,10 @@ A GPUI desktop task manager for Logseq **Markdown** graphs. (DB graphs are not s
 
 ## Download
 
-On Apple silicon Macs, download the **Logseq Todo macOS** artifact from a successful
-[CI run](https://github.com/xiaolutech/logseq-todo/actions/workflows/ci.yml),
-unzip it, then unzip `Logseq Todo.zip`. Ordinary `main` builds are Developer ID
-signed but not notarized; `v*` tag builds are signed and notarized.
+On Apple silicon Macs, download `Logseq-Todo-vX.Y.Z.zip` from
+[Releases](https://github.com/xiaolutech/logseq-todo/releases), unzip it, then move
+`Logseq Todo.app` to Applications. Releases are Developer ID signed and notarized;
+ordinary `main` CI builds are signed but not notarized.
 
 ## Build from source
 
