@@ -73,7 +73,8 @@ impl RenderOnce for WeekDay {
         let label = self.locale.week_day(day);
         let day_id = day.num_days_from_ce() as u64;
         div()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .when(today, |el| {
