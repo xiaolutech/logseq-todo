@@ -356,6 +356,7 @@ impl TodoApp {
             .collect();
         div()
             .flex()
+            .flex_wrap()
             .min_w_0()
             .items_center()
             .gap(px(6.))
@@ -364,7 +365,15 @@ impl TodoApp {
             .when(
                 self.terminal_view()
                     || matches!(self.view, View::Today | View::Upcoming | View::Someday),
-                |el| el.child(div().truncate().child(self.page_label(task))),
+                |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .max_w_full()
+                            .truncate()
+                            .child(self.page_label(task)),
+                    )
+                },
             )
             .children(
                 planning
@@ -372,10 +381,10 @@ impl TodoApp {
                     .filter_map(|(kind, date)| self.planning_chip(task, kind, date, p)),
             )
             .when(!ancestors.is_empty(), |el| {
-                el.child(div().min_w_0().truncate().child(ancestors))
+                el.child(div().min_w_0().max_w_full().truncate().child(ancestors))
             })
             .when_some(activity_time, |el, time| {
-                el.child(div().flex_shrink_0().child(time))
+                el.child(div().max_w_full().truncate().child(time))
             })
     }
 
