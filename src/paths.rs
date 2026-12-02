@@ -9,11 +9,19 @@ use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
 
 const QUALIFIER: &str = "com";
-const ORGANIZATION: &str = "xiaolutech";
+const ORGANIZATION: &str = "zhaochunqi";
 const APPLICATION: &str = "logseq-todo";
 
-/// The app's directories: `com.xiaolutech.logseq-todo` on macOS.
+/// The app's directories: `com.zhaochunqi.logseq-todo` everywhere.
 pub fn dirs() -> Option<ProjectDirs> {
+    // Windows joins the organization and the application name with a separator and drops the
+    // qualifier, which would spell the identifier as the two directories `zhaochunqi\logseq-todo`.
+    // Handing it the whole name as one path component keeps a single directory on every platform.
+    #[cfg(target_os = "windows")]
+    return ProjectDirs::from_path(PathBuf::from(format!(
+        "{QUALIFIER}.{ORGANIZATION}.{APPLICATION}"
+    )));
+    #[cfg(not(target_os = "windows"))]
     ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)
 }
 
@@ -54,15 +62,22 @@ mod tests {
     use super::*;
 
     /// The identifier users see as a directory name and as the bundle id.
-    #[cfg(target_os = "macos")]
+    ///
+    /// Windows once spelled it as `zhaochunqi\logseq-todo`, two directories over
+    /// `%LOCALAPPDATA%`; every path below must carry the identifier as a single component.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
-    fn uses_the_expected_identifier_on_macos() {
+    fn keeps_the_identifier_as_one_directory() {
+        let identifier = "com.zhaochunqi.logseq-todo";
         let dirs = dirs().unwrap();
-        assert!(
-            dirs.data_local_dir()
-                .ends_with("com.xiaolutech.logseq-todo")
-        );
-        assert!(dirs.cache_dir().ends_with("com.xiaolutech.logseq-todo"));
+        for path in [dirs.cache_dir(), dirs.data_local_dir(), dirs.config_dir()] {
+            assert!(
+                path.components()
+                    .any(|component| component.as_os_str().to_str() == Some(identifier)),
+                "{} does not carry {identifier} as one directory",
+                path.display()
+            );
+        }
     }
 
     #[test]

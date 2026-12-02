@@ -16,7 +16,7 @@ use super::{Release, agent};
 
 const APP: &str = "Logseq Todo.app";
 const BINARY: &str = "Contents/MacOS/logseq-todo";
-const BUNDLE_ID: &str = "com.xiaolutech.logseq-todo";
+const BUNDLE_ID: &str = "com.zhaochunqi.logseq-todo";
 
 #[derive(Debug)]
 pub(crate) struct Installed(PathBuf);
