@@ -32,6 +32,16 @@ per-user installer, `target/release/Logseq-Todo-v<version>-windows-x86_64-setup.
 `windows-latest` and uploads the installer as a workflow artifact, and the Release workflow attaches it
 to the GitHub Release of a `v*` tag; nothing signs it yet.
 
+## The icon
+
+[`icon.svg`](icon.svg) is the one copy of the artwork; `script/make-icons` rasterizes it into the
+two files the bundles read, [`AppIcon.icns`](AppIcon.icns) and [`AppIcon.ico`](AppIcon.ico). Both are
+committed, so a build needs no rasterizer — rerun `script/make-icons` only after editing the SVG
+(it needs `rsvg-convert` and a `python3`). `script/bundle-mac` copies the `.icns` into the app's
+`Contents/Resources`, where the plist's `CFBundleIconFile` names it, and `windows.iss` takes the
+`.ico` for the installer, the shortcuts and the uninstall entry. The Windows executable carries no
+icon of its own, so File Explorer and the taskbar show the generic one.
+
 ## The identifier
 
 `identifier` is the only copy of the bundle id. `script/bundle-mac` writes it into the app's

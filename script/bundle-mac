@@ -36,9 +36,11 @@ build_app() {
   cargo build --release --locked
 
   echo "Assembling $app"
-  mkdir -p "$app/Contents/MacOS"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$out_dir/$binary" "$app/Contents/MacOS/"
   cp packaging/Info.plist "$app/Contents/"
+  # CFBundleIconFile names it without the extension; script/make-icons writes the file.
+  cp packaging/AppIcon.icns "$app/Contents/Resources/"
   /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $identifier" "$app/Contents/Info.plist"
   for key in CFBundleShortVersionString CFBundleVersion; do
     /usr/libexec/PlistBuddy -c "Set :$key $version" "$app/Contents/Info.plist"

@@ -1,5 +1,6 @@
 ; Inno Setup script for the Windows installer. script/bundle-windows compiles it and passes
-; AppVersion and OutputName, so the version is written only in Cargo.toml.
+; AppVersion and OutputName, so the version is written only in Cargo.toml. Paths are relative to
+; this directory, where script/make-icons writes AppIcon.ico.
 
 #define AppName "Logseq Todo"
 #define AppExe "logseq-todo.exe"
@@ -20,7 +21,10 @@ DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\{#AppExe}
+; The exe carries no icon resource of its own, so the shortcut and the uninstall entry take the
+; .ico script/make-icons generates.
+UninstallDisplayIcon={app}\AppIcon.ico
+SetupIconFile=AppIcon.ico
 CloseApplications=yes
 WizardStyle=modern
 Compression=lzma2
@@ -36,10 +40,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "AppIcon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\AppIcon.ico"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\AppIcon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
