@@ -8,6 +8,8 @@ use logseq_todo::{
     tasks::{Tag, TaskId, View},
 };
 
+use crate::ui::events::EventHandler;
+
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum TaskAction {
     Complete,
@@ -49,22 +51,25 @@ impl ViewActions {
         (self.0)(action, window, cx);
     }
 
+    pub(super) fn map<E: Clone + 'static>(
+        &self,
+        map: impl Fn(E) -> ViewAction + 'static,
+    ) -> EventHandler<E> {
+        let actions = self.clone();
+        EventHandler::new(move |action, window, cx| actions.emit(action, window, cx)).map(map)
+    }
+
     pub(super) fn listener<E>(
         &self,
         action: ViewAction,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
-        let actions = self.clone();
-        move |_, window, cx| actions.emit(action.clone(), window, cx)
+        self.map(|action| action).listener(action)
     }
 
     pub(super) fn stopping_listener<E>(
         &self,
         action: ViewAction,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
-        let actions = self.clone();
-        move |_, window, cx| {
-            cx.stop_propagation();
-            actions.emit(action.clone(), window, cx);
-        }
+        self.map(|action| action).stopping_listener(action)
     }
 }
