@@ -12,7 +12,7 @@ directories = "6"
 dunce = "1.0.5"
 fluent-bundle = "0.16"
 gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui-component = "0.10.0"
+gpui-component = "0.12.0"
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit", "runtime_shaders"] }
 hex = "0.4"
 include_dir = "0.7.4"
@@ -36,7 +36,7 @@ tempfile = "=3.27.0"
 fluent-syntax = "=0.12.0"
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
 gpui-base = { version = "0.10.0", features = ["test-support"] }
-gpui-component = { version = "0.10.0", features = ["test-support"] }
+gpui-component = { version = "0.12.0", features = ["test-support"] }
 tempfile = "=3.27.0"
 
 [[test]]
