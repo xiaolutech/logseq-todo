@@ -203,7 +203,14 @@ impl TodoApp {
                         .child(
                             button("undo", lang.text("undo"), p)
                                 .debug_selector(|| "undo-status".into())
-                                .on_click(cx.listener(|app, _, _, cx| app.undo_status(cx))),
+                                .on_click(cx.listener(
+                                    |app, event: &gpui::ClickEvent, window, cx| {
+                                        app.undo_status(cx);
+                                        if event.is_keyboard() && app.undo.is_none() {
+                                            app.focus.focus(window, cx);
+                                        }
+                                    },
+                                )),
                         ),
                 ),
         )

@@ -1,0 +1,93 @@
+use super::*;
+
+fn tab_to_button(window: &mut gpui::VisualTestContext, id: &'static str) {
+    for _ in 0..32 {
+        let focused = window.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &id.into())
+                .expect("button is painted")
+                .focused()
+                == Some(true)
+        });
+        if focused {
+            return;
+        }
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    panic!("button {id:?} was not reachable by keyboard");
+}
+
+#[gpui::test]
+fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
+    cx: &mut gpui::TestAppContext,
+) {
+    for (action, id) in [
+        ("undo", "undo"),
+        ("copy-draft", "copy-draft"),
+        ("refresh", "error-refresh"),
+    ] {
+        let (_tmp, view, window) =
+            open_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
+        if action == "undo" {
+            window.simulate_keystrokes("j x");
+        } else {
+            window.update(|_, cx| {
+                view.update(cx, |app, cx| {
+                    if action == "copy-draft" {
+                        app.external_draft = Some("unsaved draft".to_owned());
+                    } else {
+                        app.error = Some("Refresh failed".to_owned());
+                    }
+                    cx.notify();
+                });
+            });
+        }
+        window.run_until_parked();
+        tab_to_button(window, id);
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(gpui::KeyUpEvent { keystroke });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            assert_eq!(app.tasks[0].status, logseq_graph::domain::TaskMarker::Todo);
+            assert!(app.external_draft.is_none());
+            assert!(app.error.is_none());
+        });
+        window.simulate_keystrokes("/");
+        window.update(|window, cx| {
+            assert!(view.read(cx).search_focused(window, cx), "after {action}");
+        });
+    }
+}
+
+#[gpui::test]
+fn clicking_copy_draft_keeps_the_search_input_focused(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, window) = open_graph(cx, "- TODO Keyboard task\n");
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.external_draft = Some("unsaved draft".to_owned());
+            app.focus_search(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let button = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"copy-draft".into())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(button, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.external_draft.is_none());
+        assert!(app.search_focused(window, cx));
+    });
+}

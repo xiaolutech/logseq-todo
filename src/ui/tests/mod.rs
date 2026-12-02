@@ -1,6 +1,7 @@
 //! App-level tests: the work queue, the editor lifecycle and the rows a view shows.
 
 mod editor;
+mod focus;
 mod notices;
 mod performance;
 mod queue;

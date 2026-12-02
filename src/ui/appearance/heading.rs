@@ -171,9 +171,12 @@ impl TodoApp {
                     .when(self.external_draft.is_some(), |el| {
                         el.child(div().mt_2().child(
                             button("copy-draft", lang.text("copy-draft"), p).on_click(cx.listener(
-                                |app, _, _, cx| {
+                                |app, event: &gpui::ClickEvent, window, cx| {
                                     if let Some(draft) = app.external_draft.take() {
                                         cx.write_to_clipboard(ClipboardItem::new_string(draft));
+                                        if event.is_keyboard() {
+                                            app.focus.focus(window, cx);
+                                        }
                                         cx.notify();
                                     }
                                 },
@@ -185,7 +188,12 @@ impl TodoApp {
                         |el| {
                             el.child(div().mt_2().child(
                                 button("error-refresh", lang.text("refresh"), p).on_click(
-                                    cx.listener(|app, _, _, cx| app.update_graph(None, cx)),
+                                    cx.listener(|app, event: &gpui::ClickEvent, window, cx| {
+                                        app.update_graph(None, cx);
+                                        if event.is_keyboard() && app.error.is_none() {
+                                            app.focus.focus(window, cx);
+                                        }
+                                    }),
                                 ),
                             ))
                         },
