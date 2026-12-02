@@ -1,3 +1,5 @@
+<img src="packaging/icon.svg" width="96" alt="Logseq Todo">
+
 # Logseq Todo
 
 A GPUI desktop task manager for Logseq **Markdown** graphs. (DB graphs are not supported.)
@@ -14,10 +16,15 @@ A GPUI desktop task manager for Logseq **Markdown** graphs. (DB graphs are not s
 
 ## Download
 
-On Apple silicon Macs, download `Logseq-Todo-vX.Y.Z-macos-aarch64.zip` from
-[Releases](https://github.com/xiaolutech/logseq-todo/releases), unzip it, then move
-`Logseq Todo.app` to Applications. Releases are Developer ID signed and notarized;
-ordinary `main` CI builds are signed but not notarized.
+Download from [Releases](https://github.com/xiaolutech/logseq-todo/releases):
+
+| System | File | Install |
+| --- | --- | --- |
+| macOS (Apple silicon) | `Logseq-Todo-vX.Y.Z-macos-aarch64.zip` | Unzip it, then move `Logseq Todo.app` to Applications |
+| Windows (x64) | `Logseq-Todo-vX.Y.Z-windows-x86_64-setup.exe` | Run the installer; it installs for the current user and needs no administrator rights |
+
+macOS releases are Developer ID signed and notarized, while ordinary `main` CI builds are signed but
+not notarized. The Windows installer is not code-signed yet, so SmartScreen warns before it runs.
 
 ## Build from source
 
@@ -29,7 +36,8 @@ mise exec -- cargo run -- /path/to/graph
 Omit the path to reopen the last graph or use the folder picker, or set `LOGSEQ_GRAPH`. On Debian/Ubuntu,
 install `pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev
 libxcb1-dev libwayland-dev libvulkan1` and a Vulkan driver (e.g.
-`mesa-vulkan-drivers`); the Linux picker needs a desktop portal.
+`mesa-vulkan-drivers`); the Linux picker needs a desktop portal. `script/bundle-windows` wraps the
+release binary in the installer, and needs the Inno Setup 6 compiler.
 
 ## Development
 
