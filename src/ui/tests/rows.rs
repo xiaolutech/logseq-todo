@@ -78,6 +78,50 @@ fn calendar_overflow_stays_in_a_dismissible_day_popup(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn calendar_undo_can_be_clicked_over_the_day_popup(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, size};
+    use logseq_graph::domain::TaskMarker;
+
+    let source = (0..8)
+        .map(|index| format!("- TODO Task {index}\n  SCHEDULED: <2026-12-30 Wed>\n"))
+        .collect::<String>();
+    let (_tmp, view, window) = open_graph(cx, &source);
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            app.root = Some(app.store.as_ref().unwrap().root().to_owned())
+        });
+    });
+    window.simulate_resize(size(px(1120.), px(550.)));
+    window.simulate_keystrokes("c");
+    let more = window.debug_bounds("calendar-more-2026-12-30").unwrap();
+    window.simulate_click(more.center(), Modifiers::default());
+    let popup = window.debug_bounds("calendar-day-popup").unwrap();
+    let complete = popup.origin + point(px(20.), px(47.));
+    window.simulate_click(complete, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .tasks
+                .iter()
+                .any(|task| task.status == TaskMarker::Done)
+        );
+    });
+    let undo = window.debug_bounds("undo-status").unwrap().center();
+    assert!(popup.contains(&undo));
+    window.simulate_click(undo, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .tasks
+                .iter()
+                .all(|task| task.status == TaskMarker::Todo)
+        );
+    });
+}
+
+#[gpui::test]
 fn clearing_the_tag_control_keeps_the_search_query(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 

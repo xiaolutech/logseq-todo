@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Div, MouseButton, Render, WeakEntity, Window, div, list, prelude::*, px,
-    rgb,
+    AnyElement, Context, Div, MouseButton, Render, WeakEntity, Window, deferred, div, list,
+    prelude::*, px, rgb,
 };
 use gpui_component::{
     Icon, InteractiveElementExt as _, Sizable,
@@ -183,6 +183,8 @@ impl TodoApp {
                 .justify_center()
                 .child(
                     div()
+                        .id("undo-toast")
+                        .occlude()
                         .flex()
                         .items_center()
                         .gap_3()
@@ -200,6 +202,7 @@ impl TodoApp {
                         }))
                         .child(
                             button("undo", lang.text("undo"), p)
+                                .debug_selector(|| "undo-status".into())
                                 .on_click(cx.listener(|app, _, _, cx| app.undo_status(cx))),
                         ),
                 ),
@@ -341,7 +344,9 @@ impl Render for TodoApp {
                             .h_full()
                             .flex_1()
                             .child(content)
-                            .when_some(self.undo_toast(p, cx), |el, toast| el.child(toast))
+                            .when_some(self.undo_toast(p, cx), |el, toast| {
+                                el.child(deferred(toast).with_priority(2))
+                            })
                             .child(self.theme_toolbar(cx)),
                     )
                     .when_some(self.editor.as_ref(), |el, editor| {
