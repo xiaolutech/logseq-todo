@@ -48,7 +48,7 @@ impl TodoApp {
     }
 
     fn calendar_month_grid(&self, cx: &Context<Self>, p: Palette) -> Div {
-        let weeks = calendar_weeks(self.calendar_date);
+        let weeks = calendar_weeks(self.calendar_anchor);
         let this = cx.weak_entity();
         div()
             .flex_1()
@@ -98,11 +98,11 @@ impl TodoApp {
     fn calendar_toolbar(&self, has_graph: bool, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
         let title = match self.calendar_mode {
-            CalendarMode::Month => lang.month(self.calendar_date),
+            CalendarMode::Month => lang.month(self.calendar_anchor),
             CalendarMode::Week => {
-                let week = calendar_week(self.calendar_date);
+                let week = calendar_week(self.calendar_anchor);
                 let mut days = week.into_iter().flatten();
-                let start = days.next().unwrap_or(self.calendar_date);
+                let start = days.next().unwrap_or(self.calendar_anchor);
                 lang.week_range(start, days.next_back().unwrap_or(start))
             }
         };
@@ -170,7 +170,7 @@ impl TodoApp {
     }
 
     fn period_button(&self, next: bool, cx: &mut Context<Self>) -> Button {
-        let date = self.calendar_mode.step(self.calendar_date, next);
+        let date = self.calendar_mode.step(self.calendar_anchor, next);
         let id = match (self.calendar_mode, next) {
             (CalendarMode::Month, false) => "calendar-previous-month",
             (CalendarMode::Month, true) => "calendar-next-month",
@@ -214,7 +214,7 @@ impl TodoApp {
             .border_t_1()
             .border_l_1()
             .border_color(rgb(p.line))
-            .children(calendar_week(self.calendar_date).map(|day| {
+            .children(calendar_week(self.calendar_anchor).map(|day| {
                 let column = div()
                     .flex_1()
                     .min_w_0()
@@ -315,7 +315,7 @@ impl TodoApp {
         };
         let lang = self.locale;
         let today = day == self.today;
-        let in_month = day.month() == self.calendar_date.month();
+        let in_month = day.month() == self.calendar_anchor.month();
         let visible = if tasks.len() > slots {
             slots.saturating_sub(1)
         } else {
