@@ -3659,7 +3659,7 @@ dependencies = [
 [[package]]
 name = "logseq-graph"
 version = "0.0.1"
-source = "git+https://github.com/xiaolutech/logseq-graph?rev=0ff3f36a5e27e781fbd19a7ab62f91a4a01762c7#0ff3f36a5e27e781fbd19a7ab62f91a4a01762c7"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=b12f4f9223e988b45e82791df91f54fe5d5e4342#b12f4f9223e988b45e82791df91f54fe5d5e4342"
 dependencies = [
  "getrandom 0.4.3",
  "jiff",
