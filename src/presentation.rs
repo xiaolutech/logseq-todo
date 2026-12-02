@@ -6,10 +6,60 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Datelike, Days, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 
 use crate::tasks::{Task, View};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum CalendarMode {
+    Month,
+    Week,
+}
+
+impl CalendarMode {
+    pub fn weeks(self, date: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
+        match self {
+            Self::Month => calendar_weeks(date),
+            Self::Week => vec![calendar_week(date)],
+        }
+    }
+
+    pub fn step(self, date: NaiveDate, next: bool) -> Option<NaiveDate> {
+        match (self, next) {
+            (Self::Month, _) => {
+                let first = date.with_day(1)?;
+                if next {
+                    first.checked_add_months(Months::new(1))
+                } else {
+                    first.checked_sub_months(Months::new(1))
+                }
+            }
+            (Self::Week, true) => calendar_week(date)[6]?.succ_opt(),
+            (Self::Week, false) => calendar_week(date)[0]?.pred_opt(),
+        }
+    }
+
+    pub fn switch_to(self, date: NaiveDate, today: NaiveDate) -> NaiveDate {
+        match self {
+            Self::Week if date.with_day(1) == today.with_day(1) => today,
+            Self::Week => date.with_day(1).expect("first day of month"),
+            Self::Month => calendar_week(date)[0].unwrap_or(NaiveDate::MIN),
+        }
+    }
+}
+
+pub fn calendar_week(date: NaiveDate) -> [Option<NaiveDate>; 7] {
+    let weekday = date.weekday().num_days_from_monday() as usize;
+    std::array::from_fn(|column| {
+        let offset = Days::new(column.abs_diff(weekday) as u64);
+        if column < weekday {
+            date.checked_sub_days(offset)
+        } else {
+            date.checked_add_days(offset)
+        }
+    })
+}
 
 pub fn calendar_weeks(month: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
     let first = month.with_day(1).expect("first day of month");
@@ -193,6 +243,36 @@ mod tests {
         assert_eq!(leap_february[4][2], Some(day(2028, 3, 1)));
         assert_eq!(calendar_weeks(day(2026, 8, 1)).len(), 6);
         assert_eq!(calendar_weeks(day(2027, 2, 1)).len(), 4);
+    }
+
+    #[test]
+    fn calendar_week_steps_across_month_and_year_boundaries() {
+        let date = day(2027, 1, 1);
+        let week = calendar_week(date);
+        assert_eq!(week[0], Some(day(2026, 12, 28)));
+        assert_eq!(week[6], Some(day(2027, 1, 3)));
+        let next = CalendarMode::Week.step(date, true).unwrap();
+        let previous = CalendarMode::Week.step(date, false).unwrap();
+        assert_eq!(calendar_week(next)[0], Some(day(2027, 1, 4)));
+        assert_eq!(calendar_week(previous)[6], Some(day(2026, 12, 27)));
+        assert_eq!(CalendarMode::Week.step(NaiveDate::MAX, true), None);
+        assert_eq!(CalendarMode::Week.step(NaiveDate::MIN, false), None);
+    }
+
+    #[test]
+    fn calendar_switching_uses_today_or_the_first_week_and_returns_to_monday() {
+        let today = day(2026, 12, 22);
+        assert_eq!(CalendarMode::Week.switch_to(day(2026, 12, 1), today), today);
+        let january = CalendarMode::Month.step(today, true).unwrap();
+        assert_eq!(january, day(2027, 1, 1));
+        assert_eq!(
+            CalendarMode::Week.switch_to(january, today),
+            day(2027, 1, 1)
+        );
+        assert_eq!(
+            CalendarMode::Month.switch_to(january, today),
+            day(2026, 12, 28)
+        );
     }
 
     #[test]

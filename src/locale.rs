@@ -127,6 +127,38 @@ impl Locale {
         self.date("date-month", date)
     }
 
+    pub fn week_day(self, date: NaiveDate) -> String {
+        self.date("calendar-week-day", date)
+    }
+
+    pub fn week_range(self, start: NaiveDate, end: NaiveDate) -> String {
+        let mut args = FluentArgs::new();
+        args.set("year", start.year());
+        args.set("endDay", end.day());
+        let (key, start, end) = if start.year() != end.year() {
+            (
+                "calendar-week-years",
+                self.full_date(start),
+                self.full_date(end),
+            )
+        } else if start.month() != end.month() {
+            (
+                "calendar-week-months",
+                self.date("date-short", start),
+                self.date("date-short", end),
+            )
+        } else {
+            (
+                "calendar-week-month",
+                self.date("date-short", start),
+                String::new(),
+            )
+        };
+        args.set("start", start);
+        args.set("end", end);
+        self.format(key, Some(&args))
+    }
+
     pub fn weekday_short(self, weekday: u32) -> String {
         let mut args = FluentArgs::new();
         args.set("weekday", weekday);
@@ -249,6 +281,33 @@ mod tests {
         assert_eq!(ENGLISH.task_date(past, today), "Mar 5, 2025");
         assert_eq!(ENGLISH.task_date(same_year, today), "Dec 19");
         assert_eq!(CHINESE.task_date(today, today), "今天");
+    }
+
+    #[test]
+    fn week_titles_localize_month_and_year_boundaries() {
+        let date = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        assert_eq!(ENGLISH.week_day(date(2026, 12, 7)), "Mon 7");
+        assert_eq!(CHINESE.week_day(date(2026, 12, 7)), "周一 7日");
+        assert_eq!(
+            ENGLISH.week_range(date(2026, 12, 7), date(2026, 12, 13)),
+            "Dec 7 – 13, 2026"
+        );
+        assert_eq!(
+            CHINESE.week_range(date(2026, 12, 7), date(2026, 12, 13)),
+            "2026年12月7日–13日"
+        );
+        assert_eq!(
+            ENGLISH.week_range(date(2026, 11, 30), date(2026, 12, 6)),
+            "Nov 30 – Dec 6, 2026"
+        );
+        assert_eq!(
+            ENGLISH.week_range(date(2026, 12, 28), date(2027, 1, 3)),
+            "Dec 28, 2026 – Jan 3, 2027"
+        );
+        assert_eq!(
+            CHINESE.week_range(date(2026, 12, 28), date(2027, 1, 3)),
+            "2026年12月28日–2027年1月3日"
+        );
     }
 
     #[test]

@@ -20,7 +20,7 @@ use gpui::{
     Window, px,
 };
 use gpui_component::{Theme, ThemeMode};
-use logseq_todo::presentation::{Group, STATUS_ORDER, work_status};
+use logseq_todo::presentation::{CalendarMode, Group, STATUS_ORDER, work_status};
 use logseq_todo::tasks::{Change, Task, TaskId, TaskStore, View};
 
 use crate::locale::Locale;
@@ -42,7 +42,8 @@ pub struct TodoApp {
     view: View,
     filters: Filters,
     today: NaiveDate,
-    calendar_month: NaiveDate,
+    calendar_mode: CalendarMode,
+    calendar_date: NaiveDate,
     calendar_popup: Option<NaiveDate>,
     clock: Box<dyn Fn() -> DateTime<Local>>,
     _day_timer: gpui::Task<()>,
@@ -96,7 +97,8 @@ impl TodoApp {
             view: View::Today,
             filters: Filters::new(locale, window, cx),
             today,
-            calendar_month: today,
+            calendar_mode: CalendarMode::Month,
+            calendar_date: today,
             calendar_popup: None,
             clock: Box::new(clock),
             _day_timer,

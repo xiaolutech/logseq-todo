@@ -7,7 +7,7 @@ use gpui::{Context, ListOffset, Window, px};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
     presentation::{
-        Group, calendar_shows, calendar_weeks, completed_in_view, populated_statuses, task_group,
+        CalendarMode, Group, calendar_shows, completed_in_view, populated_statuses, task_group,
         terminal_view,
     },
     tasks::{Tag, Task, View},
@@ -29,7 +29,9 @@ impl TodoApp {
 
     pub(super) fn view_tags(&self) -> Vec<Tag> {
         let calendar_range = if self.view == View::Calendar {
-            let mut dates = calendar_weeks(self.calendar_month)
+            let mut dates = self
+                .calendar_mode
+                .weeks(self.calendar_date)
                 .into_iter()
                 .flatten()
                 .flatten();
@@ -60,7 +62,7 @@ impl TodoApp {
 
     pub(super) fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         if view == View::Calendar && self.view != view {
-            self.calendar_month = self.today;
+            self.calendar_date = self.today;
         }
         self.view = view;
         self.calendar_popup = None;
@@ -72,10 +74,17 @@ impl TodoApp {
         cx.notify();
     }
 
-    pub(super) fn show_calendar_month(&mut self, day: NaiveDate, cx: &mut Context<Self>) {
-        self.calendar_month = day;
+    pub(super) fn show_calendar_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+        self.calendar_date = date;
         self.calendar_popup = None;
         cx.notify();
+    }
+
+    pub(super) fn switch_calendar_mode(&mut self, mode: CalendarMode, cx: &mut Context<Self>) {
+        if mode != self.calendar_mode {
+            self.calendar_mode = mode;
+            self.show_calendar_date(mode.switch_to(self.calendar_date, self.today), cx);
+        }
     }
 
     pub(super) fn toggle_completed(&mut self, cx: &mut Context<Self>) {

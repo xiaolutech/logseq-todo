@@ -48,6 +48,61 @@ fn calendar_tags_include_visible_days_from_adjoining_months(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn calendar_week_filters_tags_to_its_columns_and_remembers_the_mode(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+    use logseq_todo::presentation::CalendarMode;
+
+    let (_tmp, view, window) = open_graph(
+        cx,
+        concat!(
+            "- TODO Before #before\n  SCHEDULED: <2026-11-29 Sun>\n",
+            "- TODO Monday #monday\n  SCHEDULED: <2026-11-30 Mon>\n",
+            "- TODO Sunday #sunday\n  DEADLINE: <2026-12-06 Sun>\n",
+            "- TODO After #after\n  SCHEDULED: <2026-12-07 Mon>\n",
+        ),
+    );
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            app.root = Some(app.store.as_ref().unwrap().root().to_owned())
+        });
+    });
+    window.simulate_resize(size(px(1120.), px(550.)));
+    window.simulate_keystrokes("c");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_calendar_mode(CalendarMode::Week, cx)
+        });
+        let tags = view.read(cx).view_tags();
+        assert_eq!(
+            tags.iter().map(|tag| tag.key.as_str()).collect::<Vec<_>>(),
+            ["monday", "sunday"],
+        );
+    });
+    assert!(
+        window
+            .debug_bounds("calendar-week-day-2026-11-30")
+            .is_some()
+    );
+    assert!(
+        window
+            .debug_bounds("calendar-week-day-2026-12-06")
+            .is_some()
+    );
+    assert!(
+        window
+            .debug_bounds("calendar-week-day-2026-12-07")
+            .is_none()
+    );
+
+    window.simulate_keystrokes("1 c");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.calendar_mode == CalendarMode::Week);
+        assert_eq!(app.view, View::Calendar);
+    });
+}
+
+#[gpui::test]
 fn calendar_overflow_stays_in_a_dismissible_day_popup(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 

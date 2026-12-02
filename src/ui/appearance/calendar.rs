@@ -1,16 +1,18 @@
-use chrono::{Datelike, Months, NaiveDate};
+use std::collections::BTreeMap;
+
+use chrono::{Datelike, NaiveDate};
 use gpui::{
     AvailableSpace, Context, Div, FontWeight, Pixels, Stateful, anchored, canvas, deferred, div,
     prelude::*, px, rgb, size,
 };
 use gpui_component::{
-    Disableable, Icon, Sizable,
-    button::{Button, ButtonVariants},
+    Disableable, Icon, Selectable, Sizable,
+    button::{Button, ButtonGroup, ButtonVariants},
     tooltip::Tooltip,
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{
-    presentation::{calendar_buckets, calendar_weeks},
+    presentation::{CalendarMode, calendar_buckets, calendar_week, calendar_weeks},
     tasks::Change,
 };
 
@@ -25,10 +27,7 @@ const CELL_HEADER: f32 = 34.;
 
 impl TodoApp {
     pub(super) fn calendar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let first = self.calendar_month.with_day(1).expect("first day of month");
         let has_graph = self.root.is_some();
-        let weeks = calendar_weeks(first);
-        let this = cx.weak_entity();
         div()
             .size_full()
             .flex()
@@ -37,52 +36,76 @@ impl TodoApp {
             .px_4()
             .pt(if MACOS_TITLEBAR { px(8.) } else { px(12.) })
             .pb_4()
-            .child(self.calendar_toolbar(first, has_graph, cx))
+            .child(self.calendar_toolbar(has_graph, p, cx))
             .children(self.update_notice(p, cx))
             .child(self.heading_notices(0, 0, p, cx))
             .when(has_graph, |el| {
-                el.child(div().flex().children((1..=7).map(|day| {
-                    div()
-                        .flex_1()
-                        .text_center()
-                        .text_xs()
-                        .text_color(rgb(p.muted))
-                        .child(self.locale.weekday_short(day))
-                })))
-                .child(
-                    canvas(
-                        move |bounds, window, cx| {
-                            let height = bounds.size.height / weeks.len() as f32;
-                            let mut grid = this
-                                .update(cx, |app, cx| {
-                                    app.calendar_grid(weeks, height, p, cx).into_any_element()
-                                })
-                                .ok()?;
-                            grid.prepaint_as_root(
-                                bounds.origin,
-                                size(
-                                    AvailableSpace::Definite(bounds.size.width),
-                                    AvailableSpace::Definite(bounds.size.height),
-                                ),
-                                window,
-                                cx,
-                            );
-                            Some(grid)
-                        },
-                        |_, grid, window, cx| {
-                            if let Some(mut grid) = grid {
-                                grid.paint(window, cx);
-                            }
-                        },
-                    )
-                    .flex_1()
-                    .min_h_0(),
-                )
+                el.child(match self.calendar_mode {
+                    CalendarMode::Month => self.calendar_month_grid(cx, p),
+                    CalendarMode::Week => self.calendar_week_columns(cx, p),
+                })
             })
     }
 
-    fn calendar_toolbar(&self, first: NaiveDate, has_graph: bool, cx: &mut Context<Self>) -> Div {
+    fn calendar_month_grid(&self, cx: &Context<Self>, p: Palette) -> Div {
+        let weeks = calendar_weeks(self.calendar_date);
+        let this = cx.weak_entity();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().flex().children((1..=7).map(|day| {
+                div()
+                    .flex_1()
+                    .text_center()
+                    .text_xs()
+                    .text_color(rgb(p.muted))
+                    .child(self.locale.weekday_short(day))
+            })))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let height = bounds.size.height / weeks.len() as f32;
+                        let mut grid = this
+                            .update(cx, |app, cx| {
+                                app.calendar_grid(weeks, height, p, cx).into_any_element()
+                            })
+                            .ok()?;
+                        grid.prepaint_as_root(
+                            bounds.origin,
+                            size(
+                                AvailableSpace::Definite(bounds.size.width),
+                                AvailableSpace::Definite(bounds.size.height),
+                            ),
+                            window,
+                            cx,
+                        );
+                        Some(grid)
+                    },
+                    |_, grid, window, cx| {
+                        if let Some(mut grid) = grid {
+                            grid.paint(window, cx);
+                        }
+                    },
+                )
+                .flex_1()
+                .min_h_0(),
+            )
+    }
+
+    fn calendar_toolbar(&self, has_graph: bool, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
+        let title = match self.calendar_mode {
+            CalendarMode::Month => lang.month(self.calendar_date),
+            CalendarMode::Week => {
+                let week = calendar_week(self.calendar_date);
+                let mut days = week.into_iter().flatten();
+                let start = days.next().unwrap_or(self.calendar_date);
+                lang.week_range(start, days.next_back().unwrap_or(start))
+            }
+        };
         div()
             .pr(px(56.))
             .flex()
@@ -101,17 +124,38 @@ impl TodoApp {
                             .outline()
                             .label(lang.text("today"))
                             .on_click(
-                                cx.listener(|app, _, _, cx| app.show_calendar_month(app.today, cx)),
+                                cx.listener(|app, _, _, cx| app.show_calendar_date(app.today, cx)),
                             ),
                     )
-                    .child(self.month_button(first.checked_sub_months(Months::new(1)), false, cx))
-                    .child(self.month_button(first.checked_add_months(Months::new(1)), true, cx)),
+                    .child(self.period_button(false, cx))
+                    .child(self.period_button(true, cx)),
             )
             .child(
                 div()
                     .text_size(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(lang.month(first)),
+                    .child(title),
+            )
+            .child(
+                ButtonGroup::new("calendar-mode")
+                    .small()
+                    .outline()
+                    .child(
+                        Button::new("calendar-month")
+                            .label(lang.text("calendar-month"))
+                            .selected(self.calendar_mode == CalendarMode::Month)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.switch_calendar_mode(CalendarMode::Month, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("calendar-week")
+                            .label(lang.text("calendar-week"))
+                            .selected(self.calendar_mode == CalendarMode::Week)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.switch_calendar_mode(CalendarMode::Week, cx);
+                            })),
+                    ),
             )
             .when(has_graph, |el| {
                 el.child(
@@ -120,16 +164,23 @@ impl TodoApp {
                         .min_w(px(168.))
                         .max_w(px(320.))
                         .ml_auto()
-                        .child(self.filter_controls(true, Palette::new(self.dark), cx)),
+                        .child(self.filter_controls(true, p, cx)),
                 )
             })
     }
 
-    fn month_button(&self, month: Option<NaiveDate>, next: bool, cx: &mut Context<Self>) -> Button {
-        let (id, icon) = if next {
-            ("calendar-next-month", "icons/chevron-right.svg")
+    fn period_button(&self, next: bool, cx: &mut Context<Self>) -> Button {
+        let date = self.calendar_mode.step(self.calendar_date, next);
+        let id = match (self.calendar_mode, next) {
+            (CalendarMode::Month, false) => "calendar-previous-month",
+            (CalendarMode::Month, true) => "calendar-next-month",
+            (CalendarMode::Week, false) => "calendar-previous-week",
+            (CalendarMode::Week, true) => "calendar-next-week",
+        };
+        let icon = if next {
+            "icons/chevron-right.svg"
         } else {
-            ("calendar-previous-month", "icons/chevron-left.svg")
+            "icons/chevron-left.svg"
         };
         Button::new(id)
             .small()
@@ -137,11 +188,83 @@ impl TodoApp {
             .icon(Icon::empty().path(icon))
             .accessibility_label(self.locale.text(id))
             .tooltip(self.locale.text(id))
-            .disabled(month.is_none())
+            .disabled(date.is_none())
             .on_click(cx.listener(move |app, _, _, cx| {
-                if let Some(month) = month {
-                    app.show_calendar_month(month, cx);
+                if let Some(date) = date {
+                    app.show_calendar_date(date, cx);
                 }
+            }))
+    }
+
+    fn calendar_tasks(&self) -> BTreeMap<NaiveDate, Vec<(usize, PlanningKind)>> {
+        calendar_buckets(
+            self.tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, task)| self.filters.matches(task)),
+        )
+    }
+
+    fn calendar_week_columns(&self, cx: &mut Context<Self>, p: Palette) -> Div {
+        let tasks = self.calendar_tasks();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .border_t_1()
+            .border_l_1()
+            .border_color(rgb(p.line))
+            .children(calendar_week(self.calendar_date).map(|day| {
+                let column = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.panel));
+                let Some(day) = day else { return column };
+                let today = day == self.today;
+                column
+                    .child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .h(px(36.))
+                            .flex_shrink_0()
+                            .border_b_1()
+                            .border_color(rgb(p.line))
+                            .text_xs()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_full()
+                                    .text_color(rgb(p.muted))
+                                    .when(today, |el| {
+                                        el.bg(rgb(p.blue)).text_color(rgb(p.button_ink))
+                                    })
+                                    .child(self.locale.week_day(day)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("calendar-week-day", day.num_days_from_ce() as u64))
+                            .debug_selector(move || format!("calendar-week-day-{day}"))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p_1()
+                            .children(
+                                tasks
+                                    .get(&day)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|&(index, kind)| self.calendar_chip(index, kind, p, cx)),
+                            ),
+                    )
             }))
     }
 
@@ -152,12 +275,7 @@ impl TodoApp {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let days = calendar_buckets(
-            self.tasks
-                .iter()
-                .enumerate()
-                .filter(|(_, task)| self.filters.matches(task)),
-        );
+        let days = self.calendar_tasks();
         let slots = ((f32::from(row_height) - CELL_HEADER) / (CHIP_HEIGHT + CHIP_GAP))
             .floor()
             .max(0.) as usize;
@@ -197,7 +315,7 @@ impl TodoApp {
         };
         let lang = self.locale;
         let today = day == self.today;
-        let in_month = day.month() == self.calendar_month.month();
+        let in_month = day.month() == self.calendar_date.month();
         let visible = if tasks.len() > slots {
             slots.saturating_sub(1)
         } else {
