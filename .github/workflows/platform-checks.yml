@@ -1,0 +1,42 @@
+name: Platform checks
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: &platform_paths
+      - '.github/workflows/**'
+      - 'packaging/**'
+      - 'script/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'justfile'
+      - 'mise.toml'
+      - 'src/**/macos*/**'
+      - 'src/**/macos*'
+      - 'src/**/windows*/**'
+      - 'src/**/windows*'
+      - 'src/main.rs'
+      - 'src/paths.rs'
+      - 'src/ui/appearance.rs'
+      - 'src/ui/appearance/chrome.rs'
+      - 'src/ui/updates.rs'
+      - 'src/update.rs'
+      - 'tests/macos*'
+      - 'tests/windows*'
+  pull_request:
+    paths: *platform_paths
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    uses: ./.github/workflows/ci.yml
+    with:
+      runner: ${{ matrix.os }}
