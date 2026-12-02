@@ -10,6 +10,7 @@ use gpui_component::{
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::View;
 
+use super::super::day::to_civil;
 use super::super::{Group, TodoApp};
 use super::{Entry, MACOS_TITLEBAR, TITLEBAR_HEIGHT};
 use crate::ui::theme::Palette;
@@ -38,7 +39,7 @@ impl TodoApp {
                 .iter()
                 .zip([PlanningKind::Scheduled, PlanningKind::Deadline])
             {
-                let day = Date::Single(task.date(kind));
+                let day = Date::Single(task.date(kind).map(to_civil));
                 picker.update(cx, |picker, cx| {
                     if picker.date() != day {
                         picker.set_date(day, window, cx);

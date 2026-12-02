@@ -10,6 +10,7 @@ use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{Change, TaskId};
 
 use super::TodoApp;
+use super::day::{from_civil, to_civil};
 
 pub(super) struct Editor {
     pub(super) task: TaskId,
@@ -55,13 +56,13 @@ impl TodoApp {
             let day = self.tasks[index].date(kind);
             let picker = cx.new(|cx| {
                 let mut picker = DatePickerState::new(window, cx).date_format("%Y-%m-%d");
-                picker.set_date(Date::Single(day), window, cx);
+                picker.set_date(Date::Single(day.map(to_civil)), window, cx);
                 picker
             });
             subscriptions.push(
                 cx.subscribe_in(&picker, window, move |app, _, event, _, cx| {
                     if let DatePickerEvent::Change(DateTime::Single(day)) = event
-                        && let day = day.map(|day| day.date())
+                        && let day = day.map(|day| from_civil(day.date()))
                         && let Some(editor) = &app.editor
                         && let Some(index) = app.task_index(&editor.task)
                         && app.tasks[index].date(kind) != day
