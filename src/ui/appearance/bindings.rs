@@ -1,0 +1,170 @@
+use std::{collections::BTreeSet, sync::Arc};
+
+use gpui::{AnyElement, Context, Div, div, prelude::*};
+use logseq_todo::{presentation::calendar_buckets, tasks::View};
+
+use super::super::{Editor, TodoApp};
+use super::calendar::{CalendarContent, CalendarItem, CalendarView};
+use super::details::TaskDetailsView;
+use super::filter_bar::FilterBar;
+use super::row::{ItemMotion, TaskItemView};
+use super::sidebar::SidebarView;
+use super::theme::Palette;
+
+impl TodoApp {
+    pub(super) fn task_row(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let task = &self.tasks[index];
+        TaskItemView {
+            index,
+            task: task.clone(),
+            motion: self
+                .motion
+                .as_ref()
+                .filter(|motion| motion.before.same_position(task))
+                .map(|motion| ItemMotion {
+                    before: motion.before.status,
+                    collapsing: motion.collapsing,
+                    height: motion.height,
+                }),
+            editable: !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving),
+            selected: self.selected.as_ref() == Some(task.id()),
+            compact: self.compact,
+            locale: self.locale,
+            today: self.today,
+            show_page: self.terminal_view()
+                || matches!(self.view, View::Today | View::Upcoming | View::Someday),
+            highlight_due_soon: self.view == View::Today,
+            activity_time: self
+                .terminal_view()
+                .then(|| self.activity.time(task))
+                .flatten(),
+            palette: p,
+            actions: self.view_actions(cx),
+        }
+        .into_any_element()
+    }
+
+    pub(super) fn details(
+        &self,
+        editor: &Editor,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(index) = self.task_index(&editor.task) else {
+            return div().id("task-details-missing").into_any_element();
+        };
+        TaskDetailsView {
+            task: self.tasks[index].clone(),
+            input: editor.input.clone(),
+            dates: editor.dates.clone(),
+            locale: self.locale,
+            today: self.today,
+            busy: self.busy(),
+            error: self.error.clone(),
+            palette: p,
+            actions: self.view_actions(cx),
+        }
+        .into_any_element()
+    }
+
+    pub(super) fn filter_controls(
+        &self,
+        compact: bool,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> FilterBar {
+        FilterBar {
+            input: self.filters.input.clone(),
+            selected: self.filters.tag.clone(),
+            tags: self.view_tags(),
+            compact,
+            locale: self.locale,
+            palette: p,
+            actions: self.view_actions(cx),
+        }
+    }
+
+    pub(super) fn sidebar_frame(p: Palette) -> Div {
+        SidebarView::frame(p)
+    }
+
+    pub(super) fn sidebar(&self, p: Palette, cx: &mut Context<Self>) -> SidebarView {
+        SidebarView {
+            locale: self.locale,
+            view: self.view,
+            graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
+            planning: View::PLANNING
+                .into_iter()
+                .map(|view| (view, self.view_count(view)))
+                .collect(),
+            statuses: self.status_views(),
+            show_shortcuts: self.show_shortcuts,
+            palette: p,
+            settings: self.settings(cx).into_any_element(),
+            actions: self.view_actions(cx),
+        }
+    }
+
+    pub(super) fn calendar(&self, p: Palette, cx: &mut Context<Self>) -> CalendarView {
+        let has_graph = self.root.is_some() || self.opening.is_some();
+        let visible_days: BTreeSet<_> = self
+            .calendar_mode
+            .weeks(self.calendar_anchor)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        let tasks = calendar_buckets(
+            self.tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, task)| self.filters.matches(task)),
+        )
+        .into_iter()
+        .filter(|(day, _)| visible_days.contains(day))
+        .map(|(day, entries)| {
+            (
+                day,
+                entries
+                    .into_iter()
+                    .map(|(index, kind)| {
+                        let task = &self.tasks[index];
+                        (
+                            CalendarItem {
+                                index,
+                                id: task.id().clone(),
+                                title: task.title.clone(),
+                                untitled: task.title_text().is_empty(),
+                                status: task.status,
+                            },
+                            kind,
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+        let mut notices = Vec::new();
+        if let Some(notice) = self.update_notice(p, cx) {
+            notices.push(notice.into_any_element());
+        }
+        notices.push(self.heading_notices(0, 0, p, cx).into_any_element());
+        CalendarView {
+            content: CalendarContent {
+                locale: self.locale,
+                today: self.today,
+                calendar_anchor: self.calendar_anchor,
+                calendar_mode: self.calendar_mode,
+                calendar_popup: self.calendar_popup,
+                has_graph,
+                busy: self.busy(),
+                selected: self.editor.as_ref().map(|editor| editor.task.clone()),
+                tasks: Arc::new(tasks),
+                palette: p,
+                actions: self.view_actions(cx),
+            },
+            filter: has_graph.then(|| self.filter_controls(true, p, cx)),
+            notices,
+        }
+    }
+}

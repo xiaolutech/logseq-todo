@@ -1,30 +1,45 @@
-use chrono::{Datelike, Days};
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, relative, rgb};
+use chrono::{Datelike, Days, NaiveDate};
+use gpui::{
+    App, Div, Entity, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, relative,
+    rgb,
+};
 use gpui_component::{
     Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
-    date_picker::{DatePicker, DateRangePreset},
-    input::Textarea,
-    menu::{DropdownMenu, PopupMenuItem},
+    date_picker::{DatePicker, DatePickerState, DateRangePreset},
+    input::{Textarea, TextareaState},
 };
 use logseq_graph::document::{extract_page_refs, extract_tags};
-use logseq_graph::domain::Priority;
-use logseq_todo::tasks::{Change, Task, status_group};
+use logseq_todo::tasks::Task;
 
-use super::super::{Editor, STATUS_ORDER, TodoApp};
+use super::actions::{ViewAction, ViewActions};
 use super::theme::Palette;
 use super::widgets::{button, glyph};
+use super::{page_label, task_controls};
+use crate::locale::Locale;
 
-impl TodoApp {
-    pub(super) fn details(
-        &self,
-        editor: &Editor,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let Some(index) = self.task_index(&editor.task) else {
-            return div().id("task-details-missing");
-        };
+#[derive(IntoElement)]
+pub(super) struct TaskDetailsView {
+    pub task: Task,
+    pub input: Entity<TextareaState>,
+    pub dates: [Entity<DatePickerState>; 2],
+    pub locale: Locale,
+    pub today: NaiveDate,
+    pub busy: bool,
+    pub error: Option<String>,
+    pub palette: Palette,
+    pub actions: ViewActions,
+}
+
+impl RenderOnce for TaskDetailsView {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.render_view()
+    }
+}
+
+impl TaskDetailsView {
+    fn render_view(&self) -> gpui::Stateful<Div> {
+        let p = self.palette;
         div()
             .id("task-details")
             .w(relative(0.40))
@@ -39,13 +54,13 @@ impl TodoApp {
             .flex()
             .flex_col()
             .gap_6()
-            .child(self.details_header(p, cx))
-            .child(self.details_text(editor, p))
-            .child(self.details_schedule(editor, p, cx))
-            .child(self.details_source(&self.tasks[index], p, cx))
+            .child(self.details_header(p))
+            .child(self.details_text(p))
+            .child(self.details_schedule(p))
+            .child(self.details_source(&self.task, p))
     }
 
-    fn details_header(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn details_header(&self, p: Palette) -> Div {
         let lang = self.locale;
         div()
             .flex()
@@ -68,11 +83,11 @@ impl TodoApp {
                     .icon(Icon::empty().path("icons/close.svg"))
                     .accessibility_label(lang.text("close-details"))
                     .tooltip(lang.text("close-details"))
-                    .on_click(cx.listener(|app, _, window, cx| app.close_editor(window, cx))),
+                    .on_click(self.actions.listener(ViewAction::CloseDetails)),
             )
     }
 
-    fn details_text(&self, editor: &Editor, p: Palette) -> Div {
+    fn details_text(&self, p: Palette) -> Div {
         let lang = self.locale;
         div()
             .flex()
@@ -85,7 +100,7 @@ impl TodoApp {
                     .child(lang.text("task-text")),
             )
             .child(
-                Textarea::new(&editor.input)
+                Textarea::new(&self.input)
                     .appearance(false)
                     .h(px(112.))
                     .p_3()
@@ -102,7 +117,7 @@ impl TodoApp {
                 div()
                     .text_xs()
                     .text_color(rgb(p.faint))
-                    .child(if self.busy() {
+                    .child(if self.busy {
                         lang.text("saving")
                     } else {
                         lang.text("save-hint")
@@ -110,22 +125,20 @@ impl TodoApp {
             )
     }
 
-    fn details_schedule(&self, editor: &Editor, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn details_schedule(&self, p: Palette) -> Div {
         let lang = self.locale;
-        let Some(idx) = self.task_index(&editor.task) else {
-            return div();
-        };
-        let priority_menu = self.priority_menu(
-            idx,
+        let priority_menu = task_controls::priority_menu(
+            &self.task,
             Button::new("detail-priority")
                 .small()
                 .outline()
-                .label(self.tasks[idx].priority().map_or_else(
+                .label(self.task.priority().map_or_else(
                     || format!("{}  ▾", lang.text("no-priority")),
                     |priority| format!("⚑ {}  ▾", priority.as_str()),
                 ))
-                .disabled(self.busy()),
-            cx,
+                .disabled(self.busy),
+            self.locale,
+            &self.actions,
         );
         let next_week =
             self.today + Days::new(7 - u64::from(self.today.weekday().num_days_from_monday()));
@@ -154,16 +167,21 @@ impl TodoApp {
                 div()
                     .flex()
                     .gap_5()
-                    .child(option(lang.text("status")).child(self.status_menu(
-                        idx,
-                        "detail-status",
-                        cx,
-                    )))
+                    .child(
+                        option(lang.text("status")).child(task_controls::status_menu(
+                            &self.task,
+                            Button::new("detail-status")
+                                .small()
+                                .outline()
+                                .label(format!("{}  ▾", self.task.status.as_str()))
+                                .disabled(self.busy),
+                            &self.actions,
+                        )),
+                    )
                     .child(option(lang.text("priority")).child(priority_menu)),
             )
             .children(
-                editor
-                    .dates
+                self.dates
                     .iter()
                     .zip([
                         (lang.text("scheduled"), "icons/calendar.svg"),
@@ -189,7 +207,7 @@ impl TodoApp {
                                     .w_full()
                                     .placeholder(lang.text("no-date"))
                                     .cleanable(true)
-                                    .disabled(self.busy())
+                                    .disabled(self.busy)
                                     .presets(
                                         presets
                                             .iter()
@@ -203,9 +221,9 @@ impl TodoApp {
             )
     }
 
-    fn details_source(&self, task: &Task, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn details_source(&self, task: &Task, p: Palette) -> Div {
         let lang = self.locale;
-        let breadcrumb = std::iter::once(self.page_label(task))
+        let breadcrumb = std::iter::once(page_label(task, self.locale))
             .chain(task.ancestors().iter().cloned())
             .collect::<Vec<_>>()
             .join(" › ");
@@ -244,88 +262,10 @@ impl TodoApp {
                 button("open-in-logseq", lang.text("open-in-logseq"), p)
                     .mt_2()
                     .self_start()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(editor) = app.editor.as_ref() {
-                            app.jump_to_source(editor.task.clone(), cx);
-                        }
-                    })),
-            )
-    }
-
-    fn status_menu(&self, index: usize, id: &'static str, cx: &Context<Self>) -> impl IntoElement {
-        let status = self.tasks[index].status;
-        let target = (self.graph_generation, self.tasks[index].id().clone());
-        let this = cx.weak_entity();
-        let busy = self.busy();
-        Button::new(id)
-            .small()
-            .outline()
-            .label(format!("{}  ▾", status.as_str()))
-            .disabled(busy)
-            .dropdown_menu(move |menu, _, _| {
-                STATUS_ORDER.into_iter().fold(menu, |menu, marker| {
-                    let this = this.clone();
-                    menu.item(Self::task_menu_item(
-                        marker.as_str().to_owned(),
-                        status_group(status) == marker,
-                        this,
-                        target.clone(),
-                        move || Change::Status(marker),
-                    ))
-                })
-            })
-    }
-
-    pub(super) fn priority_menu(
-        &self,
-        index: usize,
-        trigger: Button,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let priority = self.tasks[index].priority();
-        let target = (self.graph_generation, self.tasks[index].id().clone());
-        let this = cx.weak_entity();
-        let none = self.locale.text("no-priority");
-        trigger.dropdown_menu(move |menu, _, _| {
-            [
-                None,
-                Some(Priority::A),
-                Some(Priority::B),
-                Some(Priority::C),
-            ]
-            .into_iter()
-            .fold(menu, |menu, choice| {
-                let this = this.clone();
-                menu.item(Self::task_menu_item(
-                    choice.map_or_else(
-                        || none.to_owned(),
-                        |priority| format!("⚑ {}", priority.as_str()),
+                    .on_click(
+                        self.actions
+                            .listener(ViewAction::OpenSource(task.id().clone())),
                     ),
-                    choice == priority,
-                    this,
-                    target.clone(),
-                    move || Change::Priority(choice),
-                ))
-            })
-        })
-    }
-
-    pub(in crate::ui) fn task_menu_item(
-        label: String,
-        checked: bool,
-        this: gpui::WeakEntity<Self>,
-        (generation, id): (u64, logseq_todo::tasks::TaskId),
-        change: impl Fn() -> Change + 'static,
-    ) -> PopupMenuItem {
-        PopupMenuItem::new(label)
-            .checked(checked)
-            .on_click(move |_, _, cx| {
-                this.update(cx, |app, cx| {
-                    if generation == app.graph_generation {
-                        app.queue_edit(id.clone(), change(), cx);
-                    }
-                })
-                .ok();
-            })
+            )
     }
 }

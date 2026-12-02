@@ -302,9 +302,9 @@ impl Render for TodoApp {
         let p = Palette::new(self.dark);
         let content = if self.view == View::Calendar {
             self.entries.clear();
-            self.calendar(p, cx)
+            self.calendar(p, cx).into_any_element()
         } else {
-            self.task_list(p, cx)
+            self.task_list(p, cx).into_any_element()
         };
         div()
             .id("logseq-todo")

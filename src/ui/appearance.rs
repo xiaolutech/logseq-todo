@@ -1,11 +1,15 @@
+pub(in crate::ui) mod actions;
+mod bindings;
 mod calendar;
 mod chrome;
 mod details;
+mod filter_bar;
 mod heading;
 mod highlight;
 mod list;
 mod row;
 mod sidebar;
+pub(in crate::ui) mod task_controls;
 mod theme;
 mod widgets;
 
@@ -13,6 +17,11 @@ use super::Group;
 
 const MACOS_TITLEBAR: bool = cfg!(target_os = "macos");
 const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
+
+fn page_label(task: &logseq_todo::tasks::Task, locale: crate::locale::Locale) -> String {
+    task.journal_date()
+        .map_or_else(|| task.page().to_owned(), |date| locale.journal(date))
+}
 
 pub(super) fn apply_theme(dark: bool, window: &mut gpui::Window, cx: &mut gpui::App) {
     use gpui::{px, rgb};
