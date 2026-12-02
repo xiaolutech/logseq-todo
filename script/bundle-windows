@@ -15,6 +15,11 @@ iscc=${ISCC:-"C:/Program Files (x86)/Inno Setup 6/ISCC.exe"}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 # Only x64 is built; the installer refuses other architectures to match.
 name="Logseq-Todo-v$version-windows-x86_64-setup"
+host=$(rustc -vV | sed -n 's/^host: //p')
+if [[ $host != x86_64-pc-windows-msvc ]]; then
+    echo "bundle-windows packages x86_64 only; this toolchain builds for $host" >&2
+    exit 1
+fi
 
 echo "Building logseq-todo $version"
 cargo build --release --locked
