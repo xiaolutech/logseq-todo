@@ -3,8 +3,10 @@
 mod activity;
 mod appearance;
 mod command;
+mod components;
 mod day;
 mod editor;
+mod events;
 mod filter;
 mod motion;
 mod session;
