@@ -11,7 +11,7 @@
 # APPLE_NOTARY_KEY_ID, APPLE_NOTARY_KEY_P8 (base64 .p8) and the optional APPLE_NOTARY_ISSUER_ID.
 # NOTARIZE=true without the key fails the build: a release must not ship un-notarized.
 #
-# Output: target/release/Logseq Todo.app and target/release/Logseq-Todo-v<version>.zip
+# Output: target/release/Logseq Todo.app and target/release/Logseq-Todo-v<version>-macos-<arch>.zip
 #
 # The version comes from Cargo.toml and the bundle id from packaging/identifier, so the plist is
 # stamped at assembly time and neither value is written twice.
@@ -27,6 +27,10 @@ binary=logseq-todo
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 # The one copy of the bundle id, which the app's paths and the updater also read.
 identifier=$(cat packaging/identifier)
+arch=$(uname -m)
+if [[ $arch == arm64 ]]; then
+  arch=aarch64
+fi
 build_app() {
   echo "Building $binary $version"
   cargo build --release --locked
@@ -119,7 +123,7 @@ notarize_app() {
 }
 
 archive_app() {
-  zip="$out_dir/Logseq-Todo-v$version.zip"
+  zip="$out_dir/Logseq-Todo-v$version-macos-$arch.zip"
   ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
   echo "Built $zip"
 }

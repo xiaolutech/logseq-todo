@@ -52,8 +52,8 @@ jobs:
       - run: script/bundle-mac archive
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Logseq Todo macOS
-          path: target/release/Logseq-Todo-v*.zip
+          name: Logseq-Todo-macos-aarch64
+          path: target/release/Logseq-Todo-v*-macos-aarch64.zip
           if-no-files-found: error
 
   publish-release:
@@ -66,13 +66,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: Logseq Todo macOS
+          name: Logseq-Todo-macos-aarch64
       - name: Create release with notarized zip
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          zip="Logseq-Todo-$RELEASE_TAG.zip"
+          zip="Logseq-Todo-$RELEASE_TAG-macos-aarch64.zip"
           test -f "$zip"
           gh release create "$RELEASE_TAG" "$zip" --verify-tag --title "Logseq Todo $RELEASE_TAG" --generate-notes

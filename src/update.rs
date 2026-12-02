@@ -52,9 +52,14 @@ impl Release {
         }
     }
 
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     fn archive(&self) -> Option<(String, [u8; 32])> {
-        let name = format!("Logseq-Todo-{}.zip", self.tag);
+        self.archive_for(std::env::consts::ARCH)
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    fn archive_for(&self, arch: &str) -> Option<(String, [u8; 32])> {
+        let name = format!("Logseq-Todo-{}-macos-{arch}.zip", self.tag);
         let asset = self.assets.iter().find(|asset| asset.name == name)?;
         let mut hash = [0; 32];
         hex::decode_to_slice(asset.digest.as_deref()?.strip_prefix("sha256:")?, &mut hash).ok()?;
@@ -152,7 +157,10 @@ mod tests {
             "draft": draft,
             "prerelease": prerelease,
             "assets": [{
-                "name": format!("Logseq-Todo-{tag}.zip"),
+                "name": format!("Logseq-Todo-{tag}-windows-x86_64-setup.exe"),
+                "digest": format!("sha256:{}", "cd".repeat(32))
+            }, {
+                "name": format!("Logseq-Todo-{tag}-macos-aarch64.zip"),
                 "digest": format!("sha256:{}", "ab".repeat(32))
             }]
         })
@@ -189,12 +197,13 @@ mod tests {
         assert_eq!(release.version, Version::new(0, 1, 10));
         assert_eq!(release.page(), format!("{REPO}/releases/tag/v0.1.10"));
         assert_eq!(
-            release.archive(),
+            release.archive_for("aarch64"),
             Some((
-                format!("{REPO}/releases/download/v0.1.10/Logseq-Todo-v0.1.10.zip"),
+                format!("{REPO}/releases/download/v0.1.10/Logseq-Todo-v0.1.10-macos-aarch64.zip"),
                 [0xab; 32]
             ))
         );
+        assert!(release.archive_for("x86_64").is_none());
     }
 
     #[test]
@@ -203,14 +212,22 @@ mod tests {
         let mut data = metadata("v0.1.3", false, false);
         for (name, digest) in [
             ("other.zip", json!(format!("sha256:{}", "ab".repeat(32)))),
-            ("Logseq-Todo-v0.1.3.zip", json!(null)),
-            ("Logseq-Todo-v0.1.3.zip", json!("sha256:xyz")),
+            (
+                "Logseq-Todo-v0.1.3.zip",
+                json!(format!("sha256:{}", "ab".repeat(32))),
+            ),
+            (
+                "Logseq-Todo-v0.1.3-macos-x86_64.zip",
+                json!(format!("sha256:{}", "ab".repeat(32))),
+            ),
+            ("Logseq-Todo-v0.1.3-macos-aarch64.zip", json!(null)),
+            ("Logseq-Todo-v0.1.3-macos-aarch64.zip", json!("sha256:xyz")),
         ] {
-            data["assets"][0] = json!({ "name": name, "digest": digest });
+            data["assets"] = json!([{ "name": name, "digest": digest }]);
             let release = newer_release(data.to_string().as_bytes(), &current)
                 .unwrap()
                 .unwrap();
-            assert!(release.archive().is_none());
+            assert!(release.archive_for("aarch64").is_none());
         }
     }
 

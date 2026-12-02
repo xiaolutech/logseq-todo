@@ -6,7 +6,7 @@ script/bundle-mac
 
 builds the release binary, wraps it in `Logseq Todo.app` (stamped with the crate version from
 `Cargo.toml` and the bundle id from `identifier`), signs it and zips it to
-`target/release/Logseq-Todo-v<version>.zip`. Everything below is driven by environment variables,
+`target/release/Logseq-Todo-v<version>-macos-<arch>.zip`. Everything below is driven by environment variables,
 so the same script runs locally and in the
 [Release macOS workflow](../.github/workflows/release-macos.yml), which feeds it the repository
 secrets only in the signing and notarizing steps and uploads the zip as the workflow artifact. The
