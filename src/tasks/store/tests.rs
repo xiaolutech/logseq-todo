@@ -189,6 +189,10 @@ fn previews_nested_bullets_without_repeating_nested_tasks() {
         "    CLOCK: [2026-12-01 Tue 10:00:00]\n",
         "    :END:\n",
         "    After the drawer\n",
+        "  - :build.notes:\n",
+        "    :status: archived\n",
+        "    :END:\n",
+        "    Confirm the venue\n",
     );
     fs::write(&file, source).unwrap();
     let tasks = store.list(date(1), true).unwrap();
@@ -212,6 +216,7 @@ fn previews_nested_bullets_without_repeating_nested_tasks() {
             ("12:: Draft", 1),
             (":warning: Confirm the venue", 1),
             ("After the drawer", 1),
+            ("Confirm the venue", 1),
         ]
     );
     // A nested task has a row of its own, so its parent does not repeat it; its own bullets still

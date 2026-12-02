@@ -263,7 +263,8 @@ impl Task {
 ///
 /// A block's text can hold property lines and drawers, which describe the bullet rather than say
 /// anything, so the first other line with content is the one worth showing. Logseq Graph decides
-/// which lines are properties; a drawer is a `:NAME:` line closed by a later `:END:`.
+/// which lines are properties; a drawer is a `:NAME:` line, its name free of colons and whitespace
+/// as in Logseq's grammar, closed by a later `:END:`.
 pub(super) fn preview_text(text: &str) -> Option<String> {
     let facts = editable_facts(text);
     let content = facts.blocks().first()?.editable_text();
@@ -287,10 +288,7 @@ fn is_drawer_open(line: &str) -> bool {
     line.strip_prefix(':')
         .and_then(|rest| rest.strip_suffix(':'))
         .is_some_and(|name| {
-            !name.is_empty()
-                && name
-                    .chars()
-                    .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
+            !name.is_empty() && !name.contains(|ch: char| ch == ':' || ch.is_whitespace())
         })
 }
 
