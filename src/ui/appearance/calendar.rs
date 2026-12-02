@@ -23,7 +23,7 @@ use super::widgets::glyph;
 
 const CHIP_HEIGHT: f32 = 20.;
 const CHIP_GAP: f32 = 2.;
-const CELL_HEADER: f32 = 34.;
+const CELL_HEADER: f32 = 38.;
 
 impl TodoApp {
     pub(super) fn calendar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -32,10 +32,9 @@ impl TodoApp {
             .size_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .px_4()
-            .pt(if MACOS_TITLEBAR { px(8.) } else { px(12.) })
-            .pb_4()
+            .px_6()
+            .pt(if MACOS_TITLEBAR { px(20.) } else { px(44.) })
+            .pb_6()
             .child(self.calendar_toolbar(has_graph, p, cx))
             .children(self.update_notice(p, cx))
             .child(self.heading_notices(0, 0, p, cx))
@@ -55,12 +54,13 @@ impl TodoApp {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
             .child(div().flex().children((1..=7).map(|day| {
                 div()
                     .flex_1()
+                    .py_3()
                     .text_center()
-                    .text_xs()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(p.muted))
                     .child(self.locale.weekday_short(day))
             })))
@@ -108,11 +108,20 @@ impl TodoApp {
         };
         div()
             .pr(px(56.))
+            .pb_5()
+            .border_b_1()
+            .border_color(rgb(p.line))
             .flex()
             .flex_wrap()
             .flex_shrink_0()
             .items_center()
             .gap_3()
+            .child(
+                div()
+                    .text_size(px(30.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
             .child(
                 div()
                     .flex()
@@ -129,12 +138,6 @@ impl TodoApp {
                     )
                     .child(self.period_button(false, cx))
                     .child(self.period_button(true, cx)),
-            )
-            .child(
-                div()
-                    .text_size(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
             )
             .child(
                 ButtonGroup::new("calendar-mode")
@@ -210,6 +213,7 @@ impl TodoApp {
         div()
             .flex_1()
             .min_h_0()
+            .mt_3()
             .flex()
             .border_t_1()
             .border_l_1()
@@ -223,30 +227,49 @@ impl TodoApp {
                     .border_r_1()
                     .border_b_1()
                     .border_color(rgb(p.line))
-                    .bg(rgb(p.panel));
+                    .bg(rgb(p.canvas));
                 let Some(day) = day else { return column };
                 let today = day == self.today;
+                let label = self.locale.week_day(day);
                 column
+                    .when(today, |el| {
+                        el.bg(rgb(mixed_color(p.canvas, p.blue_tint, 0.3)))
+                    })
                     .child(
                         div()
+                            .id(("calendar-week-heading", day.num_days_from_ce() as u64))
                             .flex()
+                            .flex_col()
+                            .gap(px(4.))
                             .justify_center()
                             .items_center()
-                            .h(px(36.))
+                            .h(px(58.))
                             .flex_shrink_0()
                             .border_b_1()
                             .border_color(rgb(p.line))
-                            .text_xs()
+                            .bg(rgb(p.panel))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(label.clone()).build(window, cx)
+                            })
+                            .child(
+                                div().text_size(px(11.)).text_color(rgb(p.muted)).child(
+                                    self.locale
+                                        .weekday_short(day.weekday().number_from_monday()),
+                                ),
+                            )
                             .child(
                                 div()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_full()
-                                    .text_color(rgb(p.muted))
+                                    .size(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(6.))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .when(today, |el| {
                                         el.bg(rgb(p.blue)).text_color(rgb(p.button_ink))
                                     })
-                                    .child(self.locale.week_day(day)),
+                                    .child(day.day().to_string()),
                             ),
                     )
                     .child(
@@ -256,7 +279,7 @@ impl TodoApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .p_1()
+                            .p(px(6.))
                             .children(
                                 tasks
                                     .get(&day)
@@ -328,9 +351,12 @@ impl TodoApp {
                 .debug_selector(move || format!("calendar-day-{day}"))
                 .relative()
                 .size_full()
-                .px_1()
-                .pt_1()
-                .bg(rgb(if in_month { p.panel } else { p.canvas }))
+                .px(px(6.))
+                .pt(px(6.))
+                .bg(rgb(if in_month { p.canvas } else { p.panel }))
+                .when(today, |el| {
+                    el.bg(rgb(mixed_color(p.canvas, p.blue_tint, 0.3)))
+                })
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.calendar_popup = Some(day);
@@ -340,12 +366,12 @@ impl TodoApp {
                 .child(
                     div()
                         .mb_1()
-                        .size(px(22.))
-                        .rounded_full()
+                        .size(px(24.))
+                        .rounded(px(6.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_xs()
+                        .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .when(today, |el| el.bg(rgb(p.blue)).text_color(rgb(p.button_ink)))
                         .when(!today && !in_month, |el| el.text_color(rgb(p.faint)))
@@ -409,18 +435,21 @@ impl TodoApp {
             }))
             .on_click(|_, _, cx| cx.stop_propagation())
             .w(px(265.))
-            .rounded_md()
+            .rounded(px(8.))
             .shadow_lg()
             .border_1()
             .border_color(rgb(p.line))
-            .bg(rgb(p.panel))
-            .p_2()
+            .bg(rgb(p.canvas))
+            .p_3()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .mb_1()
+                    .pb_2()
+                    .mb_2()
+                    .border_b_1()
+                    .border_color(rgb(p.line))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -524,6 +553,7 @@ impl TodoApp {
             .child(
                 div()
                     .id("calendar-complete")
+                    .debug_selector(move || format!("calendar-complete-{index}"))
                     .size(px(13.))
                     .rounded_full()
                     .flex_shrink_0()

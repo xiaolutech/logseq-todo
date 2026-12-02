@@ -157,7 +157,7 @@ fn calendar_overflow_stays_in_a_dismissible_day_popup(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn calendar_undo_can_be_clicked_over_the_day_popup(cx: &mut gpui::TestAppContext) {
-    use gpui::{Modifiers, point, size};
+    use gpui::{Modifiers, size};
     use logseq_graph::domain::TaskMarker;
 
     let source = (0..8)
@@ -174,7 +174,7 @@ fn calendar_undo_can_be_clicked_over_the_day_popup(cx: &mut gpui::TestAppContext
     let more = window.debug_bounds("calendar-more-2026-12-30").unwrap();
     window.simulate_click(more.center(), Modifiers::default());
     let popup = window.debug_bounds("calendar-day-popup").unwrap();
-    let complete = popup.origin + point(px(20.), px(47.));
+    let complete = window.debug_bounds("calendar-complete-7").unwrap().center();
     window.simulate_click(complete, Modifiers::default());
     window.run_until_parked();
     window.update(|_, cx| {
