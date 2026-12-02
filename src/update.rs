@@ -7,7 +7,7 @@ use serde::Deserialize;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{Installed, install, installed_bundle};
+pub(crate) use macos::{Installed, install};
 
 const REPO: &str = "https://github.com/xiaolutech/logseq-todo";
 const LATEST: &str = "https://api.github.com/repos/xiaolutech/logseq-todo/releases/latest";
@@ -44,7 +44,7 @@ impl Release {
     pub(crate) fn can_install(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            self.archive().is_some() && installed_bundle().is_ok()
+            self.archive().is_some() && macos::can_stage_update()
         }
         #[cfg(not(target_os = "macos"))]
         {
