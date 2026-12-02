@@ -14,6 +14,55 @@ use super::Group;
 const MACOS_TITLEBAR: bool = cfg!(target_os = "macos");
 const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
 
+pub(super) fn apply_theme(dark: bool, window: &mut gpui::Window, cx: &mut gpui::App) {
+    use gpui::{px, rgb};
+    use gpui_component::{Theme, ThemeMode};
+    use theme::{Palette, mixed_color};
+
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        Some(window),
+        cx,
+    );
+    let p = Palette::new(dark);
+    Theme::update(cx, |theme| {
+        theme.radius = px(6.);
+        let colors = &mut theme.colors;
+        colors.background = rgb(p.canvas).into();
+        colors.foreground = rgb(p.ink).into();
+        colors.border = rgb(p.line).into();
+        colors.input = rgb(p.line).into();
+        colors.muted = rgb(p.panel).into();
+        colors.muted_foreground = rgb(p.muted).into();
+        colors.accent = rgb(p.selected).into();
+        colors.accent_foreground = rgb(p.blue_ink).into();
+        colors.primary = rgb(p.blue).into();
+        colors.primary_foreground = rgb(p.button_ink).into();
+        colors.primary_hover = rgb(mixed_color(p.blue, p.ink, 0.12)).into();
+        colors.primary_active = rgb(mixed_color(p.blue, p.ink, 0.22)).into();
+        colors.button_primary = colors.primary;
+        colors.button_primary_foreground = colors.primary_foreground;
+        colors.button_primary_hover = colors.primary_hover;
+        colors.button_primary_active = colors.primary_active;
+        colors.button = rgb(p.canvas).into();
+        colors.button_foreground = rgb(p.ink).into();
+        colors.button_hover = rgb(p.hover).into();
+        colors.button_active = rgb(p.selected).into();
+        colors.popover = rgb(p.canvas).into();
+        colors.popover_foreground = rgb(p.ink).into();
+        colors.list = rgb(p.canvas).into();
+        colors.list_hover = rgb(p.hover).into();
+        colors.list_active = rgb(p.selected).into();
+        colors.ring = rgb(p.blue).into();
+        colors.selection = rgb(p.selected).into();
+        colors.link = rgb(p.link).into();
+    });
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Entry {
     Section {

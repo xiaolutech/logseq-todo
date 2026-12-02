@@ -19,7 +19,6 @@ use gpui::{
     Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, PathPromptOptions,
     Window, px,
 };
-use gpui_component::{Theme, ThemeMode};
 use logseq_todo::presentation::{CalendarMode, Group, STATUS_ORDER, work_status};
 use logseq_todo::tasks::{Change, Task, TaskId, TaskStore, View};
 
@@ -58,6 +57,7 @@ pub struct TodoApp {
     selected: Option<TaskId>,
     dark: bool,
     compact: bool,
+    show_shortcuts: bool,
     activity: Activity,
     sync_dates: bool,
     motion: Option<StatusMotion>,
@@ -83,6 +83,7 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        appearance::apply_theme(false, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let (_day_timer, _day_activation) = day::observe(window, cx);
@@ -113,6 +114,7 @@ impl TodoApp {
             selected: None,
             dark: false,
             compact: false,
+            show_shortcuts: false,
             activity: Activity::default(),
             sync_dates: false,
             motion: None,
@@ -192,12 +194,7 @@ impl TodoApp {
 
     pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dark = !self.dark;
-        let mode = if self.dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        };
-        Theme::change(mode, Some(window), cx);
+        appearance::apply_theme(self.dark, window, cx);
         cx.notify();
     }
 

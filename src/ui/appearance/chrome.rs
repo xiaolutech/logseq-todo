@@ -33,12 +33,12 @@ impl TodoApp {
         };
         div()
             .id(view.label())
-            .h(px(30.))
+            .h(px(36.))
             .flex()
             .items_center()
             .gap(px(10.))
             .px(px(10.))
-            .mb(px(2.))
+            .mb(px(3.))
             .rounded(px(6.))
             .when(selected, |el| {
                 el.bg(rgb(p.rail_selected))
@@ -61,7 +61,8 @@ impl TodoApp {
                     .items_center()
                     .justify_center()
                     .child(match icon {
-                        Some(path) => glyph(path, 16., tone).into_any_element(),
+                        Some(path) => glyph(path, 16., if selected { p.blue } else { tone })
+                            .into_any_element(),
                         None => div()
                             .size(px(8.))
                             .rounded_full()
@@ -80,8 +81,12 @@ impl TodoApp {
             .when(view != View::Calendar, |el| {
                 el.child(
                     div()
-                        .text_xs()
-                        .text_color(rgb(p.muted))
+                        .min_w(px(22.))
+                        .text_center()
+                        .rounded(px(5.))
+                        .when(selected, |el| el.bg(rgb(p.canvas)))
+                        .text_size(px(11.))
+                        .text_color(rgb(if selected { p.blue_ink } else { p.muted }))
                         .child(count.to_string()),
                 )
             })
@@ -98,7 +103,8 @@ impl TodoApp {
         Button::new("settings")
             .small()
             .ghost()
-            .label("⚙")
+            .icon(gpui_component::Icon::empty().path("icons/settings.svg"))
+            .accessibility_label(lang.text("settings"))
             .tooltip(lang.text("settings"))
             .dropdown_menu(move |menu, window, cx| {
                 let theme_app = this.clone();
@@ -295,10 +301,10 @@ impl TodoApp {
         gap: bool,
         p: Palette,
     ) -> Div {
-        let tone = if section == Group::Overdue {
-            p.red
-        } else {
-            p.muted
+        let tone = match section {
+            Group::Overdue => p.red,
+            Group::Working => p.blue,
+            _ => p.muted,
         };
         let (label, icon) = match section {
             Group::Working => (self.locale.text("working-group"), "icons/pin.svg"),
@@ -310,7 +316,7 @@ impl TodoApp {
         };
         div()
             .when(gap, |el| el.pt(px(if self.compact { 20. } else { 32. })))
-            .pb_2()
+            .pb_3()
             .px_3()
             .border_b_1()
             .border_color(rgb(p.line))
@@ -318,10 +324,15 @@ impl TodoApp {
             .items_center()
             .gap_2()
             .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(tone))
             .child(glyph(icon, 14., tone))
-            .child(label)
-            .child(div().text_color(rgb(p.faint)).child(count.to_string()))
+            .child(div().flex_1().child(label))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(p.faint))
+                    .child(count.to_string()),
+            )
     }
 }
