@@ -232,7 +232,7 @@ impl TodoApp {
             return;
         }
         match key.key.as_str() {
-            "/" if self.store.is_some() => self.focus_search(window, cx),
+            "/" if self.graph_open() => self.focus_search(window, cx),
             "escape" if self.clear_filter(window, cx) => {}
             "t" => self.toggle_theme(window, cx),
             "d" => self.toggle_density(cx),

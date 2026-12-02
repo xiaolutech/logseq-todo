@@ -82,6 +82,7 @@ fn large_graph_pipeline(cx: &mut gpui::TestAppContext) {
         cx.new(|cx| {
             let mut app = TodoApp::with_clock(Locale::load(), move || now, window, cx);
             app.store = Some(store);
+            app.root = Some(root.clone());
             app.tasks = tasks;
             app
         })

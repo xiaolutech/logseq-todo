@@ -1,6 +1,7 @@
 //! App-level tests: the work queue, the editor lifecycle and the rows a view shows.
 
 mod editor;
+mod notices;
 mod performance;
 mod queue;
 mod rollover;
@@ -29,7 +30,12 @@ fn graph(source: &str) -> (tempfile::TempDir, TaskStore) {
 
 /// The page [`graph`] wrote, for tests that read or rewrite it.
 fn page_path(tmp: &tempfile::TempDir) -> std::path::PathBuf {
-    tmp.path().join("graph/pages/Tasks.md")
+    graph_root(tmp).join("pages/Tasks.md")
+}
+
+/// The root of the graph [`graph`] wrote.
+fn graph_root(tmp: &tempfile::TempDir) -> std::path::PathBuf {
+    tmp.path().join("graph")
 }
 
 /// Every task in the shared test page carries a durable id, so its identity survives reorders.
@@ -75,10 +81,12 @@ fn open_graph<'a>(
 
     let (tmp, mut store) = graph(source);
     let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
+    let root = graph_root(&tmp);
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
         let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
         app.store = Some(store);
+        app.root = Some(root);
         app.tasks = tasks;
         app
     });

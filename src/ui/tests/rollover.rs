@@ -20,6 +20,7 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
         "- TODO enters upcoming\n  SCHEDULED: <2026-07-29 Wed>\n",
     ));
     let tasks = store.list(before.date_naive(), false).unwrap();
+    let root = graph_root(&_graph);
     cx.update(gpui_component::init);
     let executor = cx.executor().clone();
     let window = cx.add_empty_window();
@@ -27,6 +28,7 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
         cx.new(|cx| {
             let mut app = TodoApp::with_clock(Locale::load(), move || clock.get(), window, cx);
             app.store = Some(store);
+            app.root = Some(root);
             app.tasks = tasks;
             app
         })

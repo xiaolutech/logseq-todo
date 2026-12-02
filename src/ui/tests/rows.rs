@@ -359,10 +359,12 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
         .collect::<String>();
     let (_tmp, mut store) = graph(&source);
     let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
+    let root = graph_root(&_tmp);
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
         let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
         app.store = Some(store);
+        app.root = Some(root);
         app.tasks = tasks;
         app.show_completed = false;
         app

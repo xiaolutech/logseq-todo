@@ -40,7 +40,7 @@ impl TodoApp {
                     })
                     .child(lang.count("task-count", total)),
             )
-            .when(self.store.is_some(), |el| {
+            .when(self.graph_open(), |el| {
                 el.child(self.filter_controls(false, p, cx))
             })
     }
@@ -53,7 +53,7 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let lang = self.locale;
-        let calendar_with_graph = self.view == View::Calendar && self.root.is_some();
+        let calendar_with_graph = self.view == View::Calendar && self.graph_open();
         let error = self
             .external_draft
             .as_ref()
@@ -64,9 +64,12 @@ impl TodoApp {
             .flex()
             .flex_col()
             .gap_1()
-            .when(self.busy() && self.store.is_some(), |el| {
+            // The store leaves the app while a command runs on it, so a graph that is open stays
+            // open through its edits: only a first read is worth a full block.
+            .when(self.busy() && self.graph_open(), |el| {
                 el.child(
                     div()
+                        .debug_selector(|| "graph-loading".into())
                         .mt_6()
                         .text_sm()
                         .text_color(rgb(p.muted))
@@ -74,11 +77,11 @@ impl TodoApp {
                 )
             })
             .when(
-                self.store.is_none() && self.busy() && !calendar_with_graph,
+                self.busy() && !self.graph_open() && !calendar_with_graph,
                 |el| el.child(self.opening_graph(p)),
             )
             .when(
-                self.store.is_some()
+                self.graph_open()
                     && self.view != View::Calendar
                     && !self.busy()
                     && total + completed == 0
@@ -86,7 +89,7 @@ impl TodoApp {
                 |el| el.child(self.empty_state(p)),
             )
             .when_some(error, |el, error| el.child(self.error_banner(error, p, cx)))
-            .when(self.store.is_none() && !self.busy(), |el| {
+            .when(!self.graph_open() && !self.busy(), |el| {
                 el.child(self.no_graph(p, cx))
             })
     }
@@ -235,7 +238,7 @@ impl TodoApp {
                         ))
                     })
                     .when(
-                        self.external_draft.is_none() && self.store.is_some() && !self.busy(),
+                        self.external_draft.is_none() && self.graph_open() && !self.busy(),
                         |el| {
                             el.child(div().mt_2().child(
                                 button("error-refresh", lang.text("refresh"), p).on_click(
@@ -248,10 +251,12 @@ impl TodoApp {
     }
 
     /// The first read of a graph the app has not opened before: the page is already the app's,
-    /// and the rows arrive when the background pass finishes.
+    /// and the rows arrive when the background pass finishes. An edit on a graph that is already
+    /// open is not this: it keeps its rows and shows the loading line instead.
     fn opening_graph(&self, p: Palette) -> Div {
         let lang = self.locale;
         div()
+            .debug_selector(|| "opening-graph".into())
             .py(px(80.))
             .flex()
             .flex_col()
@@ -286,6 +291,7 @@ impl TodoApp {
     fn no_graph(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
         div()
+            .debug_selector(|| "no-graph".into())
             .py(px(80.))
             .flex()
             .flex_col()
