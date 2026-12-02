@@ -140,6 +140,7 @@ impl TodoApp {
                     ("e", lang.text("shortcut-edit")),
                     ("o", lang.text("open-in-logseq")),
                     ("1–0", lang.text("shortcut-view")),
+                    ("c", lang.view(View::Calendar)),
                     ("/", lang.text("shortcut-search")),
                     ("Esc", lang.text("shortcut-clear-filters")),
                     ("t / d", lang.text("shortcut-appearance")),

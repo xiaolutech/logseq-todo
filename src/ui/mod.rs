@@ -226,6 +226,7 @@ impl TodoApp {
             "escape" if self.clear_filter(window, cx) => {}
             "t" => self.toggle_theme(window, cx),
             "d" => self.toggle_density(cx),
+            "c" => self.switch_view(View::Calendar, window, cx),
             key @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0") => {
                 let digit = key.as_bytes()[0] - b'0';
                 let index = if digit == 0 {
@@ -235,7 +236,6 @@ impl TodoApp {
                 };
                 let views = View::PLANNING
                     .into_iter()
-                    .chain([View::Calendar])
                     .chain(self.status_views().into_iter().map(|(view, _)| view));
                 if let Some(view) = views.into_iter().nth(index) {
                     self.switch_view(view, window, cx);
