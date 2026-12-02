@@ -1,6 +1,6 @@
 use gpui::{ClipboardItem, Context, Div, FontWeight, div, prelude::*, px, rgb};
 use gpui_component::{
-    Sizable,
+    Icon, Sizable,
     button::{Button, ButtonVariants},
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
@@ -41,7 +41,7 @@ impl TodoApp {
                     .child(lang.count("task-count", total)),
             )
             .when(self.store.is_some(), |el| {
-                el.child(self.filter_controls(cx))
+                el.child(self.filter_controls(p, cx))
             })
     }
 
@@ -88,7 +88,7 @@ impl TodoApp {
             })
     }
 
-    fn filter_controls(&self, cx: &Context<Self>) -> Div {
+    fn filter_controls(&self, p: Palette, cx: &Context<Self>) -> Div {
         let lang = self.locale;
         let selected = self.filters.tag.as_ref();
         let label = selected.map_or_else(|| lang.text("all-tags"), |tag| format!("#{}", tag.name));
@@ -99,10 +99,12 @@ impl TodoApp {
             .items_center()
             .gap_2()
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.filters.input).small().cleanable(true)),
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.filters.input)
+                        .small()
+                        .prefix(glyph("icons/search.svg", 14., p.muted))
+                        .cleanable(true),
+                ),
             )
             .child(
                 Button::new("tag-filter")
@@ -135,6 +137,20 @@ impl TodoApp {
                             })
                     }),
             )
+            .when(selected.is_some(), |el| {
+                let label = lang.text("clear-tag-filter");
+                el.child(
+                    div().debug_selector(|| "clear-tag-filter".into()).child(
+                        Button::new("clear-tag-filter")
+                            .small()
+                            .outline()
+                            .icon(Icon::empty().path("icons/close.svg"))
+                            .accessibility_label(label.clone())
+                            .tooltip(label)
+                            .on_click(cx.listener(|app, _, _, cx| app.set_tag(None, cx))),
+                    ),
+                )
+            })
     }
 
     fn empty_state(&self, p: Palette) -> Div {

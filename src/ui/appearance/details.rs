@@ -1,8 +1,8 @@
 use chrono::{Datelike, Days};
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, relative, rgb};
 use gpui_component::{
-    Disableable, Sizable,
-    button::Button,
+    Disableable, Icon, Sizable,
+    button::{Button, ButtonVariants},
     date_picker::{DatePicker, DateRangePreset},
     input::Textarea,
     menu::{DropdownMenu, PopupMenuItem},
@@ -62,7 +62,12 @@ impl TodoApp {
                     .child(lang.text("task-details")),
             )
             .child(
-                button("close-details", "×", p)
+                Button::new("close-details")
+                    .small()
+                    .ghost()
+                    .icon(Icon::empty().path("icons/close.svg"))
+                    .accessibility_label(lang.text("close-details"))
+                    .tooltip(lang.text("close-details"))
                     .on_click(cx.listener(|app, _, window, cx| app.close_editor(window, cx))),
             )
     }
@@ -83,7 +88,7 @@ impl TodoApp {
                 Textarea::new(&editor.input)
                     .appearance(false)
                     .h(px(92.))
-                    .text_lg(),
+                    .text_base(),
             )
             .when_some(self.error.clone(), |el, error| {
                 el.child(div().text_xs().text_color(rgb(p.red)).child(error))
@@ -124,14 +129,6 @@ impl TodoApp {
             (lang.text("tomorrow"), self.today + Days::new(1)),
             (lang.text("next-week"), next_week),
         ];
-        let field = |label: String| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(div().text_color(rgb(p.muted)).child(label))
-        };
         let option = |label: String| {
             div()
                 .flex_1()
@@ -163,11 +160,28 @@ impl TodoApp {
                 editor
                     .dates
                     .iter()
-                    .zip([lang.text("scheduled"), lang.text("deadline")])
-                    .map(|(state, label)| {
-                        field(label).child(
-                            div().w(px(162.)).flex_shrink_0().child(
+                    .zip([
+                        (lang.text("scheduled"), "icons/calendar.svg"),
+                        (lang.text("deadline"), "icons/calendar-clock.svg"),
+                    ])
+                    .map(|(state, (label, icon))| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_xs()
+                                    .text_color(rgb(p.muted))
+                                    .child(glyph(icon, 14., p.muted))
+                                    .child(label),
+                            )
+                            .child(
                                 DatePicker::new(state)
+                                    .w_full()
                                     .placeholder(lang.text("no-date"))
                                     .cleanable(true)
                                     .disabled(self.busy())
@@ -179,8 +193,7 @@ impl TodoApp {
                                             })
                                             .collect(),
                                     ),
-                            ),
-                        )
+                            )
                     }),
             )
     }

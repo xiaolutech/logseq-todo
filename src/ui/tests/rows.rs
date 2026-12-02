@@ -7,6 +7,30 @@ use gpui::IntoElement as _;
 use super::*;
 
 #[gpui::test]
+fn clearing_the_tag_control_keeps_the_search_query(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING Journal #Client\n");
+    window.simulate_keystrokes("/ j");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let tag = app.view_tags().into_iter().next().unwrap();
+            app.set_tag(Some(tag), cx);
+        });
+    });
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    let bounds = window.debug_bounds("clear-tag-filter").unwrap();
+    window.simulate_click(bounds.center(), Modifiers::default());
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.filters.tag.is_none());
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "j");
+    });
+}
+
+#[gpui::test]
 fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
     use logseq_graph::domain::TaskMarker;

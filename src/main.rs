@@ -28,6 +28,7 @@ impl AssetSource for Icons {
             "icons/file-text.svg" => "M13 2H5v20h14V8zm0 0v6h6M8 13h8m-8 4h8",
             "icons/flag.svg" => "M5 22V3m0 1c5-5 9 5 15 0v12c-6 5-10-5-15 0",
             "icons/pin.svg" => "M12 17v5m-5-5h10v-2l-2-2V5h2V3H7v2h2v8l-2 2z",
+            "icons/search.svg" => "M21 21l-4.35-4.35M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0z",
             "icons/inbox.svg" => "M3 13l3-8h12l3 8v6H3zm0 0h5l2 3h4l2-3h5",
             "icons/archive.svg" => "M3 4h18v5H3zm2 5v11h14V9m-9 4h4",
             "icons/folder-open.svg" => "M3 18V6h6l2 2h9v3m-17 7h16l3-7H6z",
