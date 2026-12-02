@@ -1,6 +1,4 @@
-<img src="packaging/icon.svg" width="96" alt="Logseq Todo">
-
-# Logseq Todo
+# <img src="packaging/icon.svg" width="40" align="middle" alt=""> Logseq Todo
 
 A GPUI desktop task manager for Logseq **Markdown** graphs. (DB graphs are not supported.)
 
