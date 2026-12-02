@@ -4,7 +4,7 @@ use super::*;
 
 #[gpui::test]
 fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppContext) {
-    use super::super::appearance::{actions::TaskAction, task_controls::task_menu_item};
+    use super::super::components::task::{TaskAction, TaskRowEvent, task_menu_item};
     use gpui_component::menu::PopupMenuItem;
     use logseq_graph::domain::{Priority, TaskMarker};
 
@@ -12,21 +12,21 @@ fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppCo
     let ids = ids_by_title(window, &view);
     let items = window.update(|_, cx| {
         view.update(cx, |app, cx| {
-            let actions = app.view_actions(cx);
+            let edits = app
+                .task_row_events(ids["alpha"].clone(), cx)
+                .map(TaskRowEvent::Edit);
             [
                 task_menu_item(
                     "CANCELED".into(),
                     false,
-                    ids["alpha"].clone(),
                     TaskAction::Status(TaskMarker::Canceled),
-                    &actions,
+                    &edits,
                 ),
                 task_menu_item(
                     "A".into(),
                     false,
-                    ids["alpha"].clone(),
                     TaskAction::Priority(Some(Priority::A)),
-                    &actions,
+                    &edits,
                 ),
             ]
         })
@@ -50,7 +50,7 @@ fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppCo
 
 #[gpui::test]
 fn task_menu_actions_are_scoped_to_the_graph_that_created_them(cx: &mut gpui::TestAppContext) {
-    use super::super::appearance::{actions::TaskAction, task_controls::task_menu_item};
+    use super::super::components::task::{TaskAction, TaskRowEvent, task_menu_item};
     use gpui_component::menu::PopupMenuItem;
     use logseq_graph::domain::TaskMarker;
 
@@ -62,9 +62,8 @@ fn task_menu_actions_are_scoped_to_the_graph_that_created_them(cx: &mut gpui::Te
             task_menu_item(
                 "CANCELED".into(),
                 false,
-                id.clone(),
                 TaskAction::Status(TaskMarker::Canceled),
-                &app.view_actions(cx),
+                &app.task_row_events(id.clone(), cx).map(TaskRowEvent::Edit),
             )
         })
     });

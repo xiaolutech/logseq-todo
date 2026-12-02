@@ -2,13 +2,10 @@ pub(in crate::ui) mod actions;
 mod bindings;
 mod calendar;
 mod chrome;
-mod details;
 mod filter_bar;
 mod heading;
-mod highlight;
+pub(in crate::ui) mod highlight;
 mod list;
-mod row;
-pub(in crate::ui) mod task_controls;
 pub(in crate::ui) mod theme;
 pub(in crate::ui) mod widgets;
 

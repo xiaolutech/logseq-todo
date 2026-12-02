@@ -3,53 +3,51 @@ use gpui_component::{
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
 };
-use logseq_graph::domain::Priority;
-use logseq_todo::{
-    presentation::STATUS_ORDER,
-    tasks::{Task, TaskId, status_group},
-};
+use logseq_graph::domain::{Priority, TaskMarker};
+use logseq_todo::{presentation::STATUS_ORDER, tasks::status_group};
 
-use super::actions::{TaskAction, ViewAction, ViewActions};
+use super::TaskAction;
 use crate::locale::Locale;
+use crate::ui::events::EventHandler;
 
 pub(in crate::ui) fn task_menu_item(
     label: String,
     checked: bool,
-    id: TaskId,
     change: TaskAction,
-    actions: &ViewActions,
+    on_change: &EventHandler<TaskAction>,
 ) -> PopupMenuItem {
     PopupMenuItem::new(label)
         .checked(checked)
-        .on_click(actions.listener(ViewAction::EditTask(id, change)))
+        .on_click(on_change.listener(change))
 }
 
-pub(super) fn status_menu(task: &Task, trigger: Button, actions: &ViewActions) -> impl IntoElement {
-    let status = task.status;
-    let id = task.id().clone();
-    let actions = actions.clone();
+/// Opens every Logseq status from `trigger`, checking the group `status` belongs to.
+pub(super) fn status_menu(
+    status: TaskMarker,
+    trigger: Button,
+    on_change: &EventHandler<TaskAction>,
+) -> impl IntoElement + use<> {
+    let on_change = on_change.clone();
     trigger.dropdown_menu(move |menu, _, _| {
         STATUS_ORDER.into_iter().fold(menu, |menu, marker| {
             menu.item(task_menu_item(
                 marker.as_str().to_owned(),
                 status_group(status) == marker,
-                id.clone(),
                 TaskAction::Status(marker),
-                &actions,
+                &on_change,
             ))
         })
     })
 }
 
+/// Opens A/B/C and "no priority" from `trigger`, checking `priority`.
 pub(super) fn priority_menu(
-    task: &Task,
+    priority: Option<Priority>,
     trigger: Button,
     locale: Locale,
-    actions: &ViewActions,
-) -> impl IntoElement {
-    let priority = task.priority();
-    let id = task.id().clone();
-    let actions = actions.clone();
+    on_change: &EventHandler<TaskAction>,
+) -> impl IntoElement + use<> {
+    let on_change = on_change.clone();
     let none = locale.text("no-priority");
     trigger.dropdown_menu(move |menu, _, _| {
         [
@@ -66,9 +64,8 @@ pub(super) fn priority_menu(
                     |priority| format!("⚑ {}", priority.as_str()),
                 ),
                 choice == priority,
-                id.clone(),
                 TaskAction::Priority(choice),
-                &actions,
+                &on_change,
             ))
         })
     })
