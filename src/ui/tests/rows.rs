@@ -527,3 +527,38 @@ fn task_rows_without_nested_bullets_paint_no_preview(cx: &mut gpui::TestAppConte
     });
     assert!(window.debug_bounds("task-children").is_none());
 }
+
+#[gpui::test]
+fn calendar_chip_selects_its_task_and_closes_the_day_popup(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, px, size};
+
+    let source = (0..8)
+        .map(|index| format!("- TODO Task {index}\n  SCHEDULED: <2026-12-01 Tue>\n"))
+        .collect::<String>();
+    let (_tmp, view, window) = open_graph(cx, &source);
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            app.root = Some(app.store.as_ref().unwrap().root().to_owned())
+        });
+    });
+    window.simulate_resize(size(px(1120.), px(550.)));
+    window.simulate_keystrokes("c");
+    let more = window.debug_bounds("calendar-more-2026-12-01").unwrap();
+    window.simulate_click(more.center(), Modifiers::default());
+    let complete = window.debug_bounds("calendar-complete-7").unwrap();
+    window.simulate_click(
+        point(complete.right() + px(40.), complete.center().y),
+        Modifiers::default(),
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.calendar_popup.is_none());
+        let editor = app.editor.as_ref().expect("the chip opens the task");
+        assert_eq!(&editor.task, app.tasks[7].id());
+        assert!(
+            app.tasks
+                .iter()
+                .all(|task| task.status == logseq_graph::domain::TaskMarker::Todo)
+        );
+    });
+}
