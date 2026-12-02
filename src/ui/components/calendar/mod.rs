@@ -18,8 +18,8 @@ use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{presentation::CalendarMode, tasks::TaskId};
 
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
 use chip::TaskChips;
 use month::MonthGrid;
 use toolbar::CalendarToolbar;

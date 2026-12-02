@@ -10,8 +10,8 @@ use logseq_todo::presentation::{CalendarMode, calendar_week};
 
 use super::CalendarEvent;
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
 
 /// Period title, Today and previous/next navigation, the Month/Week switch and a trailing slot.
 #[derive(IntoElement)]

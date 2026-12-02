@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
-use crate::ui::appearance::widgets::glyph;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::glyph;
 
 /// The open graph's name, with its home-relative path as a tooltip; clicking asks for another.
 #[derive(IntoElement)]

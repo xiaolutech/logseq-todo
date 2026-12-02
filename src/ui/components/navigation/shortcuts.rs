@@ -5,9 +5,9 @@ use gpui_component::{
 };
 
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
-use crate::ui::appearance::widgets::glyph;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::glyph;
 
 /// A key binding as the legend shows it.
 #[derive(Clone)]

@@ -13,10 +13,10 @@ use super::meta::TaskMeta;
 use super::priority::PriorityChip;
 use super::title::TaskTitle;
 use crate::locale::Locale;
-use crate::ui::appearance::theme::{Palette, mixed_color};
-use crate::ui::appearance::widgets::ease_out;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
+use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::widgets::ease_out;
 
 /// A status change the row animates: from `before`, optionally collapsing a row that leaves.
 #[derive(Clone, Copy)]

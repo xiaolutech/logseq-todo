@@ -11,8 +11,8 @@ use logseq_todo::tasks::{Tag, View};
 
 use super::*;
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
 
 type Content = dyn Fn(&mut Window, &mut Context<Host>) -> AnyElement;
 

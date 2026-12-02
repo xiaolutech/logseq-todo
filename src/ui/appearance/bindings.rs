@@ -12,12 +12,13 @@ use super::super::components::task::{
 use super::super::events::EventHandler;
 use super::super::{Editor, TodoApp};
 use super::MACOS_TITLEBAR;
-use super::actions::{TaskAction, ViewAction};
 use super::page_label;
-use super::theme::Palette;
 use crate::locale::Locale;
 use crate::ui::components::calendar::{Calendar, CalendarEntry, CalendarEvent};
 use crate::ui::components::navigation::{FilterBar, NavEntry, Shortcut, Sidebar, SidebarEvent};
+use crate::ui::components::task::TaskAction;
+use crate::ui::theme::Palette;
+use crate::ui::view_actions::ViewAction;
 
 impl TodoApp {
     pub(super) fn task_row(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -125,6 +126,7 @@ impl TodoApp {
             locale: self.locale,
             palette: p,
             selected: self.view,
+            compact_header: MACOS_TITLEBAR,
             graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
             views: View::PLANNING
                 .into_iter()

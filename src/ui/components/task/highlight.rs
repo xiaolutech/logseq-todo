@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui::{HighlightStyle, rgb};
 use logseq_graph::document::{extract_page_refs, extract_tags};
 
-use super::theme::{Palette, mixed_color};
+use crate::ui::theme::{Palette, mixed_color};
 
 pub(in crate::ui) fn title_highlights(
     title: &str,

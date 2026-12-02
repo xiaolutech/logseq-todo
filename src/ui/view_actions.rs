@@ -1,8 +1,51 @@
-use gpui::{Context, Window};
-use logseq_todo::tasks::{Change, View};
+use std::rc::Rc;
+
+use chrono::NaiveDate;
+use gpui::{App, Context, Window};
+use logseq_todo::{
+    presentation::CalendarMode,
+    tasks::{Change, Tag, TaskId, View},
+};
 
 use super::TodoApp;
-use super::appearance::actions::{TaskAction, ViewAction, ViewActions};
+use super::components::task::TaskAction;
+use super::events::EventHandler;
+
+#[derive(Clone)]
+pub(super) enum ViewAction {
+    ChooseGraph,
+    Navigate(View),
+    ToggleShortcuts,
+    SelectTask(TaskId),
+    EditTask(TaskId, TaskAction),
+    ActivateTask(TaskId, TaskAction),
+    CloseDetails,
+    OpenSource(TaskId),
+    SetTag(Option<Tag>),
+    CalendarDate(NaiveDate),
+    CalendarMode(CalendarMode),
+    OpenDay(NaiveDate),
+    CloseDay(NaiveDate),
+}
+
+type Dispatch = dyn Fn(ViewAction, &mut Window, &mut App);
+
+#[derive(Clone)]
+pub(super) struct ViewActions(Rc<Dispatch>);
+
+impl ViewActions {
+    fn new(dispatch: impl Fn(ViewAction, &mut Window, &mut App) + 'static) -> Self {
+        Self(Rc::new(dispatch))
+    }
+
+    pub(super) fn map<E: Clone + 'static>(
+        &self,
+        map: impl Fn(E) -> ViewAction + 'static,
+    ) -> EventHandler<E> {
+        let actions = self.clone();
+        EventHandler::new(move |event, window, cx| (actions.0)(map(event), window, cx))
+    }
+}
 
 impl From<TaskAction> for Change {
     fn from(action: TaskAction) -> Self {

@@ -15,9 +15,9 @@ use super::TaskAction;
 use super::menu::{priority_menu, status_menu};
 use super::source::TaskSource;
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
-use crate::ui::appearance::widgets::glyph;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::glyph;
 
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum TaskDetailsEvent {

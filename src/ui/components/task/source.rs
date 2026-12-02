@@ -2,9 +2,9 @@ use gpui::{App, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, rg
 use logseq_graph::document::{extract_page_refs, extract_tags};
 
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
-use crate::ui::appearance::widgets::{button, glyph};
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::{button, glyph};
 
 /// Where a task lives in the graph: page and parent breadcrumb, block number, the pages and tags
 /// it mentions, and a button that opens the block in Logseq.

@@ -9,10 +9,9 @@ use super::graph::GraphChoice;
 use super::nav::{NavEntry, NavItem};
 use super::shortcuts::{Shortcut, ShortcutLegend};
 use crate::locale::Locale;
-use crate::ui::appearance::MACOS_TITLEBAR;
-use crate::ui::appearance::theme::Palette;
-use crate::ui::appearance::widgets::glyph;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::glyph;
 
 #[derive(Clone)]
 pub(in crate::ui) enum SidebarEvent {
@@ -27,6 +26,7 @@ pub(in crate::ui) struct Sidebar {
     pub locale: Locale,
     pub palette: Palette,
     pub selected: View,
+    pub compact_header: bool,
     pub graph: Option<PathBuf>,
     pub views: Vec<NavEntry>,
     pub statuses: Vec<NavEntry>,
@@ -139,7 +139,7 @@ impl RenderOnce for Sidebar {
             .text_color(rgb(p.rail_ink))
             .px_3()
             .py_6()
-            .when(MACOS_TITLEBAR, |el| el.pt_2())
+            .when(self.compact_header, |el| el.pt_2())
             .child(self.brand(settings))
             .child(graph)
             .child(views)

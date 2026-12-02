@@ -9,9 +9,9 @@ use gpui_component::{
 use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
-use super::theme::Palette;
-use super::widgets::glyph;
 use crate::locale::Locale;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::glyph;
 
 impl TodoApp {
     pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {

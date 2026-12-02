@@ -11,9 +11,9 @@ use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::View;
 
 use super::super::{Group, TodoApp};
-use super::theme::Palette;
-use super::widgets::{button, glyph};
 use super::{Entry, MACOS_TITLEBAR, TITLEBAR_HEIGHT};
+use crate::ui::theme::Palette;
+use crate::ui::widgets::{button, glyph};
 
 impl TodoApp {
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {

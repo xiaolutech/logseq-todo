@@ -6,10 +6,10 @@ use logseq_graph::domain::{Priority, TaskMarker};
 use logseq_todo::{presentation::work_status, tasks::status_group};
 
 use super::TaskAction;
-use crate::ui::appearance::theme::{Palette, mix, mixed_color};
-use crate::ui::appearance::widgets::{ease_out, glyph};
 use crate::ui::events::EventHandler;
 use crate::ui::motion::STATUS_ANIMATION;
+use crate::ui::theme::{Palette, mix, mixed_color};
+use crate::ui::widgets::{ease_out, glyph};
 
 /// The completion circle: a ring tinted by priority that fills with a check when done. `before`
 /// animates the change from a previous status.

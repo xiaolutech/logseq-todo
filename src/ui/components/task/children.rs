@@ -3,7 +3,7 @@ use logseq_todo::tasks::ChildBullet;
 
 use super::title::rich_text;
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
+use crate::ui::theme::Palette;
 
 /// The nested bullets under a task, indented by level and capped so one deep subtree cannot
 /// dominate the list. Nested task blocks are absent from `Task::children`: each has its own row.
