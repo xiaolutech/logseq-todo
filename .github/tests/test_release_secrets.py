@@ -34,27 +34,72 @@ class ReleaseSecretsTest(unittest.TestCase):
                 self.assertIn("if", step)
         self.assertNotIn("secrets.", str(config))
 
-    def test_release_publishes_the_packaged_artifact_with_job_scoped_write_permission(self):
+    def test_release_stages_the_packaged_artifact_with_job_scoped_write_permission(self):
         workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"
         config = yaml.safe_load(workflow.read_text())
         package = config["jobs"]["package-macos"]
         windows = config["jobs"]["package-windows"]
-        publish = config["jobs"]["publish-release"]
+        draft = config["jobs"]["draft-release"]
         self.assertEqual(config["permissions"], {"contents": "read"})
         self.assertNotIn("permissions", package)
         self.assertNotIn("permissions", windows)
-        self.assertEqual(publish["permissions"], {"contents": "write"})
-        self.assertEqual(publish["needs"], ["package-macos", "package-windows"])
-        self.assertEqual(windows["if"], publish["if"])
-        self.assertIn("startsWith(github.ref, 'refs/tags/v')", publish["if"])
+        self.assertEqual(draft["permissions"], {"contents": "write"})
+        self.assertEqual(draft["needs"], ["package-macos", "package-windows"])
+        self.assertIn(draft["if"][4:-3], windows["if"])
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", draft["if"])
 
         notarize = next(step for step in package["steps"] if step.get("run") == "script/bundle-mac notarize")
         upload = self.upload_step(package)
-        download_mac, download_windows, create = publish["steps"]
+        download_mac, download_windows, create = draft["steps"]
         self.assertLess(package["steps"].index(notarize), package["steps"].index(upload))
         self.assertEqual(download_mac["with"]["name"], upload["with"]["name"])
         self.assertEqual(download_windows["with"]["name"], self.upload_step(windows)["with"]["name"])
-        self.assertIn('gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag', create["run"])
+        self.assertIn('gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag --draft', create["run"])
+        self.assertIn('gh release upload "$RELEASE_TAG" "$zip" "$setup" --clobber', create["run"])
+        self.assertIn('if [[ "$draft" != true ]]', create["run"])
+        self.assertNotIn('gh release edit', create["run"])
+
+    def test_nightly_only_packages_changed_commits_and_publishes_a_prerelease(self):
+        workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"
+        config = yaml.safe_load(workflow.read_text())
+        triggers = config[True]
+        self.assertEqual(triggers["push"], {"tags": ["v*"]})
+        self.assertEqual(triggers["schedule"], [{"cron": "17 19 * * *"}])
+        jobs = config["jobs"]
+        source = jobs["nightly-source"]
+        self.assertEqual(source["if"], "github.event_name == 'schedule'")
+        self.assertIn('[[ "$previous" != "$GITHUB_SHA" ]]', source["steps"][0]["run"])
+        for platform in ("macos", "windows"):
+            self.assertEqual(jobs[f"package-{platform}"]["needs"], "nightly-source")
+            self.assertIn("needs.nightly-source.outputs.changed == 'true'", jobs[f"package-{platform}"]["if"])
+        notarize = next(step for step in jobs["package-macos"]["steps"] if step.get("run") == "script/bundle-mac notarize")
+        self.assertIn("github.event_name == 'schedule'", notarize["if"])
+        nightly = jobs["publish-nightly"]
+        self.assertEqual(nightly["if"], "github.event_name == 'schedule'")
+        self.assertEqual(nightly["permissions"], {"contents": "write"})
+        self.assertEqual(nightly["needs"], ["package-macos", "package-windows"])
+        run = nightly["steps"][-1]["run"]
+        self.assertIn("notes='Automated nightly build of main. Not a stable release.'", run)
+        self.assertIn("--prerelease --latest=false", run)
+        self.assertIn('gh release upload nightly "$zip" "$setup" --clobber', run)
+        self.assertLess(run.index("gh release upload nightly"), run.index("git/refs/tags/nightly"))
+
+    def test_ubuntu_is_unconditional_and_platform_checks_filter_branches_not_tags(self):
+        workflows = Path(__file__).resolve().parents[1] / "workflows"
+        ci = yaml.safe_load((workflows / "ci.yml").read_text())
+        self.assertEqual(ci[True]["push"], {"branches": ["main"], "tags": ["v*"]})
+        self.assertIsNone(ci[True]["pull_request"])
+        check = ci["jobs"]["check"]
+        self.assertEqual(check["runs-on"], "${{ inputs.runner || 'ubuntu-latest' }}")
+        self.assertIn("just check", [step.get("run") for step in check["steps"]])
+        self.assertNotIn("script/bundle-windows", [step.get("run") for step in check["steps"]])
+        platform = yaml.safe_load((workflows / "platform-checks.yml").read_text())
+        self.assertEqual(platform[True]["push"]["tags"], ["v*"])
+        self.assertEqual(platform[True]["push"]["branches"], ["main"])
+        self.assertEqual(platform[True]["push"]["paths"], platform[True]["pull_request"]["paths"])
+        check = platform["jobs"]["check"]
+        self.assertEqual(check["uses"], "./.github/workflows/ci.yml")
+        self.assertEqual(check["strategy"]["matrix"]["os"], ["macos-latest", "windows-latest"])
 
     @staticmethod
     def upload_step(job):

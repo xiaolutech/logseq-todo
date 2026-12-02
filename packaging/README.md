@@ -10,10 +10,15 @@ builds the release binary, wraps it in `Logseq Todo.app` (stamped with the crate
 so the same script runs locally and in the
 [Release workflow](../.github/workflows/release.yml), which feeds it the repository
 secrets only in the signing and notarizing steps and uploads the zip as the workflow artifact. The
-workflow runs on every `main` push, on `v*` tags and on manual runs; it notarizes on a tag or when
-requested by a manual run. A `v*` tag push also publishes the notarized zip on GitHub Releases. To
-publish an existing tag, run **Release** from `main` and enter the tag in
-**Existing v* tag to build, notarize and publish**.
+workflow runs on `v*` tags, on a nightly schedule and on manual runs. A `v*` tag push builds and
+stages the notarized, stapled macOS zip and the Windows installer in a draft GitHub Release. Test
+both packages, then publish the draft manually. To rebuild a draft, run **Release** from `main` and
+enter its existing `v*` tag. A manual run without a tag builds a macOS test artifact instead and
+only notarizes it if requested.
+
+At 03:17 Asia/Shanghai, the scheduled run replaces the two assets on the `nightly` prerelease
+and advances its tag to the built `main` commit. It skips packaging if that commit has not
+changed. The nightly macOS build is signed, notarized and stapled.
 
 | Variable | Effect |
 | --- | --- |
@@ -28,9 +33,9 @@ script/bundle-windows
 ```
 
 builds the release binary and compiles [`windows.iss`](windows.iss) with Inno Setup 6 into a
-per-user installer, `target/release/Logseq-Todo-v<version>-windows-x86_64-setup.exe`. CI runs it on
-`windows-latest` and uploads the installer as a workflow artifact, and the Release workflow attaches it
-to the GitHub Release of a `v*` tag; nothing signs it yet.
+per-user installer, `target/release/Logseq-Todo-v<version>-windows-x86_64-setup.exe`. The Release
+workflow runs it on `windows-latest` and attaches it to the versioned draft or the nightly prerelease;
+nothing signs it yet.
 
 ## The icon
 

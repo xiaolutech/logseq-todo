@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  schedule:
+    - cron: '17 19 * * *'
   workflow_dispatch:
     inputs:
       notarize:
@@ -10,19 +12,38 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: Existing v* tag to build, notarize and publish (run from main)
+        description: Existing v* tag to build, notarize and stage as a draft (run from main)
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
+  nightly-source:
+    name: Check for a new nightly commit
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/nightly" \
+            --jq 'map(select(.ref == "refs/tags/nightly"))[0].object.sha // ""')
+          if [[ "$previous" != "$GITHUB_SHA" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
   package-macos:
     name: Package macOS
+    needs: nightly-source
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.nightly-source.outputs.changed == 'true') }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -43,7 +64,7 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       - run: script/bundle-mac notarize
-        if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.notarize || startsWith(inputs.release_tag, 'v'))) }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.notarize || startsWith(inputs.release_tag, 'v'))) }}
         env:
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
@@ -57,7 +78,8 @@ jobs:
 
   package-windows:
     name: Package Windows
-    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v')) }}
+    needs: nightly-source
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.nightly-source.outputs.changed == 'true') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v'))) }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -79,8 +101,8 @@ jobs:
           path: target/release/Logseq-Todo-v*-windows-x86_64-setup.exe
           if-no-files-found: error
 
-  publish-release:
-    name: Publish GitHub Release
+  draft-release:
+    name: Stage draft GitHub Release
     needs: [package-macos, package-windows]
     if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v')) }}
     runs-on: ubuntu-latest
@@ -93,7 +115,7 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: Logseq-Todo-windows-x86_64-setup
-      - name: Create release with the notarized zip and the Windows installer
+      - name: Stage the notarized zip and Windows installer
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -103,4 +125,53 @@ jobs:
           setup="Logseq-Todo-$RELEASE_TAG-windows-x86_64-setup.exe"
           test -f "$zip"
           test -f "$setup"
-          gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag --title "Logseq Todo $RELEASE_TAG" --generate-notes
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' 2>&1); then
+            if [[ "$draft" != true ]]; then
+              echo "Release $RELEASE_TAG is already published; refusing to replace its assets." >&2
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" "$zip" "$setup" --clobber
+          elif [[ "$draft" == 'release not found' ]]; then
+            gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag --draft \
+              --title "Logseq Todo $RELEASE_TAG" --generate-notes
+          else
+            printf '%s\n' "$draft" >&2
+            exit 1
+          fi
+
+  publish-nightly:
+    name: Publish Nightly prerelease
+    needs: [package-macos, package-windows]
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: Logseq-Todo-macos-aarch64
+          path: macos
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: Logseq-Todo-windows-x86_64-setup
+          path: windows
+      - name: Replace the nightly assets and advance the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          zip=Logseq-Todo-nightly-macos-aarch64.zip
+          setup=Logseq-Todo-nightly-windows-x86_64-setup.exe
+          mv macos/Logseq-Todo-v*-macos-aarch64.zip "$zip"
+          mv windows/Logseq-Todo-v*-windows-x86_64-setup.exe "$setup"
+          notes='Automated nightly build of main. Not a stable release.'
+
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly "$zip" "$setup" --clobber
+            gh release edit nightly --prerelease --latest=false --notes "$notes"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
+              --raw-field sha="$GITHUB_SHA" --field force=true
+          else
+            gh release create nightly "$zip" "$setup" --target "$GITHUB_SHA" \
+              --title nightly --prerelease --latest=false --notes "$notes"
+          fi
