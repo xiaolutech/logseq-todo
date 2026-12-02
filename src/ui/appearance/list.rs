@@ -273,7 +273,7 @@ impl TodoApp {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(div().w_full().max_w(px(768.)).px_8().pb(px(1.)).child(row))
+                    .child(div().w_full().max_w(px(840.)).px_6().pb(px(1.)).child(row))
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -286,8 +286,8 @@ impl TodoApp {
                 div().flex().justify_center().flex_shrink_0().child(
                     div()
                         .w_full()
-                        .max_w(px(768.))
-                        .px_8()
+                        .max_w(px(840.))
+                        .px_6()
                         .child(self.heading(total, p, cx))
                         .children(self.update_notice(p, cx)),
                 ),

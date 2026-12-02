@@ -21,6 +21,9 @@ impl AssetSource for Icons {
             "icons/arrow-right.svg" => "M4 12h16m-7-7 7 7-7 7",
             "icons/calendar.svg" => "M3 5h18v16H3zM3 10h18M8 3v4m8-4v4",
             "icons/check.svg" => "m5 12 4 4L19 6",
+            "icons/settings.svg" => {
+                "M9 3h6l.7 3 2.6-.9 3 5.2-2.3 1.7 2.3 1.7-3 5.2-2.6-.9-.7 3H9l-.7-3-2.6.9-3-5.2L5 12l-2.3-1.7 3-5.2 2.6.9zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"
+            }
             "icons/sunrise.svg" => {
                 "M12 2v2m-7 5 1.5 1.5M19 9l-1.5 1.5M2 18h20M2 22h20M7 18a5 5 0 0 1 10 0"
             }

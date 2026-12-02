@@ -16,29 +16,42 @@ impl TodoApp {
     pub(super) fn heading(&self, total: usize, p: Palette, cx: &Context<Self>) -> Div {
         let lang = self.locale;
         div()
-            .pt(if MACOS_TITLEBAR { px(12.) } else { px(67.) })
+            .pt(if MACOS_TITLEBAR { px(20.) } else { px(44.) })
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_2()
             .child(
                 div()
-                    .text_size(px(26.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_size(px(30.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(lang.view(self.view)),
+                    .child(lang.view(self.view))
+                    .child(
+                        div()
+                            .mt_1()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.))
+                            .bg(rgb(p.blue_tint))
+                            .text_color(rgb(p.blue_ink))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(lang.count("task-count", total)),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
                     .text_sm()
                     .text_color(rgb(p.muted))
                     .child(if self.view == View::Upcoming {
                         lang.text("upcoming-range")
                     } else {
                         lang.heading_date(self.today)
-                    })
-                    .child(lang.count("task-count", total)),
+                    }),
             )
             .when(self.graph_open(), |el| {
                 el.child(self.filter_controls(false, p, cx))
@@ -60,7 +73,7 @@ impl TodoApp {
             .map(|_| lang.text("error-stale-task"))
             .or_else(|| self.error.clone());
         div()
-            .when(!calendar_with_graph, |el| el.pb_8())
+            .when(!calendar_with_graph, |el| el.pb_5())
             .flex()
             .flex_col()
             .gap_1()
@@ -100,7 +113,9 @@ impl TodoApp {
         let label = selected.map_or_else(|| lang.text("all-tags"), |tag| format!("#{}", tag.name));
         let this = cx.weak_entity();
         div()
-            .when(!compact, |el| el.mt_3())
+            .when(!compact, |el| {
+                el.mt_5().pb_5().border_b_1().border_color(rgb(p.line))
+            })
             .flex()
             .items_center()
             .gap_2()

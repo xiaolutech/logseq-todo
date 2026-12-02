@@ -1,6 +1,10 @@
 use std::path::Path;
 
 use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
+use gpui_component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+};
 use logseq_todo::tasks::View;
 
 use super::super::TodoApp;
@@ -11,7 +15,7 @@ use super::widgets::glyph;
 impl TodoApp {
     pub(super) fn sidebar_frame(p: Palette) -> Div {
         div()
-            .w(px(224.))
+            .w(px(220.))
             .flex_shrink_0()
             .bg(rgb(p.rail))
             .border_r_1()
@@ -25,35 +29,35 @@ impl TodoApp {
             .flex_col()
             .text_color(rgb(p.rail_ink))
             .px_3()
-            .py_5()
+            .py_6()
             .when(MACOS_TITLEBAR, |el| el.pt_2())
             .child(self.sidebar_brand(p, cx))
             .child(self.sidebar_graph(p, cx))
             .child(self.sidebar_views(p, cx))
-            .child(self.sidebar_shortcuts(p))
+            .child(self.sidebar_shortcuts(p, cx))
     }
 
     fn sidebar_brand(&self, p: Palette, cx: &Context<Self>) -> Div {
         div()
             .flex()
             .items_center()
-            .min_h(px(36.))
-            .gap_2()
+            .min_h(px(40.))
+            .gap_3()
             .px(px(10.))
             .child(
                 div()
-                    .size(px(24.))
-                    .rounded(px(6.))
+                    .size(px(28.))
+                    .rounded(px(8.))
                     .bg(rgb(p.blue))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(glyph("icons/check.svg", 14., p.button_ink)),
+                    .child(glyph("icons/check.svg", 17., p.button_ink)),
             )
             .child(
                 div().flex_1().min_w_0().child(
                     div()
-                        .text_sm()
+                        .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(self.locale.text("app-name")),
                 ),
@@ -75,17 +79,33 @@ impl TodoApp {
                     )
             },
         );
+        let name = self
+            .opening
+            .as_ref()
+            .or(self.root.as_ref())
+            .and_then(|root| root.file_name())
+            .map_or_else(
+                || lang.text("no-graph"),
+                |name| name.to_string_lossy().into_owned(),
+            );
         div()
             .id("open-graph")
-            .mx(px(10.))
-            .mt_2()
+            .mx(px(4.))
+            .mt_4()
+            .px_2()
+            .py_2()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .hover(move |el| el.bg(rgb(p.hover)))
             .flex()
             .items_center()
-            .gap_1()
+            .gap_2()
             .text_size(px(11.))
             .text_color(rgb(p.muted))
             .cursor_pointer()
-            .child(div().flex_1().min_w_0().truncate().child(path.clone()))
+            .child(glyph("icons/folder-open.svg", 14., p.muted))
+            .child(div().flex_1().min_w_0().truncate().child(name))
             .child("▾")
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(path.clone()).build(window, cx)
@@ -107,8 +127,11 @@ impl TodoApp {
             .when(!statuses.is_empty(), |el| {
                 el.child(
                     div()
-                        .mt_7()
-                        .mb(px(6.))
+                        .mt_6()
+                        .pt_5()
+                        .border_t_1()
+                        .border_color(rgb(p.rail_line))
+                        .mb(px(8.))
                         .px(px(10.))
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
@@ -123,48 +146,81 @@ impl TodoApp {
             })
     }
 
-    fn sidebar_shortcuts(&self, p: Palette) -> Div {
+    fn sidebar_shortcuts(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
         div()
-            .px(px(10.))
-            .pt_2()
+            .pt_4()
+            .border_t_1()
+            .border_color(rgb(p.rail_line))
             .flex_shrink_0()
             .text_xs()
             .text_color(rgb(p.muted))
-            .child(div().mb_1().child(lang.text("shortcuts")))
-            .children(
-                [
-                    ("j / k", lang.text("shortcut-move")),
-                    ("x", lang.text("shortcut-complete")),
-                    ("w", lang.text("shortcut-work")),
-                    ("e", lang.text("shortcut-edit")),
-                    ("o", lang.text("open-in-logseq")),
-                    ("1–0", lang.text("shortcut-view")),
-                    ("c", lang.view(View::Calendar)),
-                    ("/", lang.text("shortcut-search")),
-                    ("Esc", lang.text("shortcut-clear-filters")),
-                    ("t / d", lang.text("shortcut-appearance")),
-                ]
-                .map(|(key, text)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div().min_w(px(34.)).child(
-                                div()
-                                    .px_1()
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(p.line))
-                                    .bg(rgb(p.canvas))
-                                    .font_family("monospace")
-                                    .text_size(px(10.))
-                                    .child(key),
-                            ),
-                        )
-                        .child(text)
-                }),
+            .child(
+                Button::new("shortcuts-toggle")
+                    .small()
+                    .ghost()
+                    .w_full()
+                    .h(px(32.))
+                    .text_color(rgb(p.muted))
+                    .accessibility_label(lang.text("shortcuts"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_left()
+                            .text_xs()
+                            .child(lang.text("shortcuts")),
+                    )
+                    .child(glyph(
+                        if self.show_shortcuts {
+                            "icons/chevron-down.svg"
+                        } else {
+                            "icons/chevron-right.svg"
+                        },
+                        12.,
+                        p.muted,
+                    ))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.show_shortcuts = !app.show_shortcuts;
+                        cx.notify();
+                    })),
             )
+            .when(self.show_shortcuts, |el| {
+                el.children(
+                    [
+                        ("j / k", lang.text("shortcut-move")),
+                        ("x", lang.text("shortcut-complete")),
+                        ("w", lang.text("shortcut-work")),
+                        ("e", lang.text("shortcut-edit")),
+                        ("o", lang.text("open-in-logseq")),
+                        ("1–0", lang.text("shortcut-view")),
+                        ("c", lang.view(View::Calendar)),
+                        ("/", lang.text("shortcut-search")),
+                        ("Esc", lang.text("shortcut-clear-filters")),
+                        ("t / d", lang.text("shortcut-appearance")),
+                    ]
+                    .map(|(key, text)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py(px(2.))
+                            .child(
+                                div().min_w(px(34.)).child(
+                                    div()
+                                        .px_1()
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(rgb(p.line))
+                                        .bg(rgb(p.canvas))
+                                        .font_family("monospace")
+                                        .text_size(px(10.))
+                                        .child(key),
+                                ),
+                            )
+                            .child(text)
+                    }),
+                )
+            })
     }
 }

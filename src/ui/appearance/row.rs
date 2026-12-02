@@ -34,10 +34,12 @@ impl TodoApp {
             .id(("task", index))
             .flex()
             .items_start()
-            .gap_2()
+            .gap(px(9.))
             .px_3()
-            .py(px(if self.compact { 6. } else { 12. }))
-            .rounded(px(8.))
+            .py(px(if self.compact { 7. } else { 14. }))
+            .border_b_1()
+            .border_color(rgb(mixed_color(p.canvas, p.line, 0.55)))
+            .rounded(px(5.))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
             .child(circle)
@@ -162,11 +164,12 @@ impl TodoApp {
             .id("row-status")
             .mt(px(2.))
             .flex_shrink_0()
-            .rounded_full()
+            .rounded(px(4.))
             .border_1()
             .px(px(6.))
             .line_height(px(18.))
             .text_size(px(10.5))
+            .font_family("monospace")
             .font_weight(FontWeight::SEMIBOLD)
             .when(task.status == TaskMarker::Later, |el| el.border_dashed())
             .when(task.status == TaskMarker::Now, |el| {
@@ -221,9 +224,10 @@ impl TodoApp {
                 .mt(px(2.))
                 .h(px(20.))
                 .px(px(6.))
-                .rounded_full()
+                .rounded(px(4.))
                 .border_color(rgb(mixed_color(p.canvas, color, 0.32)))
                 .text_size(px(10.5))
+                .font_family("monospace")
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(color))
                 .label(format!("#{}", priority.as_str()))
@@ -305,7 +309,10 @@ impl TodoApp {
         Some(
             div()
                 .debug_selector(|| "task-children".into())
-                .pl(px(10.))
+                .ml(px(2.))
+                .pl(px(12.))
+                .border_l_1()
+                .border_color(rgb(p.line))
                 .flex()
                 .flex_col()
                 .text_size(px(text_size))
@@ -351,8 +358,8 @@ impl TodoApp {
             .flex()
             .min_w_0()
             .items_center()
-            .gap_2()
-            .text_xs()
+            .gap(px(6.))
+            .text_size(px(11.))
             .text_color(rgb(p.faint))
             .when(
                 self.terminal_view()
@@ -370,11 +377,6 @@ impl TodoApp {
             .when_some(activity_time, |el, time| {
                 el.child(div().flex_shrink_0().child(time))
             })
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(format!("#{}", task.block_position())),
-            )
     }
 
     fn planning_chip(

@@ -28,13 +28,13 @@ impl TodoApp {
         div()
             .id("task-details")
             .w(relative(0.40))
-            .max_w(px(360.))
+            .max_w(px(348.))
             .h_full()
             .overflow_y_scroll()
             .flex_shrink_0()
             .border_l_1()
             .border_color(rgb(p.line))
-            .bg(rgb(p.canvas))
+            .bg(rgb(p.panel))
             .p_6()
             .flex()
             .flex_col()
@@ -56,9 +56,9 @@ impl TodoApp {
             .pb_3()
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(p.muted))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_sm()
+                    .text_color(rgb(p.ink))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(lang.text("task-details")),
             )
             .child(
@@ -87,8 +87,13 @@ impl TodoApp {
             .child(
                 Textarea::new(&editor.input)
                     .appearance(false)
-                    .h(px(92.))
-                    .text_base(),
+                    .h(px(112.))
+                    .p_3()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.canvas))
+                    .text_size(px(16.)),
             )
             .when_some(self.error.clone(), |el, error| {
                 el.child(div().text_xs().text_color(rgb(p.red)).child(error))
