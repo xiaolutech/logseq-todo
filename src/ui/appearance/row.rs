@@ -248,6 +248,7 @@ impl TodoApp {
             .flex_col()
             .gap(px(2.))
             .child(self.title_line(task, done, p))
+            .when_some(self.child_preview(task, p), |el, preview| el.child(preview))
             .child(self.meta_line(task, p))
     }
 
@@ -264,6 +265,55 @@ impl TodoApp {
             .when(!task.is_active(), |el| el.text_color(rgb(p.muted)))
             .when(done, |el| el.line_through())
             .child(StyledText::new(title.clone()).with_highlights(title_highlights(&title, p)))
+    }
+
+    /// The nested bullets under a task, indented by level and capped so one deep subtree cannot
+    /// dominate the list. Nested task blocks are absent from [`Task::children`]: each has its own row.
+    fn child_preview(&self, task: &Task, p: Palette) -> Option<Div> {
+        /// Deepest subtree shown; the rest is summarized on the last line.
+        const MAX: usize = 8;
+        let children = task.children();
+        if children.is_empty() {
+            return None;
+        }
+        let shown = children.len().min(MAX);
+        let hidden = children.len() - shown;
+        let (text_size, line_height) = if self.compact {
+            (12.0, 18.0)
+        } else {
+            (12.5, 19.0)
+        };
+        let lines = children[..shown].iter().map(|child| {
+            let indent = (child.level().saturating_sub(1) as f32) * 14.;
+            let text = child.text();
+            div()
+                .pl(px(indent))
+                .flex()
+                .min_w_0()
+                .items_start()
+                .gap(px(4.))
+                .child(div().flex_shrink_0().child("•"))
+                .child(div().flex_1().min_w_0().truncate().child(
+                    StyledText::new(text.to_owned()).with_highlights(title_highlights(text, p)),
+                ))
+        });
+        let more = (hidden > 0).then(|| {
+            div()
+                .pl(px(14.))
+                .child(self.locale.count("more-bullets", hidden))
+        });
+        Some(
+            div()
+                .debug_selector(|| "task-children".into())
+                .pl(px(10.))
+                .flex()
+                .flex_col()
+                .text_size(px(text_size))
+                .line_height(px(line_height))
+                .text_color(rgb(p.faint))
+                .children(lines)
+                .children(more),
+        )
     }
 
     fn meta_line(&self, task: &Task, p: Palette) -> Div {

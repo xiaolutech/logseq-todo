@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -9,14 +9,16 @@ use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
     EphemeralId, JournalDate, PageCommit, PageOperation, QueryContext, QueryOutcome,
-    RootedSnapshot, TaskEdit, TaskMarker,
+    RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
 };
 use logseq_graph::engine::{Freshness, Graph, OpenOptions};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use uuid::Uuid;
 
 use super::change::{Change, SourceAssignment, StatusUndo, TaskEditError};
-use super::task::{Task, TaskId, editable_facts, editable_parts, parent_title};
+use super::task::{
+    ChildBullet, Task, TaskId, editable_facts, editable_parts, parent_title, preview_text,
+};
 use super::view::status_group;
 
 fn reopen_marker(root: &Path) -> TaskMarker {
@@ -60,12 +62,47 @@ const GRAPH_PATH: &percent_encoding::AsciiSet = &URL_COMPONENT
 pub struct TaskStore {
     graph: Graph,
     root: PathBuf,
-    ancestry: HashMap<String, PageAncestry>,
+    pages: HashMap<String, PageCache>,
 }
 
-struct PageAncestry {
-    revision_marker: EphemeralId,
+/// One page's ancestors and nested bullets, kept between listings.
+///
+/// The key is folded by [`page_name_key`], and every entry is only reused while the page still
+/// answers the same identity marker, so a rewrite that moves a block is never mistaken for a cache
+/// hit.
+struct PageCache {
+    revision_marker: Option<EphemeralId>,
+    revision: u64,
     titles: HashMap<u32, Arc<[String]>>,
+    children: HashMap<u32, Arc<[ChildBullet]>>,
+}
+
+impl PageCache {
+    fn matches(
+        &self,
+        marker: Option<&EphemeralId>,
+        revision: u64,
+        tasks: &[Task],
+        indices: &[usize],
+    ) -> bool {
+        let same_page = match (self.revision_marker.as_ref(), marker) {
+            (Some(cached), Some(current)) => cached == current,
+            (None, None) => self.revision == revision,
+            _ => false,
+        };
+        same_page
+            && indices.iter().all(|&index| {
+                let preorder = tasks[index].block.preorder();
+                self.children.contains_key(&preorder)
+                    && (tasks[index].block.depth() == 0 || self.titles.contains_key(&preorder))
+            })
+    }
+}
+
+struct OpenTask {
+    preorder: u32,
+    depth: u32,
+    lines: Vec<ChildBullet>,
 }
 
 impl TaskStore {
@@ -93,7 +130,7 @@ impl TaskStore {
         Ok(Self {
             graph,
             root,
-            ancestry: HashMap::new(),
+            pages: HashMap::new(),
         })
     }
 
@@ -184,88 +221,118 @@ impl TaskStore {
             .filter_map(Task::from_block)
             .collect();
         if tasks.is_empty() {
-            self.ancestry.clear();
+            self.pages.clear();
             return Ok(tasks);
         }
         let mut reads = self.graph.reads(Freshness::LastScan);
-        let journals: HashMap<_, _> = reads
-            .pages()?
+        let pages = reads.pages()?;
+        let revision = pages.meta().revision();
+        let journals: HashMap<_, _> = pages
             .into_value()
             .into_iter()
             .filter_map(|page| Some((page.name().to_owned(), page.journal_date()?)))
             .collect();
-        let mut nested = HashMap::<String, Vec<usize>>::new();
+        let mut tasks_by_page = HashMap::<String, (String, Vec<usize>)>::new();
         for (index, task) in tasks.iter_mut().enumerate() {
             if let Some(&day) = journals.get(task.page()) {
                 task.journal_date =
                     NaiveDate::from_ymd_opt(day.year() as i32, day.month(), day.day());
             }
-            if task.block.depth() > 0 {
-                nested
-                    .entry(task.page().to_owned())
-                    .or_default()
-                    .push(index);
-            }
+            let key = page_name_key(task.page());
+            tasks_by_page
+                .entry(key)
+                .or_insert_with(|| (task.page().to_owned(), Vec::new()))
+                .1
+                .push(index);
         }
-        self.ancestry.retain(|page, _| nested.contains_key(page));
+        self.pages
+            .retain(|page, _| tasks_by_page.contains_key(page));
         let mut misses = Vec::new();
-        for (page, indices) in nested {
+        for (key, (page, indices)) in tasks_by_page {
             // Logseq Graph replaces a page's ephemeral selectors when its source bytes change,
-            // including parent-only rewrites. Durable IDs alone cannot validate this cache.
+            // including parent-only rewrites. Durable IDs alone cannot validate this cache, so a
+            // page with no ephemeral block falls back to the graph revision it was read at.
             let revision_marker = indices
                 .iter()
                 .find_map(|&index| tasks[index].block.selector().ephemeral_id())
                 .cloned();
-            if let Some(cached) = self.ancestry.get(&page)
-                && revision_marker.as_ref() == Some(&cached.revision_marker)
-                && indices
-                    .iter()
-                    .all(|&index| cached.titles.contains_key(&tasks[index].block.preorder()))
+            if let Some(cached) = self.pages.get(&key)
+                && cached.matches(revision_marker.as_ref(), revision, &tasks, &indices)
             {
                 for index in indices {
                     let task = &mut tasks[index];
-                    task.ancestors = cached.titles[&task.block.preorder()].clone();
+                    let preorder = task.block.preorder();
+                    task.ancestors = cached.titles.get(&preorder).cloned().unwrap_or_default();
+                    task.children = cached.children.get(&preorder).cloned().unwrap_or_default();
                 }
                 continue;
             }
-            self.ancestry.remove(&page);
-            misses.push((page, indices, revision_marker));
+            self.pages.remove(&key);
+            misses.push((key, page, indices, revision_marker));
         }
-        if !misses.is_empty() {
-            let blocks: Vec<_> = misses
+        for (key, page, indices, revision_marker) in misses {
+            let positions: HashSet<_> = indices
                 .iter()
-                .flat_map(|(_, indices, _)| indices)
-                .map(|&index| {
-                    let task = &tasks[index];
-                    (task.page(), task.block.preorder(), task.block.selector())
-                })
+                .map(|&index| tasks[index].block.preorder())
                 .collect();
-            let mut paths = reads
-                .block_ancestor_texts(&blocks)?
-                .into_value()
-                .into_iter();
-            for (page, indices, revision_marker) in misses {
-                let mut titles = HashMap::new();
-                for (index, path) in indices.into_iter().zip(paths.by_ref()) {
-                    let task = &mut tasks[index];
-                    task.ancestors = path
-                        .into_iter()
-                        .map(|text| parent_title(&text).to_owned())
-                        .collect();
-                    if revision_marker.is_some() {
-                        titles.insert(task.block.preorder(), task.ancestors.clone());
+            let blocks = reads.page_blocks(&page)?.into_value().unwrap_or_default();
+            let mut titles = HashMap::<u32, Arc<[String]>>::new();
+            let mut children = HashMap::<u32, Arc<[ChildBullet]>>::new();
+            let mut stack: Vec<(&str, u32)> = Vec::new();
+            // Task blocks still open, innermost last: a block belongs to the nearest one, and a
+            // nested task starts its own list instead of extending its ancestors'.
+            let mut open: Vec<OpenTask> = Vec::new();
+            for block in &blocks {
+                let depth = block.depth();
+                while open.last().is_some_and(|task| task.depth >= depth) {
+                    if let Some(task) = open.pop() {
+                        children.insert(task.preorder, Arc::from(task.lines));
                     }
                 }
-                if let Some(revision_marker) = revision_marker {
-                    self.ancestry.insert(
-                        page,
-                        PageAncestry {
-                            revision_marker,
-                            titles,
-                        },
-                    );
+                stack.truncate(depth as usize);
+                if positions.contains(&block.preorder()) {
+                    if depth > 0 {
+                        titles.insert(
+                            block.preorder(),
+                            stack
+                                .iter()
+                                .map(|(text, _)| parent_title(text).to_owned())
+                                .collect(),
+                        );
+                    }
+                    open.push(OpenTask {
+                        preorder: block.preorder(),
+                        depth,
+                        lines: Vec::new(),
+                    });
+                } else if let Some(task) = open.last_mut()
+                    && let Some(text) = preview_text(block.text())
+                {
+                    task.lines.push(ChildBullet {
+                        text,
+                        level: depth - task.depth,
+                    });
                 }
+                stack.push((block.text(), depth));
             }
+            while let Some(task) = open.pop() {
+                children.insert(task.preorder, Arc::from(task.lines));
+            }
+            for index in indices {
+                let task = &mut tasks[index];
+                let preorder = task.block.preorder();
+                task.ancestors = titles.get(&preorder).cloned().unwrap_or_default();
+                task.children = children.get(&preorder).cloned().unwrap_or_default();
+            }
+            self.pages.insert(
+                key,
+                PageCache {
+                    revision_marker,
+                    revision,
+                    titles,
+                    children,
+                },
+            );
         }
         Ok(tasks)
     }

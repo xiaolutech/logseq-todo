@@ -289,3 +289,46 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
         "completed row heights after external refresh: {heights:?}"
     );
 }
+
+#[gpui::test]
+fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, window) = open_graph(
+        cx,
+        concat!(
+            "- DOING Parent\n",
+            "  id:: 11111111-1111-1111-1111-111111111111\n",
+            "  - First step\n",
+            "    - A detail\n",
+            "  - Second step\n",
+        ),
+    );
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    let bounds = window
+        .debug_bounds("task-children")
+        .expect("a task with nested bullets paints its preview");
+    assert!(bounds.size.height >= px(57.));
+    window.update(|_, cx| {
+        let parent = view
+            .read(cx)
+            .tasks
+            .iter()
+            .find(|task| task.title == "Parent")
+            .unwrap();
+        assert_eq!(parent.children().len(), 3);
+    });
+}
+
+#[gpui::test]
+fn task_rows_without_nested_bullets_paint_no_preview(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING Solo\n");
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    assert!(window.debug_bounds("task-children").is_none());
+}

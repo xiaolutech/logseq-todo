@@ -56,10 +56,31 @@ pub struct Task {
     pub(super) block: QueryBlock,
     pub(super) journal_date: Option<NaiveDate>,
     pub(super) ancestors: Arc<[String]>,
+    pub(super) children: Arc<[ChildBullet]>,
     logbook_time: Option<i64>,
     tags: OnceLock<Vec<Tag>>,
     pub title: String,
     pub status: TaskMarker,
+}
+
+/// One bullet nested under a task, as the task list previews it.
+///
+/// `level` is the nesting depth relative to the task's own block: a direct child is `1`, its child
+/// is `2`. Nested task blocks are not included, because each one has a row of its own.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChildBullet {
+    pub(super) text: String,
+    pub(super) level: u32,
+}
+
+impl ChildBullet {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn level(&self) -> u32 {
+        self.level
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +170,11 @@ impl Task {
         &self.ancestors
     }
 
+    /// The nested bullets shown under this task, in page order and up to the deepest level.
+    pub fn children(&self) -> &[ChildBullet] {
+        &self.children
+    }
+
     pub fn block_position(&self) -> u64 {
         u64::from(self.block.preorder()) + 1
     }
@@ -216,6 +242,7 @@ impl Task {
             block,
             journal_date: None,
             ancestors: Arc::default(),
+            children: Arc::default(),
             logbook_time,
             tags: OnceLock::new(),
             title,
@@ -230,6 +257,28 @@ impl Task {
     pub fn editable_text(&self) -> String {
         editable_parts(self.block.text(), self.status).text()
     }
+}
+
+/// The line a nested bullet contributes to its task's preview.
+///
+/// A block's text can open with property or drawer lines, which describe the bullet rather than say
+/// anything, so the first line with content is the one worth showing.
+pub(super) fn preview_text(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let line = line.trim();
+        (!line.is_empty() && !line.starts_with(':') && !is_property_line(line))
+            .then(|| line.to_owned())
+    })
+}
+
+fn is_property_line(line: &str) -> bool {
+    let Some((key, _)) = line.split_once("::") else {
+        return false;
+    };
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
 }
 
 pub(super) fn parent_title(text: &str) -> &str {
