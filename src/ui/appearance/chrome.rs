@@ -1,4 +1,6 @@
 use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
+#[cfg(target_os = "macos")]
+use gpui_component::Disableable;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
