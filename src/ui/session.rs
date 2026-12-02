@@ -16,6 +16,12 @@ impl TodoApp {
         self.in_flight || !self.pending.is_empty()
     }
 
+    /// Whether a graph has been read. The worker holds the store while it runs, so `store` answers
+    /// this only between commands; `root` is set once the first read succeeds and is never taken.
+    pub(super) fn graph_open(&self) -> bool {
+        self.root.is_some()
+    }
+
     /// Queues one command and lets the worker take it if it is idle.
     ///
     /// Returns whether the command is queued; one issued for the previous graph while an open is

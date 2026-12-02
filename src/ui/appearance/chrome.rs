@@ -91,7 +91,7 @@ impl TodoApp {
         let lang = self.locale;
         let dark = self.dark;
         let compact = self.compact;
-        let has_graph = self.store.is_some();
+        let has_graph = self.graph_open();
         let automatic_updates = self.updates.automatic;
         let can_check = self.updates.status.can_check();
         let this = cx.weak_entity();
