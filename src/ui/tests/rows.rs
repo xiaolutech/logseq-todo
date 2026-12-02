@@ -26,6 +26,28 @@ fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::
 }
 
 #[gpui::test]
+fn calendar_tags_include_visible_days_from_adjoining_months(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, window) = open_graph(
+        cx,
+        concat!(
+            "- TODO Before the grid #before\n  SCHEDULED: <2026-11-29 Sun>\n",
+            "- TODO First visible day #previous\n  SCHEDULED: <2026-11-30 Mon>\n",
+            "- TODO This month #current\n  SCHEDULED: <2026-12-01 Tue>\n",
+            "- TODO Last visible day #next\n  DEADLINE: <2027-01-03 Sun>\n",
+            "- TODO After the grid #after\n  DEADLINE: <2027-01-04 Mon>\n",
+        ),
+    );
+    window.simulate_keystrokes("c");
+    window.update(|_, cx| {
+        let tags = view.read(cx).view_tags();
+        assert_eq!(
+            tags.iter().map(|tag| tag.key.as_str()).collect::<Vec<_>>(),
+            ["current", "next", "previous"],
+        );
+    });
+}
+
+#[gpui::test]
 fn clearing_the_tag_control_keeps_the_search_query(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 
