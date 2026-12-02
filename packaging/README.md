@@ -8,11 +8,11 @@ builds the release binary, wraps it in `Logseq Todo.app` (stamped with the crate
 `Cargo.toml` and the bundle id from `identifier`), signs it and zips it to
 `target/release/Logseq-Todo-v<version>-macos-<arch>.zip`. Everything below is driven by environment variables,
 so the same script runs locally and in the
-[Release macOS workflow](../.github/workflows/release-macos.yml), which feeds it the repository
+[Release workflow](../.github/workflows/release.yml), which feeds it the repository
 secrets only in the signing and notarizing steps and uploads the zip as the workflow artifact. The
 workflow runs on every `main` push, on `v*` tags and on manual runs; it notarizes on a tag or when
 requested by a manual run. A `v*` tag push also publishes the notarized zip on GitHub Releases. To
-publish an existing tag, run **Release macOS** from `main` and enter the tag in
+publish an existing tag, run **Release** from `main` and enter the tag in
 **Existing v* tag to build, notarize and publish**.
 
 | Variable | Effect |
@@ -29,7 +29,8 @@ script/bundle-windows
 
 builds the release binary and compiles [`windows.iss`](windows.iss) with Inno Setup 6 into a
 per-user installer, `target/release/Logseq-Todo-v<version>-windows-x86_64-setup.exe`. CI runs it on
-`windows-latest` and uploads the installer as a workflow artifact; nothing signs it yet.
+`windows-latest` and uploads the installer as a workflow artifact, and the Release workflow attaches it
+to the GitHub Release of a `v*` tag; nothing signs it yet.
 
 ## The identifier
 

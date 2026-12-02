@@ -6,7 +6,7 @@ import yaml
 
 class ReleaseSecretsTest(unittest.TestCase):
     def test_secrets_are_available_only_in_their_packaging_step(self):
-        workflow = Path(__file__).resolve().parents[1] / "workflows/release-macos.yml"
+        workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"
         config = yaml.safe_load(workflow.read_text())
         jobs = config["jobs"]
         signing = {
@@ -35,22 +35,30 @@ class ReleaseSecretsTest(unittest.TestCase):
         self.assertNotIn("secrets.", str(config))
 
     def test_release_publishes_the_packaged_artifact_with_job_scoped_write_permission(self):
-        workflow = Path(__file__).resolve().parents[1] / "workflows/release-macos.yml"
+        workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"
         config = yaml.safe_load(workflow.read_text())
         package = config["jobs"]["package-macos"]
+        windows = config["jobs"]["package-windows"]
         publish = config["jobs"]["publish-release"]
         self.assertEqual(config["permissions"], {"contents": "read"})
         self.assertNotIn("permissions", package)
+        self.assertNotIn("permissions", windows)
         self.assertEqual(publish["permissions"], {"contents": "write"})
-        self.assertEqual(publish["needs"], "package-macos")
+        self.assertEqual(publish["needs"], ["package-macos", "package-windows"])
+        self.assertEqual(windows["if"], publish["if"])
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", publish["if"])
 
         notarize = next(step for step in package["steps"] if step.get("run") == "script/bundle-mac notarize")
-        upload = next(step for step in package["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
-        download, create = publish["steps"]
+        upload = self.upload_step(package)
+        download_mac, download_windows, create = publish["steps"]
         self.assertLess(package["steps"].index(notarize), package["steps"].index(upload))
-        self.assertEqual(download["with"]["name"], upload["with"]["name"])
-        self.assertIn('gh release create "$RELEASE_TAG" "$zip" --verify-tag', create["run"])
+        self.assertEqual(download_mac["with"]["name"], upload["with"]["name"])
+        self.assertEqual(download_windows["with"]["name"], self.upload_step(windows)["with"]["name"])
+        self.assertIn('gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag', create["run"])
+
+    @staticmethod
+    def upload_step(job):
+        return next(step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
 
 
 if __name__ == "__main__":

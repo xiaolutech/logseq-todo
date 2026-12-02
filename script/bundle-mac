@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Build, sign and zip Logseq Todo.app. The Release macOS workflow runs this same script.
+# Build, sign and zip Logseq Todo.app. The Release workflow runs this same script.
 #
 # Signing: with APPLE_SIGNING_IDENTITY set, signs with that Developer ID. When
 # APPLE_CERTIFICATE (base64 .p12) and APPLE_CERTIFICATE_PASSWORD are set too, the certificate
