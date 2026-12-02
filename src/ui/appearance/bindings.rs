@@ -4,12 +4,13 @@ use gpui::{AnyElement, Context, Div, div, prelude::*};
 use logseq_todo::{presentation::calendar_buckets, tasks::View};
 
 use super::super::{Editor, TodoApp};
+use super::actions::ViewAction;
 use super::calendar::{CalendarContent, CalendarItem, CalendarView};
 use super::details::TaskDetailsView;
-use super::filter_bar::FilterBar;
 use super::row::{ItemMotion, TaskItemView};
-use super::sidebar::SidebarView;
 use super::theme::Palette;
+use crate::locale::Locale;
+use crate::ui::components::navigation::{FilterBar, NavEntry, Shortcut, Sidebar, SidebarEvent};
 
 impl TodoApp {
     pub(super) fn task_row(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -80,28 +81,48 @@ impl TodoApp {
             compact,
             locale: self.locale,
             palette: p,
-            actions: self.view_actions(cx),
+            on_tag: self.view_actions(cx).map(ViewAction::SetTag),
         }
     }
 
     pub(super) fn sidebar_frame(p: Palette) -> Div {
-        SidebarView::frame(p)
+        Sidebar::frame(p)
     }
 
-    pub(super) fn sidebar(&self, p: Palette, cx: &mut Context<Self>) -> SidebarView {
-        SidebarView {
+    pub(super) fn sidebar(&self, p: Palette, cx: &mut Context<Self>) -> Sidebar {
+        let count = |view| NavEntry {
+            view,
+            count: Some(self.view_count(view)),
+        };
+        Sidebar {
             locale: self.locale,
-            view: self.view,
-            graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
-            planning: View::PLANNING
-                .into_iter()
-                .map(|view| (view, self.view_count(view)))
-                .collect(),
-            statuses: self.status_views(),
-            show_shortcuts: self.show_shortcuts,
             palette: p,
+            selected: self.view,
+            graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
+            views: View::PLANNING
+                .into_iter()
+                .map(count)
+                .chain([NavEntry {
+                    view: View::Calendar,
+                    count: None,
+                }])
+                .collect(),
+            statuses: self
+                .status_views()
+                .into_iter()
+                .map(|(view, count)| NavEntry {
+                    view,
+                    count: Some(count),
+                })
+                .collect(),
+            shortcuts: shortcuts(self.locale),
+            show_shortcuts: self.show_shortcuts,
             settings: self.settings(cx).into_any_element(),
-            actions: self.view_actions(cx),
+            on_event: self.view_actions(cx).map(|event| match event {
+                SidebarEvent::ChooseGraph => ViewAction::ChooseGraph,
+                SidebarEvent::Navigate(view) => ViewAction::Navigate(view),
+                SidebarEvent::ToggleShortcuts => ViewAction::ToggleShortcuts,
+            }),
         }
     }
 
@@ -167,4 +188,23 @@ impl TodoApp {
             notices,
         }
     }
+}
+
+/// The keys `TodoApp::key_down` binds, in legend order.
+fn shortcuts(lang: Locale) -> Vec<Shortcut> {
+    [
+        ("j / k", lang.text("shortcut-move")),
+        ("x", lang.text("shortcut-complete")),
+        ("w", lang.text("shortcut-work")),
+        ("e", lang.text("shortcut-edit")),
+        ("o", lang.text("open-in-logseq")),
+        ("1–0", lang.text("shortcut-view")),
+        ("c", lang.view(View::Calendar)),
+        ("/", lang.text("shortcut-search")),
+        ("Esc", lang.text("shortcut-clear-filters")),
+        ("t / d", lang.text("shortcut-appearance")),
+    ]
+    .into_iter()
+    .map(|(keys, label)| Shortcut { keys, label })
+    .collect()
 }

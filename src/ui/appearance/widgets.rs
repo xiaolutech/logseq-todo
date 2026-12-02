@@ -3,7 +3,7 @@ use gpui_component::{Sizable, button::Button};
 
 use super::theme::Palette;
 
-pub(super) fn glyph(path: &'static str, size: f32, color: u32) -> Svg {
+pub(in crate::ui) fn glyph(path: &'static str, size: f32, color: u32) -> Svg {
     svg()
         .path(path)
         .size(px(size))
@@ -11,7 +11,11 @@ pub(super) fn glyph(path: &'static str, size: f32, color: u32) -> Svg {
         .text_color(rgb(color))
 }
 
-pub(super) fn button(id: &'static str, label: impl Into<gpui::SharedString>, p: Palette) -> Button {
+pub(in crate::ui) fn button(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    p: Palette,
+) -> Button {
     Button::new(id)
         .small()
         .outline()
@@ -19,6 +23,6 @@ pub(super) fn button(id: &'static str, label: impl Into<gpui::SharedString>, p: 
         .label(label)
 }
 
-pub(super) fn ease_out(progress: f32) -> f32 {
+pub(in crate::ui) fn ease_out(progress: f32) -> f32 {
     1. - (1. - progress).powi(3)
 }

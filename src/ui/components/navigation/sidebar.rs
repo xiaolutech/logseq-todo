@@ -1,0 +1,148 @@
+use std::path::PathBuf;
+
+use gpui::{
+    AnyElement, App, Div, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb,
+};
+use logseq_todo::tasks::View;
+
+use super::graph::GraphChoice;
+use super::nav::{NavEntry, NavItem};
+use super::shortcuts::{Shortcut, ShortcutLegend};
+use crate::locale::Locale;
+use crate::ui::appearance::MACOS_TITLEBAR;
+use crate::ui::appearance::theme::Palette;
+use crate::ui::appearance::widgets::glyph;
+use crate::ui::events::EventHandler;
+
+#[derive(Clone)]
+pub(in crate::ui) enum SidebarEvent {
+    ChooseGraph,
+    Navigate(View),
+    ToggleShortcuts,
+}
+
+/// The navigation rail: brand and settings slot, graph choice, views, status views and shortcuts.
+#[derive(IntoElement)]
+pub(in crate::ui) struct Sidebar {
+    pub locale: Locale,
+    pub palette: Palette,
+    pub selected: View,
+    pub graph: Option<PathBuf>,
+    pub views: Vec<NavEntry>,
+    pub statuses: Vec<NavEntry>,
+    pub shortcuts: Vec<Shortcut>,
+    pub show_shortcuts: bool,
+    pub settings: AnyElement,
+    pub on_event: EventHandler<SidebarEvent>,
+}
+
+impl Sidebar {
+    /// The rail's surface without content, for chrome that must line up with it.
+    pub(in crate::ui) fn frame(p: Palette) -> Div {
+        div()
+            .w(px(220.))
+            .flex_shrink_0()
+            .bg(rgb(p.rail))
+            .border_r_1()
+            .border_color(rgb(p.rail_line))
+    }
+
+    fn brand(&self, settings: AnyElement) -> Div {
+        let p = self.palette;
+        div()
+            .flex()
+            .items_center()
+            .min_h(px(40.))
+            .gap_3()
+            .px(px(10.))
+            .child(
+                div()
+                    .size(px(28.))
+                    .rounded(px(8.))
+                    .bg(rgb(p.blue))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph("icons/check.svg", 17., p.button_ink)),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.locale.text("app-name")),
+                ),
+            )
+            .child(settings)
+    }
+
+    fn nav(&self, entry: NavEntry) -> NavItem {
+        NavItem {
+            entry,
+            selected: self.selected == entry.view,
+            locale: self.locale,
+            palette: self.palette,
+            on_select: self.on_event.map(SidebarEvent::Navigate),
+        }
+    }
+
+    fn views(&self) -> impl IntoElement {
+        let p = self.palette;
+        div()
+            .id("sidebar-views")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .mt_6()
+            .children(self.views.iter().map(|&entry| self.nav(entry)))
+            .when(!self.statuses.is_empty(), |el| {
+                el.child(
+                    div()
+                        .mt_6()
+                        .pt_5()
+                        .border_t_1()
+                        .border_color(rgb(p.rail_line))
+                        .mb(px(8.))
+                        .px(px(10.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(p.faint))
+                        .child(self.locale.text("by-status")),
+                )
+                .children(self.statuses.iter().map(|&entry| self.nav(entry)))
+            })
+    }
+}
+
+impl RenderOnce for Sidebar {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (lang, p) = (self.locale, self.palette);
+        let settings = std::mem::replace(&mut self.settings, div().into_any_element());
+        let graph = GraphChoice {
+            graph: self.graph.take(),
+            locale: lang,
+            palette: p,
+            on_choose: self.on_event.map(|()| SidebarEvent::ChooseGraph),
+        };
+        let shortcuts = ShortcutLegend {
+            shortcuts: std::mem::take(&mut self.shortcuts),
+            expanded: self.show_shortcuts,
+            locale: lang,
+            palette: p,
+            on_toggle: self.on_event.map(|()| SidebarEvent::ToggleShortcuts),
+        };
+        let views = self.views();
+        Self::frame(p)
+            .h_full()
+            .flex()
+            .flex_col()
+            .text_color(rgb(p.rail_ink))
+            .px_3()
+            .py_6()
+            .when(MACOS_TITLEBAR, |el| el.pt_2())
+            .child(self.brand(settings))
+            .child(graph)
+            .child(views)
+            .child(shortcuts)
+    }
+}
