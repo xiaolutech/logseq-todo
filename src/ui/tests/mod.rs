@@ -9,6 +9,7 @@ mod watcher;
 
 use std::collections::HashMap;
 
+use chrono::Local;
 use gpui::{Entity, IntoElement as _};
 
 use super::*;
@@ -52,6 +53,15 @@ fn reordered_page() -> String {
     .to_owned()
 }
 
+fn fixture_clock() -> chrono::DateTime<Local> {
+    NaiveDate::from_ymd_opt(2026, 12, 1)
+        .unwrap()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_local_timezone(Local)
+        .unwrap()
+}
+
 /// Loads `source` into a temporary graph and opens it in the app, rendering once.
 fn open_graph<'a>(
     cx: &'a mut gpui::TestAppContext,
@@ -64,14 +74,12 @@ fn open_graph<'a>(
     use gpui::{point, size};
 
     let (tmp, mut store) = graph(source);
-    let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-    let tasks = store.list(today, false).unwrap();
+    let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
-        let mut app = TodoApp::new(Locale::load(), window, cx);
+        let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
         app.store = Some(store);
         app.tasks = tasks;
-        app.today = today;
         app
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {

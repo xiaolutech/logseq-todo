@@ -141,14 +141,12 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
         })
         .collect::<String>();
     let (_tmp, mut store) = graph(&source);
-    let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-    let tasks = store.list(today, false).unwrap();
+    let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
-        let mut app = TodoApp::new(Locale::load(), window, cx);
+        let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
         app.store = Some(store);
         app.tasks = tasks;
-        app.today = today;
         app.show_completed = false;
         app
     });
