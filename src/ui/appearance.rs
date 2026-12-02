@@ -1,12 +1,7 @@
-pub(in crate::ui) mod actions;
 mod bindings;
 mod chrome;
-mod filter_bar;
 mod heading;
-pub(in crate::ui) mod highlight;
 mod list;
-pub(in crate::ui) mod theme;
-pub(in crate::ui) mod widgets;
 
 use super::Group;
 
@@ -19,9 +14,9 @@ fn page_label(task: &logseq_todo::tasks::Task, locale: crate::locale::Locale) ->
 }
 
 pub(super) fn apply_theme(dark: bool, window: &mut gpui::Window, cx: &mut gpui::App) {
+    use crate::ui::theme::{Palette, mixed_color};
     use gpui::{px, rgb};
     use gpui_component::{Theme, ThemeMode};
-    use theme::{Palette, mixed_color};
 
     Theme::change(
         if dark {

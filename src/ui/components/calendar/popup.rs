@@ -8,8 +8,8 @@ use gpui_component::{
 use super::chip::TaskChips;
 use super::{CalendarEntry, CalendarEvent};
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
 
 /// Every task of one day; it asks to close on its close button or a press outside it.
 #[derive(IntoElement)]

@@ -9,8 +9,8 @@ use super::chip::{CHIP_GAP, CHIP_HEIGHT, TaskChips};
 use super::popup::DayPopup;
 use super::{CalendarDays, CalendarEntry, CalendarEvent};
 use crate::locale::Locale;
-use crate::ui::appearance::theme::{Palette, mixed_color};
 use crate::ui::events::EventHandler;
+use crate::ui::theme::{Palette, mixed_color};
 
 const CELL_HEADER: f32 = 38.;
 

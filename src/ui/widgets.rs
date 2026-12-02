@@ -1,7 +1,7 @@
 use gpui::{Svg, prelude::*, px, rgb, svg};
 use gpui_component::{Sizable, button::Button};
 
-use super::theme::Palette;
+use crate::ui::theme::Palette;
 
 pub(in crate::ui) fn glyph(path: &'static str, size: f32, color: u32) -> Svg {
     svg()

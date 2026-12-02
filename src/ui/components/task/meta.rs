@@ -4,8 +4,8 @@ use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::deadline_soon;
 
 use crate::locale::Locale;
-use crate::ui::appearance::theme::{Palette, mixed_color};
-use crate::ui::appearance::widgets::glyph;
+use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::widgets::glyph;
 
 /// The line under a task title: its page, SCHEDULED/DEADLINE chips, parent-block breadcrumb and,
 /// in activity views, when it last changed.

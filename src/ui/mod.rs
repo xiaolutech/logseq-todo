@@ -10,10 +10,12 @@ mod events;
 mod filter;
 mod motion;
 mod session;
+mod theme;
 mod updates;
 mod view;
 mod view_actions;
 mod watch;
+mod widgets;
 
 use std::{collections::VecDeque, path::PathBuf};
 

@@ -4,8 +4,8 @@ use logseq_todo::tasks::View;
 
 use super::super::TodoApp;
 use super::MACOS_TITLEBAR;
-use super::theme::{Palette, mixed_color};
-use super::widgets::{button, glyph};
+use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::widgets::{button, glyph};
 
 impl TodoApp {
     pub(super) fn heading(&self, total: usize, p: Palette, cx: &Context<Self>) -> Div {

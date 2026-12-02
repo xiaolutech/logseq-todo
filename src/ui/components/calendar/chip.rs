@@ -5,9 +5,9 @@ use logseq_todo::tasks::TaskId;
 
 use super::{CalendarEntry, CalendarEvent};
 use crate::locale::Locale;
-use crate::ui::appearance::theme::{Palette, mixed_color};
-use crate::ui::appearance::widgets::glyph;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::widgets::glyph;
 
 pub(super) const CHIP_HEIGHT: f32 = 20.;
 pub(super) const CHIP_GAP: f32 = 2.;

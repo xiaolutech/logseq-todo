@@ -7,8 +7,8 @@ use logseq_graph::domain::Priority;
 
 use super::{TaskAction, menu::priority_menu};
 use crate::locale::Locale;
-use crate::ui::appearance::theme::{Palette, mixed_color};
 use crate::ui::events::EventHandler;
+use crate::ui::theme::{Palette, mixed_color};
 
 /// The inline `#A` chip before a task title; it opens the priority menu.
 #[derive(IntoElement)]

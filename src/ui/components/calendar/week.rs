@@ -7,7 +7,7 @@ use super::CalendarDays;
 use super::CalendarEntry;
 use super::chip::TaskChips;
 use crate::locale::Locale;
-use crate::ui::appearance::theme::{Palette, mixed_color};
+use crate::ui::theme::{Palette, mixed_color};
 
 /// Seven Monday-first columns of the anchor's week; days outside the calendar range stay empty.
 #[derive(IntoElement)]

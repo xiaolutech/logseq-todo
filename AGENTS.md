@@ -12,6 +12,6 @@ configured in `prek.toml`.
 | `packaging/` | App bundle metadata, the icon source and the signing and notarization guide |
 | `src/tasks/` | Task model, task store and graph IO, view predicates and edit types, behind one facade |
 | `src/presentation.rs` | View policy: grouping, ordering and completion rules |
-| `src/ui/` | GPUI shell and its submodules: command queue and session, editor, motion, `appearance/*`, activity, watch |
+| `src/ui/` | GPUI shell, command queue/session, editor, motion, activity and watch; `appearance/` composes pages, `components/` holds task/calendar/navigation views, and theme/widgets are shared |
 | `src/locale.rs` | Localization |
 | `fixtures/` | Synthetic Markdown graphs for tests and demos |

@@ -1,7 +1,7 @@
 use gpui::{App, IntoElement, RenderOnce, StyledText, Window, div, prelude::*, px, rgb};
 
-use crate::ui::appearance::highlight::title_highlights;
-use crate::ui::appearance::theme::Palette;
+use super::highlight::title_highlights;
+use crate::ui::theme::Palette;
 
 /// Logseq block text with its `[[refs]]` and `#tags` highlighted.
 pub(super) fn rich_text(text: String, p: Palette) -> StyledText {

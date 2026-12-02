@@ -8,9 +8,9 @@ use gpui_component::{
 use logseq_todo::tasks::Tag;
 
 use crate::locale::Locale;
-use crate::ui::appearance::theme::Palette;
-use crate::ui::appearance::widgets::glyph;
 use crate::ui::events::EventHandler;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::glyph;
 
 /// The search field beside the tag filter. The caller owns the search input entity.
 #[derive(IntoElement)]
