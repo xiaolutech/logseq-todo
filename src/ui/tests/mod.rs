@@ -77,10 +77,13 @@ fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
 
     for (dark, toggle) in [(false, true), (true, true), (false, false)] {
         let (view, window) = cx.add_window_view(|window, cx| {
-            TodoApp::with_theme_path(
+            TodoApp::with_preferences(
                 Locale::load(),
                 fixture_clock,
-                Some(file.clone()),
+                AppearancePreferences {
+                    theme: Some(file.clone()),
+                    density: None,
+                },
                 window,
                 cx,
             )
@@ -90,6 +93,34 @@ fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
             assert_eq!(gpui_component::Theme::global(cx).is_dark(), dark);
             if toggle {
                 view.update(cx, |app, cx| app.toggle_theme(window, cx));
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn restores_density_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config/density");
+    cx.update(gpui_component::init);
+
+    for (compact, toggle) in [(false, true), (true, true), (false, false)] {
+        let (view, window) = cx.add_window_view(|window, cx| {
+            TodoApp::with_preferences(
+                Locale::load(),
+                fixture_clock,
+                AppearancePreferences {
+                    theme: None,
+                    density: Some(file.clone()),
+                },
+                window,
+                cx,
+            )
+        });
+        window.update(|_, cx| {
+            assert_eq!(view.read(cx).compact, compact);
+            if toggle {
+                view.update(cx, TodoApp::toggle_density);
             }
         });
     }

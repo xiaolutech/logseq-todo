@@ -2,6 +2,7 @@
 
 mod activity;
 mod appearance;
+mod appearance_preferences;
 mod command;
 mod components;
 mod day;
@@ -11,7 +12,6 @@ mod filter;
 mod motion;
 mod session;
 mod theme;
-mod theme_preference;
 mod updates;
 mod view;
 mod view_actions;
@@ -30,6 +30,7 @@ use logseq_todo::tasks::{Change, Task, TaskId, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
+use appearance_preferences::AppearancePreferences;
 use command::Command;
 // Bound here rather than in each child, because `ui::appearance::*` reads them as `super::super::*`.
 use editor::Editor;
@@ -62,8 +63,8 @@ pub struct TodoApp {
     list: ListState,
     selected: Option<TaskId>,
     dark: bool,
-    theme_path: Option<PathBuf>,
     compact: bool,
+    preferences: AppearancePreferences,
     show_shortcuts: bool,
     activity: Activity,
     sync_dates: bool,
@@ -81,7 +82,13 @@ pub struct TodoApp {
 
 impl TodoApp {
     pub fn new(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_theme_path(locale, Local::now, logseq_todo::paths::theme(), window, cx)
+        Self::with_preferences(
+            locale,
+            Local::now,
+            AppearancePreferences::for_user(),
+            window,
+            cx,
+        )
     }
 
     #[cfg(test)]
@@ -91,17 +98,17 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with_theme_path(locale, clock, None, window, cx)
+        Self::with_preferences(locale, clock, AppearancePreferences::default(), window, cx)
     }
 
-    fn with_theme_path(
+    fn with_preferences(
         locale: Locale,
         clock: impl Fn() -> DateTime<Local> + 'static,
-        theme_path: Option<PathBuf>,
+        preferences: AppearancePreferences,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let dark = theme_preference::load(theme_path.as_deref());
+        let dark = preferences.dark();
         appearance::apply_theme(dark, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -132,8 +139,8 @@ impl TodoApp {
             list: ListState::new(0, ListAlignment::Top, px(240.)),
             selected: None,
             dark,
-            theme_path,
-            compact: false,
+            compact: preferences.compact(),
+            preferences,
             show_shortcuts: false,
             activity: Activity::default(),
             sync_dates: false,
@@ -215,7 +222,7 @@ impl TodoApp {
     pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dark = !self.dark;
         appearance::apply_theme(self.dark, window, cx);
-        if let Err(error) = theme_preference::save(self.theme_path.as_deref(), self.dark) {
+        if let Err(error) = self.preferences.save_theme(self.dark) {
             self.error = Some(self.locale.error("error-save-theme", error));
         }
         cx.notify();
@@ -223,6 +230,9 @@ impl TodoApp {
 
     pub(super) fn toggle_density(&mut self, cx: &mut Context<Self>) {
         self.compact = !self.compact;
+        if let Err(error) = self.preferences.save_density(self.compact) {
+            self.error = Some(self.locale.error("error-save-density", error));
+        }
         cx.notify();
     }
 

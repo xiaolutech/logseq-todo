@@ -64,6 +64,10 @@ pub fn theme() -> Option<PathBuf> {
     Some(dirs()?.config_dir().join("theme"))
 }
 
+pub fn density() -> Option<PathBuf> {
+    Some(dirs()?.config_dir().join("density"))
+}
+
 pub fn automatic_updates() -> Option<PathBuf> {
     Some(dirs()?.config_dir().join("automatic-updates"))
 }
