@@ -8,20 +8,15 @@ use gpui_component::{
 use logseq_todo::tasks::View;
 
 use super::super::TodoApp;
+use super::MACOS_TITLEBAR;
 use super::theme::{Palette, mixed_color};
 use super::widgets::{button, glyph};
-use super::{MACOS_TITLEBAR, TITLEBAR_HEIGHT};
 
 impl TodoApp {
     pub(super) fn heading(&self, total: usize, p: Palette, cx: &Context<Self>) -> Div {
         let lang = self.locale;
         div()
-            .pt(px(67.)
-                - if MACOS_TITLEBAR {
-                    TITLEBAR_HEIGHT
-                } else {
-                    px(0.)
-                })
+            .pt(if MACOS_TITLEBAR { px(12.) } else { px(67.) })
             .flex()
             .flex_col()
             .gap_1()
