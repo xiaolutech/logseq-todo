@@ -102,6 +102,9 @@ impl TodoApp {
                                 app.error = Some(app.locale.error("error-watch-graph", error));
                             }
                         }
+                        if let Err(error) = crate::last_graph::save(store.root()) {
+                            app.error = Some(app.locale.error("error-save-last-graph", error));
+                        }
                         app.root = Some(store.root().to_owned());
                         app.store = Some(store);
                         app.tasks = tasks;

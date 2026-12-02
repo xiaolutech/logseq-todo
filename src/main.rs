@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod last_graph;
 mod locale;
 mod ui;
 mod update;
@@ -73,7 +74,8 @@ fn main() {
     let initial = std::env::args_os()
         .nth(1)
         .or_else(|| std::env::var_os("LOGSEQ_GRAPH"))
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+        .or_else(last_graph::load);
 
     gpui_platform::application()
         .with_assets(Icons)

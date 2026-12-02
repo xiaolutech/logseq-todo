@@ -92,6 +92,7 @@ error-record-activity = Task saved, but activity could not be recorded: { $detai
 error-refresh = Could not refresh tasks: { $detail }
 error-watch-graph = Could not watch graph files. Use Refresh to load external changes: { $detail }
 error-save-language = Could not save language preference: { $detail }
+error-save-last-graph = Could not remember this graph for next time: { $detail }
 error-startup = Cannot open Logseq Todo: { $detail }
 error-edit-task = Could not edit task: { $detail }
 error-invalid-title = Enter non-empty task text.

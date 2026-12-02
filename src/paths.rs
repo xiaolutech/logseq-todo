@@ -64,6 +64,11 @@ pub fn automatic_updates() -> Option<PathBuf> {
     Some(dirs()?.config_dir().join("automatic-updates"))
 }
 
+/// The file holding the graph opened last, which the app reopens at startup.
+pub fn last_graph() -> Option<PathBuf> {
+    Some(dirs()?.config_dir().join("last-graph"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

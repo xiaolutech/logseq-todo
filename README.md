@@ -26,7 +26,7 @@ mise install
 mise exec -- cargo run -- /path/to/graph
 ```
 
-Omit the path to use the folder picker, or set `LOGSEQ_GRAPH`. On Debian/Ubuntu,
+Omit the path to reopen the last graph or use the folder picker, or set `LOGSEQ_GRAPH`. On Debian/Ubuntu,
 install `pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev
 libxcb1-dev libwayland-dev libvulkan1` and a Vulkan driver (e.g.
 `mesa-vulkan-drivers`); the Linux picker needs a desktop portal.
