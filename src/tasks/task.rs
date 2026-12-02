@@ -261,24 +261,37 @@ impl Task {
 
 /// The line a nested bullet contributes to its task's preview.
 ///
-/// A block's text can open with property or drawer lines, which describe the bullet rather than say
-/// anything, so the first line with content is the one worth showing.
+/// A block's text can hold property lines and drawers, which describe the bullet rather than say
+/// anything, so the first other line with content is the one worth showing. Logseq Graph decides
+/// which lines are properties; a drawer is a `:NAME:` line closed by a later `:END:`.
 pub(super) fn preview_text(text: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let line = line.trim();
-        (!line.is_empty() && !line.starts_with(':') && !is_property_line(line))
-            .then(|| line.to_owned())
-    })
+    let facts = editable_facts(text);
+    let content = facts.blocks().first()?.editable_text();
+    let mut lines = content.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if is_drawer_open(line) {
+            let mut rest = lines.clone();
+            if rest.any(|line| line.eq_ignore_ascii_case(":END:")) {
+                lines = rest;
+                continue;
+            }
+        }
+        if !line.is_empty() {
+            return Some(line.to_owned());
+        }
+    }
+    None
 }
 
-fn is_property_line(line: &str) -> bool {
-    let Some((key, _)) = line.split_once("::") else {
-        return false;
-    };
-    !key.is_empty()
-        && key
-            .chars()
-            .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
+fn is_drawer_open(line: &str) -> bool {
+    line.strip_prefix(':')
+        .and_then(|rest| rest.strip_suffix(':'))
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
+        })
 }
 
 pub(super) fn parent_title(text: &str) -> &str {
