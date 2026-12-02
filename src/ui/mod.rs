@@ -31,7 +31,7 @@ use command::Command;
 // Bound here rather than in each child, because `ui::appearance::*` reads them as `super::super::*`.
 use editor::Editor;
 use filter::Filters;
-use motion::{LEAVE_ANIMATION, STATUS_ANIMATION, StatusMotion, UndoStatus};
+use motion::{StatusMotion, UndoStatus};
 
 pub struct TodoApp {
     locale: Locale,

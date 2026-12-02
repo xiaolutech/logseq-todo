@@ -1,13 +1,19 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use gpui::{AnyElement, Context, Div, div, prelude::*};
-use logseq_todo::{presentation::calendar_buckets, tasks::View};
+use logseq_todo::{
+    presentation::calendar_buckets,
+    tasks::{TaskId, View},
+};
 
+use super::super::components::task::{
+    RowMotion, TaskDetails, TaskDetailsEvent, TaskRow, TaskRowEvent,
+};
+use super::super::events::EventHandler;
 use super::super::{Editor, TodoApp};
 use super::actions::ViewAction;
 use super::calendar::{CalendarContent, CalendarItem, CalendarView};
-use super::details::TaskDetailsView;
-use super::row::{ItemMotion, TaskItemView};
+use super::page_label;
 use super::theme::Palette;
 use crate::locale::Locale;
 use crate::ui::components::navigation::{FilterBar, NavEntry, Shortcut, Sidebar, SidebarEvent};
@@ -15,14 +21,14 @@ use crate::ui::components::navigation::{FilterBar, NavEntry, Shortcut, Sidebar, 
 impl TodoApp {
     pub(super) fn task_row(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let task = &self.tasks[index];
-        TaskItemView {
+        TaskRow {
             index,
             task: task.clone(),
             motion: self
                 .motion
                 .as_ref()
                 .filter(|motion| motion.before.same_position(task))
-                .map(|motion| ItemMotion {
+                .map(|motion| RowMotion {
                     before: motion.before.status,
                     collapsing: motion.collapsing,
                     height: motion.height,
@@ -32,17 +38,30 @@ impl TodoApp {
             compact: self.compact,
             locale: self.locale,
             today: self.today,
-            show_page: self.terminal_view()
-                || matches!(self.view, View::Today | View::Upcoming | View::Someday),
+            page: (self.terminal_view()
+                || matches!(self.view, View::Today | View::Upcoming | View::Someday))
+            .then(|| page_label(task, self.locale)),
             highlight_due_soon: self.view == View::Today,
             activity_time: self
                 .terminal_view()
                 .then(|| self.activity.time(task))
                 .flatten(),
             palette: p,
-            actions: self.view_actions(cx),
+            on_event: self.task_row_events(task.id().clone(), cx),
         }
         .into_any_element()
+    }
+
+    pub(in crate::ui) fn task_row_events(
+        &self,
+        id: TaskId,
+        cx: &Context<Self>,
+    ) -> EventHandler<TaskRowEvent> {
+        self.view_actions(cx).map(move |event| match event {
+            TaskRowEvent::Select => ViewAction::SelectTask(id.clone()),
+            TaskRowEvent::Activate(change) => ViewAction::ActivateTask(id.clone(), change),
+            TaskRowEvent::Edit(change) => ViewAction::EditTask(id.clone(), change),
+        })
     }
 
     pub(super) fn details(
@@ -54,8 +73,11 @@ impl TodoApp {
         let Some(index) = self.task_index(&editor.task) else {
             return div().id("task-details-missing").into_any_element();
         };
-        TaskDetailsView {
-            task: self.tasks[index].clone(),
+        let task = &self.tasks[index];
+        let id = task.id().clone();
+        TaskDetails {
+            task: task.clone(),
+            page: page_label(task, self.locale),
             input: editor.input.clone(),
             dates: editor.dates.clone(),
             locale: self.locale,
@@ -63,7 +85,11 @@ impl TodoApp {
             busy: self.busy(),
             error: self.error.clone(),
             palette: p,
-            actions: self.view_actions(cx),
+            on_event: self.view_actions(cx).map(move |event| match event {
+                TaskDetailsEvent::Edit(change) => ViewAction::EditTask(id.clone(), change),
+                TaskDetailsEvent::Close => ViewAction::CloseDetails,
+                TaskDetailsEvent::OpenSource => ViewAction::OpenSource(id.clone()),
+            }),
         }
         .into_any_element()
     }

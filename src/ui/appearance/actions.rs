@@ -2,20 +2,13 @@ use std::rc::Rc;
 
 use chrono::NaiveDate;
 use gpui::{App, Window};
-use logseq_graph::domain::{Priority, TaskMarker};
 use logseq_todo::{
     presentation::CalendarMode,
     tasks::{Tag, TaskId, View},
 };
 
+pub(in crate::ui) use crate::ui::components::task::TaskAction;
 use crate::ui::events::EventHandler;
-
-#[derive(Clone, Copy)]
-pub(in crate::ui) enum TaskAction {
-    Complete,
-    Status(TaskMarker),
-    Priority(Option<Priority>),
-}
 
 #[derive(Clone)]
 pub(in crate::ui) enum ViewAction {

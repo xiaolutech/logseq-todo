@@ -5,7 +5,10 @@ use logseq_graph::document::{extract_page_refs, extract_tags};
 
 use super::theme::{Palette, mixed_color};
 
-pub(super) fn title_highlights(title: &str, p: Palette) -> Vec<(Range<usize>, HighlightStyle)> {
+pub(in crate::ui) fn title_highlights(
+    title: &str,
+    p: Palette,
+) -> Vec<(Range<usize>, HighlightStyle)> {
     let style = |color| HighlightStyle {
         color: Some(rgb(color).into()),
         ..Default::default()

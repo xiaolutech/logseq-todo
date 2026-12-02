@@ -1,1 +1,26 @@
 //! Task presentation components.
+
+mod children;
+mod details;
+mod marker;
+mod menu;
+mod meta;
+mod priority;
+mod row;
+mod source;
+mod title;
+
+use logseq_graph::domain::{Priority, TaskMarker};
+
+pub(in crate::ui) use details::{TaskDetails, TaskDetailsEvent};
+#[cfg(test)]
+pub(in crate::ui) use menu::task_menu_item;
+pub(in crate::ui) use row::{RowMotion, TaskRow, TaskRowEvent};
+
+/// An edit a task control asks for; the caller decides which task it applies to.
+#[derive(Clone, Copy)]
+pub(in crate::ui) enum TaskAction {
+    Complete,
+    Status(TaskMarker),
+    Priority(Option<Priority>),
+}
