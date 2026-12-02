@@ -9,10 +9,10 @@ use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
 
 const QUALIFIER: &str = "com";
-const ORGANIZATION: &str = "zhaochunqi";
+const ORGANIZATION: &str = "xiaolutech";
 const APPLICATION: &str = "logseq-todo";
 
-/// The app's directories: `com.zhaochunqi.logseq-todo` on macOS.
+/// The app's directories: `com.xiaolutech.logseq-todo` on macOS.
 pub fn dirs() -> Option<ProjectDirs> {
     ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)
 }
@@ -60,9 +60,9 @@ mod tests {
         let dirs = dirs().unwrap();
         assert!(
             dirs.data_local_dir()
-                .ends_with("com.zhaochunqi.logseq-todo")
+                .ends_with("com.xiaolutech.logseq-todo")
         );
-        assert!(dirs.cache_dir().ends_with("com.zhaochunqi.logseq-todo"));
+        assert!(dirs.cache_dir().ends_with("com.xiaolutech.logseq-todo"));
     }
 
     #[test]

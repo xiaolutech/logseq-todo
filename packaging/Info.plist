@@ -7,7 +7,7 @@
   <key>CFBundleExecutable</key>
   <string>logseq-todo</string>
   <key>CFBundleIdentifier</key>
-  <string>com.zhaochunqi.logseq-todo</string>
+  <string>com.xiaolutech.logseq-todo</string>
   <key>CFBundleName</key>
   <string>Logseq Todo</string>
   <key>CFBundlePackageType</key>
