@@ -46,3 +46,13 @@ jobs:
       - if: runner.os == 'Windows'
         name: Build
         run: cargo build --locked
+      # The bare exe is what a Windows user runs today: nothing packages or signs it yet, and a
+      # windows-latest runner is x64, so the name says x86_64 rather than implying a native arm64
+      # build that is not made.
+      - if: runner.os == 'Windows'
+        name: Upload the Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Logseq-Todo-windows-x86_64
+          path: target/release/logseq-todo.exe
+          if-no-files-found: error
