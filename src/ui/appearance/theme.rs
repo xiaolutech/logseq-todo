@@ -2,35 +2,35 @@ use gpui::{Rgba, rgb};
 use logseq_graph::domain::{Priority, TaskMarker};
 
 #[derive(Clone, Copy)]
-pub(super) struct Palette {
-    pub(super) canvas: u32,
-    pub(super) rail: u32,
-    pub(super) panel: u32,
-    pub(super) line: u32,
-    pub(super) ink: u32,
-    pub(super) muted: u32,
-    pub(super) faint: u32,
-    pub(super) hover: u32,
-    pub(super) selected: u32,
-    pub(super) rail_ink: u32,
-    pub(super) rail_line: u32,
-    pub(super) rail_selected: u32,
-    pub(super) rail_selected_ink: u32,
-    pub(super) blue: u32,
-    pub(super) blue_tint: u32,
-    pub(super) blue_ink: u32,
-    pub(super) button_ink: u32,
-    pub(super) red: u32,
-    pub(super) priority_a: u32,
-    pub(super) priority_c: u32,
-    pub(super) link: u32,
-    pub(super) green: u32,
-    pub(super) amber: u32,
-    pub(super) warning_ink: u32,
+pub(in crate::ui) struct Palette {
+    pub(in crate::ui) canvas: u32,
+    pub(in crate::ui) rail: u32,
+    pub(in crate::ui) panel: u32,
+    pub(in crate::ui) line: u32,
+    pub(in crate::ui) ink: u32,
+    pub(in crate::ui) muted: u32,
+    pub(in crate::ui) faint: u32,
+    pub(in crate::ui) hover: u32,
+    pub(in crate::ui) selected: u32,
+    pub(in crate::ui) rail_ink: u32,
+    pub(in crate::ui) rail_line: u32,
+    pub(in crate::ui) rail_selected: u32,
+    pub(in crate::ui) rail_selected_ink: u32,
+    pub(in crate::ui) blue: u32,
+    pub(in crate::ui) blue_tint: u32,
+    pub(in crate::ui) blue_ink: u32,
+    pub(in crate::ui) button_ink: u32,
+    pub(in crate::ui) red: u32,
+    pub(in crate::ui) priority_a: u32,
+    pub(in crate::ui) priority_c: u32,
+    pub(in crate::ui) link: u32,
+    pub(in crate::ui) green: u32,
+    pub(in crate::ui) amber: u32,
+    pub(in crate::ui) warning_ink: u32,
 }
 
 impl Palette {
-    pub(super) fn new(dark: bool) -> Self {
+    pub(in crate::ui) fn new(dark: bool) -> Self {
         if dark {
             Self {
                 canvas: 0x17202d,
@@ -88,7 +88,7 @@ impl Palette {
         }
     }
 
-    pub(super) fn priority(self, priority: Priority) -> u32 {
+    pub(in crate::ui) fn priority(self, priority: Priority) -> u32 {
         match priority {
             Priority::A => self.priority_a,
             Priority::B => self.amber,
@@ -96,7 +96,7 @@ impl Palette {
         }
     }
 
-    pub(super) fn status(self, status: TaskMarker) -> u32 {
+    pub(in crate::ui) fn status(self, status: TaskMarker) -> u32 {
         match status {
             TaskMarker::Doing | TaskMarker::InProgress | TaskMarker::Now => self.blue,
             TaskMarker::Done => self.green,
@@ -105,7 +105,7 @@ impl Palette {
         }
     }
 
-    pub(super) fn pill_border(self, status: TaskMarker) -> u32 {
+    pub(in crate::ui) fn pill_border(self, status: TaskMarker) -> u32 {
         match status {
             TaskMarker::Doing
             | TaskMarker::InProgress
@@ -118,11 +118,11 @@ impl Palette {
     }
 }
 
-pub(super) fn mix(from: u32, to: u32, progress: f32) -> Rgba {
+pub(in crate::ui) fn mix(from: u32, to: u32, progress: f32) -> Rgba {
     rgb(mixed_color(from, to, progress))
 }
 
-pub(super) fn mixed_color(from: u32, to: u32, progress: f32) -> u32 {
+pub(in crate::ui) fn mixed_color(from: u32, to: u32, progress: f32) -> u32 {
     let channel = |shift: u32| {
         let start = ((from >> shift) & 255u32) as f32;
         let end = ((to >> shift) & 255u32) as f32;

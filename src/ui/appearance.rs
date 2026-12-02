@@ -8,14 +8,13 @@ mod heading;
 mod highlight;
 mod list;
 mod row;
-mod sidebar;
 pub(in crate::ui) mod task_controls;
-mod theme;
-mod widgets;
+pub(in crate::ui) mod theme;
+pub(in crate::ui) mod widgets;
 
 use super::Group;
 
-const MACOS_TITLEBAR: bool = cfg!(target_os = "macos");
+pub(in crate::ui) const MACOS_TITLEBAR: bool = cfg!(target_os = "macos");
 const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
 
 fn page_label(task: &logseq_todo::tasks::Task, locale: crate::locale::Locale) -> String {
