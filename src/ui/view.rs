@@ -31,7 +31,7 @@ impl TodoApp {
         let calendar_range = if self.view == View::Calendar {
             let mut dates = self
                 .calendar_mode
-                .weeks(self.calendar_date)
+                .weeks(self.calendar_anchor)
                 .into_iter()
                 .flatten()
                 .flatten();
@@ -62,7 +62,7 @@ impl TodoApp {
 
     pub(super) fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         if view == View::Calendar && self.view != view {
-            self.calendar_date = self.today;
+            self.calendar_anchor = self.today;
         }
         self.view = view;
         self.calendar_popup = None;
@@ -75,7 +75,7 @@ impl TodoApp {
     }
 
     pub(super) fn show_calendar_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
-        self.calendar_date = date;
+        self.calendar_anchor = date;
         self.calendar_popup = None;
         cx.notify();
     }
@@ -83,7 +83,8 @@ impl TodoApp {
     pub(super) fn switch_calendar_mode(&mut self, mode: CalendarMode, cx: &mut Context<Self>) {
         if mode != self.calendar_mode {
             self.calendar_mode = mode;
-            self.show_calendar_date(mode.switch_to(self.calendar_date, self.today), cx);
+            self.calendar_popup = None;
+            cx.notify();
         }
     }
 

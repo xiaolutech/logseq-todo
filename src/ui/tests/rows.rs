@@ -103,6 +103,29 @@ fn calendar_week_filters_tags_to_its_columns_and_remembers_the_mode(cx: &mut gpu
 }
 
 #[gpui::test]
+fn calendar_month_week_round_trip_preserves_the_anchor_at_a_year_boundary(
+    cx: &mut gpui::TestAppContext,
+) {
+    use chrono::NaiveDate;
+    use logseq_todo::presentation::{CalendarMode, calendar_week};
+
+    let (_tmp, view, window) = open_graph(cx, "");
+    let january = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+    window.simulate_keystrokes("c");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.show_calendar_date(january, cx);
+            app.switch_calendar_mode(CalendarMode::Week, cx);
+            let week = calendar_week(app.calendar_anchor);
+            assert_eq!(week[0], NaiveDate::from_ymd_opt(2026, 12, 28));
+            assert_eq!(week[6], NaiveDate::from_ymd_opt(2027, 1, 3));
+            app.switch_calendar_mode(CalendarMode::Month, cx);
+            assert_eq!(app.calendar_anchor, january);
+        });
+    });
+}
+
+#[gpui::test]
 fn calendar_overflow_stays_in_a_dismissible_day_popup(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 

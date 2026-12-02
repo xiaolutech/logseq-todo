@@ -27,24 +27,22 @@ impl CalendarMode {
 
     pub fn step(self, date: NaiveDate, next: bool) -> Option<NaiveDate> {
         match (self, next) {
-            (Self::Month, _) => {
-                let first = date.with_day(1)?;
-                if next {
-                    first.checked_add_months(Months::new(1))
-                } else {
-                    first.checked_sub_months(Months::new(1))
-                }
+            (Self::Month, true) => date.checked_add_months(Months::new(1)),
+            (Self::Month, false) => date.checked_sub_months(Months::new(1)),
+            (Self::Week, true) => {
+                calendar_week(date)[6]?.succ_opt()?;
+                Some(
+                    date.checked_add_days(Days::new(7))
+                        .unwrap_or(NaiveDate::MAX),
+                )
             }
-            (Self::Week, true) => calendar_week(date)[6]?.succ_opt(),
-            (Self::Week, false) => calendar_week(date)[0]?.pred_opt(),
-        }
-    }
-
-    pub fn switch_to(self, date: NaiveDate, today: NaiveDate) -> NaiveDate {
-        match self {
-            Self::Week if date.with_day(1) == today.with_day(1) => today,
-            Self::Week => date.with_day(1).expect("first day of month"),
-            Self::Month => calendar_week(date)[0].unwrap_or(NaiveDate::MIN),
+            (Self::Week, false) => {
+                calendar_week(date)[0]?.pred_opt()?;
+                Some(
+                    date.checked_sub_days(Days::new(7))
+                        .unwrap_or(NaiveDate::MIN),
+                )
+            }
         }
     }
 }
@@ -253,6 +251,8 @@ mod tests {
         assert_eq!(week[6], Some(day(2027, 1, 3)));
         let next = CalendarMode::Week.step(date, true).unwrap();
         let previous = CalendarMode::Week.step(date, false).unwrap();
+        assert_eq!(next, day(2027, 1, 8));
+        assert_eq!(previous, day(2026, 12, 25));
         assert_eq!(calendar_week(next)[0], Some(day(2027, 1, 4)));
         assert_eq!(calendar_week(previous)[6], Some(day(2026, 12, 27)));
         assert_eq!(CalendarMode::Week.step(NaiveDate::MAX, true), None);
@@ -260,18 +260,16 @@ mod tests {
     }
 
     #[test]
-    fn calendar_switching_uses_today_or_the_first_week_and_returns_to_monday() {
-        let today = day(2026, 12, 22);
-        assert_eq!(CalendarMode::Week.switch_to(day(2026, 12, 1), today), today);
-        let january = CalendarMode::Month.step(today, true).unwrap();
-        assert_eq!(january, day(2027, 1, 1));
+    fn calendar_month_steps_preserve_the_anchor_day_when_possible() {
+        let date = day(2026, 12, 22);
+        assert_eq!(CalendarMode::Month.step(date, true), Some(day(2027, 1, 22)));
         assert_eq!(
-            CalendarMode::Week.switch_to(january, today),
-            day(2027, 1, 1)
+            CalendarMode::Month.step(date, false),
+            Some(day(2026, 11, 22))
         );
         assert_eq!(
-            CalendarMode::Month.switch_to(january, today),
-            day(2026, 12, 28)
+            CalendarMode::Month.step(day(2027, 1, 31), true),
+            Some(day(2027, 2, 28))
         );
     }
 
