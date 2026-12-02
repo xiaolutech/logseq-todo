@@ -13,4 +13,4 @@ Show scheduled dates and deadlines on their respective days. When both dates fal
 
 ## Consequences
 
-A task may appear on two dates, but both entries open the same task. The month grid is the whole view: a day popover shows entries that do not fit in the grid, and task editing uses the existing detail pane.
+A task may appear on two dates, but both entries open the same task. Month view uses a day popover for entries that do not fit. Week view shows the same dated entries in seven Monday-first, independently scrollable columns without time slots. Both use the existing detail pane for editing.
