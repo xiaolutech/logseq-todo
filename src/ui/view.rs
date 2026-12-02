@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use chrono::{Datelike, NaiveDate};
 use gpui::{Context, ListOffset, Window, px};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
@@ -27,7 +28,15 @@ impl TodoApp {
         self.tasks
             .iter()
             .filter(|task| {
-                self.view.includes(task, self.today) || self.completed_in_current_view(task)
+                if self.view == View::Calendar {
+                    (task.is_active() || task.status == TaskMarker::Done)
+                        && task.calendar_dates().any(|(date, _)| {
+                            date.year() == self.calendar_day.year()
+                                && date.month() == self.calendar_day.month()
+                        })
+                } else {
+                    self.in_current_view(task) || self.completed_in_current_view(task)
+                }
             })
             .flat_map(Task::tags)
             .map(|tag| (tag.key.as_str(), tag))
@@ -38,6 +47,9 @@ impl TodoApp {
     }
 
     pub(super) fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        if view == View::Calendar && self.view != view {
+            self.calendar_day = self.today;
+        }
         self.view = view;
         self.motion = None;
         self.show_completed = false;
@@ -45,6 +57,29 @@ impl TodoApp {
         self.list.reset(0);
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn select_calendar_day(&mut self, day: NaiveDate, cx: &mut Context<Self>) {
+        if day != self.calendar_day {
+            self.calendar_day = day;
+            self.motion = None;
+            self.selected = None;
+            self.external_anchor = None;
+            self.list.reset(0);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn view_day(&self) -> NaiveDate {
+        if self.view == View::Calendar {
+            self.calendar_day
+        } else {
+            self.today
+        }
+    }
+
+    pub(super) fn in_current_view(&self, task: &Task) -> bool {
+        self.view.includes(task, self.view_day())
     }
 
     pub(super) fn toggle_completed(&mut self, cx: &mut Context<Self>) {
@@ -72,8 +107,7 @@ impl TodoApp {
             let mut groups = self.activity.groups(
                 &self.tasks,
                 self.tasks.iter().enumerate().filter_map(|(index, task)| {
-                    (self.view.includes(task, self.today) && self.filters.matches(task))
-                        .then_some(index)
+                    (self.in_current_view(task) && self.filters.matches(task)).then_some(index)
                 }),
             );
             if let Some(motion) = self.motion.as_ref().filter(|motion| motion.leaving)
@@ -112,13 +146,10 @@ impl TodoApp {
                 .motion
                 .as_ref()
                 .filter(|motion| {
-                    motion.before.same_position(task)
-                        && self.view.includes(&motion.before, self.today)
+                    motion.before.same_position(task) && self.in_current_view(&motion.before)
                 })
                 .map(|motion| &motion.before);
-            if (before.is_none() && !self.view.includes(task, self.today))
-                || !self.filters.matches(task)
-            {
+            if (before.is_none() && !self.in_current_view(task)) || !self.filters.matches(task) {
                 continue;
             }
             let key = task_group(self.view, before.unwrap_or(task), self.today);
@@ -149,7 +180,7 @@ impl TodoApp {
 
     fn completed_in_current_view(&self, task: &Task) -> bool {
         task.status == TaskMarker::Done
-            && (completed_in_view(self.view, task, self.today, self.activity.time(task))
+            && (completed_in_view(self.view, task, self.view_day(), self.activity.time(task))
                 || self
                     .completed
                     .iter()

@@ -26,23 +26,26 @@ impl TodoApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(lang.view(self.view)),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_sm()
-                    .text_color(rgb(p.muted))
-                    .child(if self.view == View::Upcoming {
-                        lang.text("upcoming-range")
-                    } else {
-                        lang.heading_date(self.today)
-                    })
-                    .child(lang.count("task-count", total)),
-            )
-            .when(self.store.is_some(), |el| {
-                el.child(self.filter_controls(p, cx))
+            .when(self.view != View::Calendar, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_sm()
+                        .text_color(rgb(p.muted))
+                        .child(if self.view == View::Upcoming {
+                            lang.text("upcoming-range")
+                        } else {
+                            lang.heading_date(self.today)
+                        })
+                        .child(lang.count("task-count", total)),
+                )
             })
+            .when(
+                self.store.is_some() || (self.view == View::Calendar && self.root.is_some()),
+                |el| el.child(self.filter_controls(p, cx)),
+            )
     }
 
     pub(super) fn heading_notices(
@@ -53,13 +56,14 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let lang = self.locale;
+        let calendar_with_graph = self.view == View::Calendar && self.root.is_some();
         let error = self
             .external_draft
             .as_ref()
             .map(|_| lang.text("error-stale-task"))
             .or_else(|| self.error.clone());
         div()
-            .pb_8()
+            .when(!calendar_with_graph, |el| el.pb_8())
             .flex()
             .flex_col()
             .gap_1()
@@ -72,11 +76,13 @@ impl TodoApp {
                         .child(lang.text("loading")),
                 )
             })
-            .when(self.store.is_none() && self.busy(), |el| {
-                el.child(self.opening_graph(p))
-            })
+            .when(
+                self.store.is_none() && self.busy() && !calendar_with_graph,
+                |el| el.child(self.opening_graph(p)),
+            )
             .when(
                 self.store.is_some()
+                    && self.view != View::Calendar
                     && !self.busy()
                     && total + completed == 0
                     && self.error.is_none(),

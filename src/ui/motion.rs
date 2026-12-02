@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Pixels};
 use logseq_graph::domain::TaskMarker;
-use logseq_todo::tasks::{Change, StatusUndo, Task};
+use logseq_todo::tasks::{Change, StatusUndo, Task, View};
 
 use super::TodoApp;
 
@@ -42,9 +42,11 @@ impl TodoApp {
             self.completed
                 .retain(|(_, task)| !task.same_position(after));
         }
-        let leaving =
-            self.view.includes(&before, self.today) && !self.view.includes(after, self.today);
-        if leaving && after.status == TaskMarker::Done && !self.view.matches_date(after, self.today)
+        let leaving = self.in_current_view(&before) && !self.in_current_view(after);
+        if leaving
+            && after.status == TaskMarker::Done
+            && self.view != View::Calendar
+            && !self.view.matches_date(after, self.view_day())
         {
             self.completed.push((self.view, after.clone()));
         }

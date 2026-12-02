@@ -6,6 +6,11 @@ upcoming = 即将到期
 anytime = 随时
 someday = 以后
 working-group = 进行中
+calendar = 日历
+calendar-previous-month = 上个月
+calendar-next-month = 下个月
+calendar-empty-day = 当天没有任务
+calendar-more = 另有 { $count } 项
 today-group = 今天与临近截止
 upcoming-range = 未来 14 天
 no-graph = 未选择图谱
@@ -106,6 +111,15 @@ date-heading = { date-short } { weekday-name }
 date-short = { $month }月{ $day }日
 date-full = { $year }年{ date-short }
 date-month = { $year }年{ $month }月
+weekday-short-name = { $weekday ->
+     [1] 周一
+     [2] 周二
+     [3] 周三
+     [4] 周四
+     [5] 周五
+     [6] 周六
+    *[7] 周日
+    }
 journal-date = 日记 / { date-full }
 weekday-name = { $weekday ->
      [1] 星期一

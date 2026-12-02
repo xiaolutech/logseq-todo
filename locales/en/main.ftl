@@ -5,6 +5,11 @@ overdue = Overdue
 upcoming = Upcoming
 anytime = Anytime
 someday = Someday
+calendar = Calendar
+calendar-previous-month = Previous month
+calendar-next-month = Next month
+calendar-empty-day = No dated tasks
+calendar-more = +{ $count } more
 working-group = In progress
 today-group = Today & due soon
 upcoming-range = Next 14 days
@@ -112,6 +117,15 @@ date-heading = { weekday-name }, { month-long-name } { $day }
 date-short = { month-short-name } { $day }
 date-full = { date-short }, { $year }
 date-month = { month-long-name } { $year }
+weekday-short-name = { $weekday ->
+     [1] Mon
+     [2] Tue
+     [3] Wed
+     [4] Thu
+     [5] Fri
+     [6] Sat
+    *[7] Sun
+    }
 journal-date = Journal / { date-full }
 weekday-name = { $weekday ->
      [1] Monday

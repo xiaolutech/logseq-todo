@@ -28,6 +28,7 @@ impl TodoApp {
             View::Upcoming => (Some("icons/calendar.svg"), p.priority_c),
             View::Anytime => (Some("icons/inbox.svg"), p.muted),
             View::Someday => (Some("icons/archive.svg"), p.muted),
+            View::Calendar => (Some("icons/calendar.svg"), p.blue),
             View::Status(marker) => (None, p.status(marker)),
         };
         div()
@@ -76,12 +77,14 @@ impl TodoApp {
                     })
                     .child(self.locale.view(view)),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(p.muted))
-                    .child(count.to_string()),
-            )
+            .when(view != View::Calendar, |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(p.muted))
+                        .child(count.to_string()),
+                )
+            })
     }
 
     pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {

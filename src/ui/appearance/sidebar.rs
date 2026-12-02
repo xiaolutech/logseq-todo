@@ -103,6 +103,7 @@ impl TodoApp {
             .overflow_y_scroll()
             .mt_6()
             .children(View::PLANNING.map(|view| self.nav(view, self.view_count(view), p, cx)))
+            .child(self.nav(View::Calendar, 0, p, cx))
             .when(!statuses.is_empty(), |el| {
                 el.child(
                     div()
