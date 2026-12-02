@@ -33,7 +33,7 @@ impl Installed {
     }
 }
 
-pub(crate) fn installed_bundle() -> Result<PathBuf> {
+fn installed_bundle() -> Result<PathBuf> {
     ensure!(
         cfg!(target_arch = "aarch64"),
         "No macOS update for this architecture"
@@ -51,12 +51,22 @@ pub(crate) fn installed_bundle() -> Result<PathBuf> {
     Ok(app.to_owned())
 }
 
+pub(super) fn can_stage_update() -> bool {
+    installed_bundle().and_then(|app| staging_dir(&app)).is_ok()
+}
+
+fn staging_dir(app: &Path) -> Result<tempfile::TempDir> {
+    Ok(tempfile::tempdir_in(
+        app.parent().context("No installation directory")?,
+    )?)
+}
+
 pub(crate) fn install(release: &Release) -> Result<Installed> {
     let (url, hash) = release.archive().context("No verifiable update archive")?;
     let app = installed_bundle()?;
     let signed_by = signing_requirement(&app)?;
     verify_signature(&app, &signed_by)?;
-    let staging = tempfile::tempdir_in(app.parent().context("No installation directory")?)?;
+    let staging = staging_dir(&app)?;
     let zip = staging.path().join("update.zip");
     let mut response = agent(Duration::from_secs(180)).get(&url).call()?;
     let mut body = response
@@ -166,6 +176,16 @@ fn run(command: &mut Command) -> Result<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_requires_a_directory_next_to_the_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let staging = staging_dir(&tmp.path().join(APP)).unwrap();
+        assert_eq!(staging.path().parent(), Some(tmp.path()));
+        let not_a_directory = tmp.path().join("file");
+        fs::write(&not_a_directory, b"").unwrap();
+        assert!(staging_dir(&not_a_directory.join(APP)).is_err());
+    }
 
     #[test]
     fn exchanges_bundles_without_removing_the_installed_path() {
