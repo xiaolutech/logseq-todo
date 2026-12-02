@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
-use gpui::{AnyElement, Context, Div, div, prelude::*};
+use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 use logseq_todo::{
     presentation::calendar_buckets,
     tasks::{TaskId, View},
@@ -11,11 +11,12 @@ use super::super::components::task::{
 };
 use super::super::events::EventHandler;
 use super::super::{Editor, TodoApp};
-use super::actions::ViewAction;
-use super::calendar::{CalendarContent, CalendarItem, CalendarView};
+use super::MACOS_TITLEBAR;
+use super::actions::{TaskAction, ViewAction};
 use super::page_label;
 use super::theme::Palette;
 use crate::locale::Locale;
+use crate::ui::components::calendar::{Calendar, CalendarEntry, CalendarEvent};
 use crate::ui::components::navigation::{FilterBar, NavEntry, Shortcut, Sidebar, SidebarEvent};
 
 impl TodoApp {
@@ -152,7 +153,7 @@ impl TodoApp {
         }
     }
 
-    pub(super) fn calendar(&self, p: Palette, cx: &mut Context<Self>) -> CalendarView {
+    pub(super) fn calendar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let has_graph = self.root.is_some() || self.opening.is_some();
         let visible_days: BTreeSet<_> = self
             .calendar_mode
@@ -161,7 +162,7 @@ impl TodoApp {
             .flatten()
             .flatten()
             .collect();
-        let tasks = calendar_buckets(
+        let days = calendar_buckets(
             self.tasks
                 .iter()
                 .enumerate()
@@ -176,16 +177,14 @@ impl TodoApp {
                     .into_iter()
                     .map(|(index, kind)| {
                         let task = &self.tasks[index];
-                        (
-                            CalendarItem {
-                                index,
-                                id: task.id().clone(),
-                                title: task.title.clone(),
-                                untitled: task.title_text().is_empty(),
-                                status: task.status,
-                            },
+                        CalendarEntry {
+                            index,
+                            id: task.id().clone(),
+                            title: task.title.clone().into(),
+                            untitled: task.title_text().is_empty(),
+                            status: task.status,
                             kind,
-                        )
+                        }
                     })
                     .collect(),
             )
@@ -196,23 +195,35 @@ impl TodoApp {
             notices.push(notice.into_any_element());
         }
         notices.push(self.heading_notices(0, 0, p, cx).into_any_element());
-        CalendarView {
-            content: CalendarContent {
+        let events = self.view_actions(cx).map(|event| match event {
+            CalendarEvent::ShowDate(date) => ViewAction::CalendarDate(date),
+            CalendarEvent::SetMode(mode) => ViewAction::CalendarMode(mode),
+            CalendarEvent::OpenDay(day) => ViewAction::OpenDay(day),
+            CalendarEvent::CloseDay(day) => ViewAction::CloseDay(day),
+            CalendarEvent::SelectTask(id) => ViewAction::SelectTask(id),
+            CalendarEvent::CompleteTask(id) => ViewAction::ActivateTask(id, TaskAction::Complete),
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .px_6()
+            .pt(if MACOS_TITLEBAR { px(20.) } else { px(44.) })
+            .pb_6()
+            .child(Calendar {
                 locale: self.locale,
                 today: self.today,
-                calendar_anchor: self.calendar_anchor,
-                calendar_mode: self.calendar_mode,
-                calendar_popup: self.calendar_popup,
-                has_graph,
-                busy: self.busy(),
+                anchor: self.calendar_anchor,
+                mode: self.calendar_mode,
+                open_day: self.calendar_popup,
                 selected: self.editor.as_ref().map(|editor| editor.task.clone()),
-                tasks: Arc::new(tasks),
+                completable: !self.busy(),
+                days: has_graph.then(|| Arc::new(days)),
+                filter: has_graph.then(|| self.filter_controls(true, p, cx).into_any_element()),
+                notices,
                 palette: p,
-                actions: self.view_actions(cx),
-            },
-            filter: has_graph.then(|| self.filter_controls(true, p, cx)),
-            notices,
-        }
+                events,
+            })
     }
 }
 

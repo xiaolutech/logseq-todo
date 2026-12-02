@@ -1,6 +1,5 @@
 pub(in crate::ui) mod actions;
 mod bindings;
-mod calendar;
 mod chrome;
 mod filter_bar;
 mod heading;
