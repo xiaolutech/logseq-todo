@@ -1,4 +1,5 @@
 use super::*;
+use gpui::VisualContext as _;
 
 fn tab_to_button(window: &mut gpui::VisualTestContext, id: &'static str) {
     for _ in 0..32 {
@@ -11,10 +12,7 @@ fn tab_to_button(window: &mut gpui::VisualTestContext, id: &'static str) {
         if focused {
             return;
         }
-        window.update(|window, cx| {
-            window.focus_next(cx);
-            window.draw(cx).clear(cx);
-        });
+        window.simulate_keystrokes("tab");
     }
     panic!("button {id:?} was not reachable by keyboard");
 }
@@ -30,6 +28,13 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
     ] {
         let (_tmp, view, window) =
             open_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
+        let root = window
+            .replace_root_view(|window, cx| gpui_component::Root::new(view.clone(), window, cx));
+        window.draw(
+            gpui::point(px(0.), px(0.)),
+            gpui::size(px(1120.), px(740.)),
+            |_, _| root.clone().into_element(),
+        );
         if action == "undo" {
             window.simulate_keystrokes("j x");
         } else {
