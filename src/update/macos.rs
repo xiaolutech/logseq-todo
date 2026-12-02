@@ -13,10 +13,10 @@ use semver::Version;
 use sha2::{Digest, Sha256};
 
 use super::{Release, agent};
+use logseq_todo::paths;
 
 const APP: &str = "Logseq Todo.app";
 const BINARY: &str = "Contents/MacOS/logseq-todo";
-const BUNDLE_ID: &str = "com.zhaochunqi.logseq-todo";
 
 #[derive(Debug)]
 pub(crate) struct Installed(PathBuf);
@@ -140,7 +140,8 @@ fn signing_requirement(app: &Path) -> Result<String> {
         })
         .context("Installed app has no Developer ID team")?;
     Ok(format!(
-        "=identifier \"{BUNDLE_ID}\" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{team}\""
+        "=identifier \"{}\" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{team}\"",
+        paths::identifier()
     ))
 }
 

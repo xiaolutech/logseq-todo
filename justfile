@@ -5,7 +5,8 @@ check:
     cargo build --locked
 
 # Delete the app's cache: per-graph SQLite indexes and nothing else. Derived from the Markdown
-# graph, so the only cost is one rescan the next time a graph is opened. Keep this list in step
-# with `src/paths.rs`.
+# graph, so the only cost is one rescan the next time a graph is opened. The name comes from
+# `packaging/identifier`, the same file `src/paths.rs` reads; Windows keeps its own name and has no
+# recipe here because a Windows developer has `%LOCALAPPDATA%` in Explorer.
 clean-cache:
-    rm -rf "$HOME/Library/Caches/com.zhaochunqi.logseq-todo" "$HOME/.cache/logseq-todo"
+    rm -rf "$HOME/Library/Caches/$(cat {{justfile_directory()}}/packaging/identifier)" "$HOME/.cache/$(cat {{justfile_directory()}}/packaging/identifier)"

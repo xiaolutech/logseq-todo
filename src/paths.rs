@@ -8,21 +8,28 @@ use std::path::{Path, PathBuf};
 use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
 
-const QUALIFIER: &str = "com";
-const ORGANIZATION: &str = "zhaochunqi";
-const APPLICATION: &str = "logseq-todo";
+/// The app's identifier: the macOS bundle id, and the directory name everywhere but Windows.
+///
+/// `packaging/identifier` holds the only copy. `script/bundle-mac` stamps it into the app's
+/// `Info.plist`, and the updater demands it of a downloaded app before installing, so the signed
+/// app and the directory the app writes to cannot drift apart.
+pub fn identifier() -> &'static str {
+    include_str!("../packaging/identifier").trim()
+}
 
-/// The app's directories: `com.zhaochunqi.logseq-todo` everywhere.
+// Windows names an application `Company\Product`, which is the shape Windows users and tools
+// expect. It never sees a bundle identifier, so the two names are free to differ.
+#[cfg(target_os = "windows")]
+const WINDOWS_COMPANY: &str = "XiaoLuTech";
+#[cfg(target_os = "windows")]
+const WINDOWS_PRODUCT: &str = "LogseqTodo";
+
+/// The app's directories, named each platform's own way.
 pub fn dirs() -> Option<ProjectDirs> {
-    // Windows joins the organization and the application name with a separator and drops the
-    // qualifier, which would spell the identifier as the two directories `zhaochunqi\logseq-todo`.
-    // Handing it the whole name as one path component keeps a single directory on every platform.
     #[cfg(target_os = "windows")]
-    return ProjectDirs::from_path(PathBuf::from(format!(
-        "{QUALIFIER}.{ORGANIZATION}.{APPLICATION}"
-    )));
+    return ProjectDirs::from_path(Path::new(WINDOWS_COMPANY).join(WINDOWS_PRODUCT));
     #[cfg(not(target_os = "windows"))]
-    ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)
+    ProjectDirs::from_path(PathBuf::from(identifier()))
 }
 
 /// A file stem unique to `root`, so each graph owns its index and activity log.
@@ -61,21 +68,28 @@ pub fn automatic_updates() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// The identifier users see as a directory name and as the bundle id.
-    ///
-    /// Windows once spelled it as `zhaochunqi\logseq-todo`, two directories over
-    /// `%LOCALAPPDATA%`; every path below must carry the identifier as a single component.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    /// The one copy of the identifier, which the bundle and the updater also read.
     #[test]
-    fn keeps_the_identifier_as_one_directory() {
-        let identifier = "com.zhaochunqi.logseq-todo";
+    fn reads_the_identifier_from_packaging() {
+        assert_eq!(identifier(), "com.zhaochunqi.logseq-todo");
+    }
+
+    /// Each platform names the app its own way, and every directory sits under that one name.
+    #[test]
+    fn names_the_app_each_platforms_way() {
+        #[cfg(target_os = "windows")]
+        let expected = Path::new("XiaoLuTech").join("LogseqTodo");
+        #[cfg(not(target_os = "windows"))]
+        let expected = PathBuf::from("com.zhaochunqi.logseq-todo");
+
         let dirs = dirs().unwrap();
         for path in [dirs.cache_dir(), dirs.data_local_dir(), dirs.config_dir()] {
             assert!(
-                path.components()
-                    .any(|component| component.as_os_str().to_str() == Some(identifier)),
-                "{} does not carry {identifier} as one directory",
-                path.display()
+                path.ancestors()
+                    .any(|ancestor| ancestor.ends_with(&expected)),
+                "{} is not under {}",
+                path.display(),
+                expected.display()
             );
         }
     }
