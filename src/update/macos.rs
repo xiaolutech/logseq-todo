@@ -1,0 +1,185 @@
+use std::{
+    ffi::CString,
+    fs::{self, File},
+    io::{self, Read},
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, ensure};
+use semver::Version;
+use sha2::{Digest, Sha256};
+
+use super::{Release, agent};
+
+const APP: &str = "Logseq Todo.app";
+const BINARY: &str = "Contents/MacOS/logseq-todo";
+const BUNDLE_ID: &str = "com.zhaochunqi.logseq-todo";
+
+#[derive(Debug)]
+pub(crate) struct Installed(PathBuf);
+
+impl Installed {
+    pub(crate) fn restart(&self, graph: Option<&Path>) -> Result<()> {
+        let mut command = Command::new("/usr/bin/open");
+        command.args(["-n", "-a"]).arg(&self.0);
+        if let Some(graph) = graph {
+            command.arg("--args").arg(graph);
+        }
+        run(&mut command)?;
+        Ok(())
+    }
+}
+
+pub(crate) fn installed_bundle() -> Result<PathBuf> {
+    ensure!(
+        cfg!(target_arch = "aarch64"),
+        "No macOS update for this architecture"
+    );
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let app = executable
+        .ancestors()
+        .nth(3)
+        .context("Not running in an app bundle")?;
+    ensure!(
+        app.extension().is_some_and(|extension| extension == "app")
+            && executable == app.join(BINARY),
+        "Not running in an app bundle"
+    );
+    Ok(app.to_owned())
+}
+
+pub(crate) fn install(release: &Release) -> Result<Installed> {
+    let (url, hash) = release.archive().context("No verifiable update archive")?;
+    let app = installed_bundle()?;
+    let signed_by = signing_requirement(&app)?;
+    verify_signature(&app, &signed_by)?;
+    let staging = tempfile::tempdir_in(app.parent().context("No installation directory")?)?;
+    let zip = staging.path().join("update.zip");
+    let mut response = agent(Duration::from_secs(180)).get(&url).call()?;
+    let mut body = response
+        .body_mut()
+        .with_config()
+        .limit(200 * 1024 * 1024)
+        .reader();
+    io::copy(&mut body, &mut File::create(&zip)?)?;
+    let mut archive = File::open(&zip)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 8192];
+    loop {
+        let read = archive.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+    ensure!(digest == hash, "Update archive checksum mismatch");
+
+    let extracted = staging.path().join("unpacked");
+    fs::create_dir(&extracted)?;
+    run(Command::new("/usr/bin/tar")
+        .args(["--mac-metadata", "-xf"])
+        .arg(zip)
+        .arg("-C")
+        .arg(&extracted))?;
+    let candidate = extracted.join(APP);
+    ensure!(
+        candidate.symlink_metadata()?.is_dir(),
+        "Update is not an app bundle"
+    );
+    ensure!(
+        candidate.join(BINARY).symlink_metadata()?.is_file(),
+        "Update has no executable"
+    );
+    verify_signature(&candidate, &signed_by)?;
+    run(Command::new("/usr/sbin/spctl")
+        .args(["--assess", "--type", "execute"])
+        .arg(&candidate))?;
+    let version = bundle_version(&candidate)?;
+    ensure!(
+        version == release.version && version.cmp_precedence(&bundle_version(&app)?).is_gt(),
+        "Update bundle version does not match the newer release"
+    );
+    swap_bundles(&app, &candidate)?;
+    Ok(Installed(app))
+}
+
+fn bundle_version(app: &Path) -> Result<Version> {
+    let output = run(Command::new("/usr/libexec/PlistBuddy")
+        .args(["-c", "Print :CFBundleShortVersionString"])
+        .arg(app.join("Contents/Info.plist")))?;
+    Ok(Version::parse(std::str::from_utf8(&output.stdout)?.trim())?)
+}
+
+fn signing_requirement(app: &Path) -> Result<String> {
+    let output = run(Command::new("/usr/bin/codesign")
+        .args(["-dv", "--verbose=4"])
+        .arg(app))?;
+    let output = std::str::from_utf8(&output.stderr)?;
+    let team = output
+        .lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        .filter(|team| {
+            team.len() == 10
+                && team
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        })
+        .context("Installed app has no Developer ID team")?;
+    Ok(format!(
+        "=identifier \"{BUNDLE_ID}\" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{team}\""
+    ))
+}
+
+fn verify_signature(app: &Path, requirement: &str) -> Result<()> {
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict", "-R", requirement])
+        .arg(app))?;
+    Ok(())
+}
+
+fn swap_bundles(app: &Path, candidate: &Path) -> Result<()> {
+    let app = CString::new(app.as_os_str().as_bytes())?;
+    let candidate = CString::new(candidate.as_os_str().as_bytes())?;
+    // RENAME_SWAP leaves the installed bundle untouched if the exchange fails.
+    let result = unsafe { libc::renamex_np(app.as_ptr(), candidate.as_ptr(), libc::RENAME_SWAP) };
+    if result != 0 {
+        return Err(io::Error::last_os_error()).context("Could not replace installed app");
+    }
+    Ok(())
+}
+
+fn run(command: &mut Command) -> Result<Output> {
+    let output = command.output()?;
+    ensure!(
+        output.status.success(),
+        "{}: {}",
+        command.get_program().display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exchanges_bundles_without_removing_the_installed_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("Installed.app");
+        let next = tmp.path().join("Candidate.app");
+        fs::create_dir(&app).unwrap();
+        fs::create_dir(&next).unwrap();
+        fs::write(app.join("old"), b"").unwrap();
+        fs::write(next.join("new"), b"").unwrap();
+        swap_bundles(&app, &next).unwrap();
+        assert!(app.join("new").is_file());
+        assert!(next.join("old").is_file());
+        assert!(swap_bundles(&app, &tmp.path().join("missing")).is_err());
+        assert!(app.join("new").is_file());
+    }
+}

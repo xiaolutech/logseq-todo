@@ -1,0 +1,168 @@
+use gpui::Context;
+
+use super::TodoApp;
+use crate::update::{self, Release};
+
+pub(super) struct Updates {
+    pub(super) automatic: bool,
+    pub(super) status: Status,
+}
+
+pub(super) enum Status {
+    Idle,
+    Checking(bool),
+    Current,
+    CheckFailed,
+    Available(Release, bool),
+    #[cfg(target_os = "macos")]
+    Installing,
+    #[cfg(target_os = "macos")]
+    InstallFailed(Release),
+    #[cfg(target_os = "macos")]
+    Restart(update::Installed, bool),
+}
+
+impl Status {
+    pub(super) fn can_check(&self) -> bool {
+        match self {
+            Self::Checking(_) => false,
+            #[cfg(target_os = "macos")]
+            Self::Installing | Self::Restart(..) => false,
+            _ => true,
+        }
+    }
+
+    pub(super) fn can_dismiss(&self) -> bool {
+        match self {
+            Self::Idle | Self::Checking(_) => false,
+            #[cfg(target_os = "macos")]
+            Self::Installing | Self::Restart(..) => false,
+            _ => true,
+        }
+    }
+}
+
+impl Updates {
+    pub(super) fn load() -> Self {
+        Self {
+            automatic: update::automatic(),
+            status: Status::Idle,
+        }
+    }
+}
+
+impl TodoApp {
+    pub fn check_for_updates_on_startup(&mut self, cx: &mut Context<Self>) {
+        if self.updates.automatic {
+            self.check_for_updates(false, cx);
+        }
+    }
+
+    pub(super) fn toggle_automatic_updates(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.updates.automatic;
+        match update::save_automatic(enabled) {
+            Ok(()) => self.updates.automatic = enabled,
+            Err(error) => self.error = Some(self.locale.error("error-save-updates", error)),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if !self.updates.status.can_check() {
+            return;
+        }
+        self.updates.status = Status::Checking(manual);
+        let operation = cx.background_executor().spawn(async {
+            update::check().map(|release| {
+                release.map(|release| {
+                    let can_install = release.can_install();
+                    (release, can_install)
+                })
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = operation.await;
+            this.update(cx, |app, cx| {
+                app.updates.status = match result {
+                    Ok(Some((release, can_install))) if manual || app.updates.automatic => {
+                        Status::Available(release, can_install)
+                    }
+                    Ok(None) if manual => Status::Current,
+                    Err(_) if manual => Status::CheckFailed,
+                    _ => Status::Idle,
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_update_notice(&mut self, cx: &mut Context<Self>) {
+        if self.updates.status.can_dismiss() {
+            self.updates.status = Status::Idle;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn get_update(&mut self, cx: &mut Context<Self>) {
+        match &self.updates.status {
+            #[cfg(target_os = "macos")]
+            Status::Available(_, true) => self.install_update(cx),
+            Status::Available(release, _) => cx.open_url(&release.page()),
+            #[cfg(target_os = "macos")]
+            Status::InstallFailed(release) => cx.open_url(&release.page()),
+            _ => {}
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.updates.status, Status::Available(_, true)) {
+            return;
+        }
+        let Status::Available(release, _) =
+            std::mem::replace(&mut self.updates.status, Status::Installing)
+        else {
+            unreachable!();
+        };
+        let operation = cx.background_executor().spawn(async move {
+            let installed = update::install(&release);
+            (release, installed)
+        });
+        cx.spawn(async move |this, cx| {
+            let (release, installed) = operation.await;
+            this.update(cx, |app, cx| {
+                app.updates.status = match installed {
+                    Ok(app) => Status::Restart(app, false),
+                    Err(_) => Status::InstallFailed(release),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn can_restart_update(&self) -> bool {
+        !self.busy() && self.editor.is_none() && self.external_draft.is_none()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn restart_after_update(&mut self, cx: &mut Context<Self>) {
+        if self.can_restart_update()
+            && let Status::Restart(installed, failed) = &mut self.updates.status
+        {
+            match installed.restart(self.root.as_deref()) {
+                Ok(()) => cx.quit(),
+                Err(_) => {
+                    *failed = true;
+                    cx.notify();
+                }
+            }
+        }
+    }
+}

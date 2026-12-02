@@ -45,6 +45,10 @@ pub fn language() -> Option<PathBuf> {
     Some(dirs()?.config_dir().join("language"))
 }
 
+pub fn automatic_updates() -> Option<PathBuf> {
+    Some(dirs()?.config_dir().join("automatic-updates"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
