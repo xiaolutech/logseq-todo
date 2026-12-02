@@ -27,7 +27,7 @@ impl<E: Clone + 'static> EventHandler<E> {
     pub(super) fn listener<Input>(
         &self,
         event: E,
-    ) -> impl Fn(&Input, &mut Window, &mut App) + 'static {
+    ) -> impl Fn(&Input, &mut Window, &mut App) + 'static + use<E, Input> {
         let handler = self.clone();
         move |_, window, cx| handler.emit(event.clone(), window, cx)
     }
@@ -35,7 +35,7 @@ impl<E: Clone + 'static> EventHandler<E> {
     pub(super) fn stopping_listener<Input>(
         &self,
         event: E,
-    ) -> impl Fn(&Input, &mut Window, &mut App) + 'static {
+    ) -> impl Fn(&Input, &mut Window, &mut App) + 'static + use<E, Input> {
         let handler = self.clone();
         move |_, window, cx| {
             cx.stop_propagation();
