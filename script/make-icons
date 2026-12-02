@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+
+# Regenerate packaging/AppIcon.icns (macOS) and packaging/AppIcon.ico (Windows) from
+# packaging/icon.svg, the one copy of the artwork. The outputs are committed, so neither the
+# release workflows nor script/bundle-* need a rasterizer; run this only after editing the SVG.
+#
+# Needs rsvg-convert (brew install librsvg) and a python3; the .ico container is written with the
+# standard library alone.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+svg=packaging/icon.svg
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# macOS reads one .icns holding every size; iconutil folds an .iconset naming convention into it.
+iconset="$work/AppIcon.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+    rsvg-convert -w "$size" -h "$size" "$svg" -o "$iconset/icon_${size}x${size}.png"
+    rsvg-convert -w "$((size * 2))" -h "$((size * 2))" "$svg" -o "$iconset/icon_${size}x${size}@2x.png"
+done
+iconutil -c icns "$iconset" -o packaging/AppIcon.icns
+
+# Windows takes an .ico; PNG-compressed entries are valid since Vista, so the container is just a
+# header, one directory entry per image and the PNGs back to back.
+for size in 16 32 48 64 128 256; do
+    rsvg-convert -w "$size" -h "$size" "$svg" -o "$work/$size.png"
+done
+python3 - "$work" packaging/AppIcon.ico <<'PY'
+import struct
+import sys
+from pathlib import Path
+
+work, out = Path(sys.argv[1]), Path(sys.argv[2])
+images = [(size, (work / f"{size}.png").read_bytes()) for size in (16, 32, 48, 64, 128, 256)]
+header = struct.pack("<HHH", 0, 1, len(images))
+entries = b""
+offset = 6 + 16 * len(images)
+for size, png in images:
+    entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(png), offset)
+    offset += len(png)
+out.write_bytes(header + entries + b"".join(png for _, png in images))
+PY
+
+echo "Wrote packaging/AppIcon.icns and packaging/AppIcon.ico"
