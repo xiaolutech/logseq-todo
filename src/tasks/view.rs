@@ -45,9 +45,6 @@ impl View {
     }
 
     pub fn includes(self, task: &Task, today: NaiveDate) -> bool {
-        if self == Self::Calendar {
-            return task.is_active() && self.matches_date(task, today);
-        }
         self.includes_planning(
             task.status,
             task.effective_date(),
@@ -78,9 +75,6 @@ impl View {
     }
 
     pub fn matches_date(self, task: &Task, today: NaiveDate) -> bool {
-        if self == Self::Calendar {
-            return task.calendar_dates().any(|(date, _)| date == today);
-        }
         self.matches_dates(
             task.effective_date(),
             task.date(PlanningKind::Deadline),

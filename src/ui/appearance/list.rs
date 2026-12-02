@@ -255,21 +255,13 @@ impl TodoApp {
             }))
             .on_double_click(|_, window, _| window.titlebar_double_click())
     }
-}
-
-impl Render for TodoApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_editor(window, cx);
-        let p = Palette::new(self.dark);
+    fn task_list(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let (entries, total, completed_count) = self.prepare_entries();
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
                 let row: AnyElement = if i == 0 {
                     app.heading_notices(total, completed_count, p, cx)
-                        .when(app.view == View::Calendar && app.root.is_some(), |el| {
-                            el.child(app.calendar(total, completed_count, p, cx))
-                        })
                         .into_any_element()
                 } else {
                     app.entry_row(entries[i - 1], p, cx)
@@ -283,6 +275,34 @@ impl Render for TodoApp {
             })
             .unwrap_or_else(|_| div().into_any_element())
         });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div().flex().justify_center().flex_shrink_0().child(
+                    div()
+                        .w_full()
+                        .max_w(px(768.))
+                        .px_8()
+                        .child(self.heading(total, p, cx))
+                        .children(self.update_notice(p, cx)),
+                ),
+            )
+            .child(body.w_full().flex_1().min_h_0())
+    }
+}
+
+impl Render for TodoApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_editor(window, cx);
+        let p = Palette::new(self.dark);
+        let content = if self.view == View::Calendar {
+            self.entries.clear();
+            self.calendar(p, cx)
+        } else {
+            self.task_list(p, cx)
+        };
         div()
             .id("logseq-todo")
             .track_focus(&self.focus)
@@ -320,19 +340,7 @@ impl Render for TodoApp {
                             .min_w_0()
                             .h_full()
                             .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div().flex().justify_center().flex_shrink_0().child(
-                                    div()
-                                        .w_full()
-                                        .max_w(px(768.))
-                                        .px_8()
-                                        .child(self.heading(total, p, cx))
-                                        .children(self.update_notice(p, cx)),
-                                ),
-                            )
-                            .child(body.w_full().flex_1().min_h_0())
+                            .child(content)
                             .when_some(self.undo_toast(p, cx), |el, toast| el.child(toast))
                             .child(self.theme_toolbar(cx)),
                     )

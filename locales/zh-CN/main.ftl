@@ -10,6 +10,7 @@ calendar = 日历
 calendar-previous-month = 上个月
 calendar-next-month = 下个月
 calendar-empty-day = 当天没有任务
+calendar-close-day = 关闭当天任务
 calendar-more = 另有 { $count } 项
 today-group = 今天与临近截止
 upcoming-range = 未来 14 天

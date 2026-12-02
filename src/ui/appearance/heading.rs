@@ -26,26 +26,23 @@ impl TodoApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(lang.view(self.view)),
             )
-            .when(self.view != View::Calendar, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_sm()
-                        .text_color(rgb(p.muted))
-                        .child(if self.view == View::Upcoming {
-                            lang.text("upcoming-range")
-                        } else {
-                            lang.heading_date(self.today)
-                        })
-                        .child(lang.count("task-count", total)),
-                )
-            })
-            .when(
-                self.store.is_some() || (self.view == View::Calendar && self.root.is_some()),
-                |el| el.child(self.filter_controls(p, cx)),
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_sm()
+                    .text_color(rgb(p.muted))
+                    .child(if self.view == View::Upcoming {
+                        lang.text("upcoming-range")
+                    } else {
+                        lang.heading_date(self.today)
+                    })
+                    .child(lang.count("task-count", total)),
             )
+            .when(self.store.is_some(), |el| {
+                el.child(self.filter_controls(false, p, cx))
+            })
     }
 
     pub(super) fn heading_notices(
@@ -94,13 +91,13 @@ impl TodoApp {
             })
     }
 
-    fn filter_controls(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn filter_controls(&self, compact: bool, p: Palette, cx: &Context<Self>) -> Div {
         let lang = self.locale;
         let selected = self.filters.tag.as_ref();
         let label = selected.map_or_else(|| lang.text("all-tags"), |tag| format!("#{}", tag.name));
         let this = cx.weak_entity();
         div()
-            .mt_3()
+            .when(!compact, |el| el.mt_3())
             .flex()
             .items_center()
             .gap_2()

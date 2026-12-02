@@ -9,6 +9,7 @@ calendar = Calendar
 calendar-previous-month = Previous month
 calendar-next-month = Next month
 calendar-empty-day = No dated tasks
+calendar-close-day = Close day
 calendar-more = +{ $count } more
 working-group = In progress
 today-group = Today & due soon
