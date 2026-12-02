@@ -77,7 +77,7 @@ impl TodoApp {
         let circle = div()
             .id("complete")
             .size(px(18.))
-            .mt(px(2.))
+            .mt(px(3.))
             .flex_shrink_0()
             .flex()
             .items_center()
