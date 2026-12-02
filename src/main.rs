@@ -36,6 +36,7 @@ impl AssetSource for Icons {
             "icons/archive.svg" => "M3 4h18v5H3zm2 5v11h14V9m-9 4h4",
             "icons/folder-open.svg" => "M3 18V6h6l2 2h9v3m-17 7h16l3-7H6z",
             "icons/chevron-right.svg" => "m9 5 7 7-7 7",
+            "icons/chevron-left.svg" => "m15 5-7 7 7 7",
             "icons/chevron-down.svg" => "m5 9 7 7 7-7",
             "icons/sun.svg" => {
                 "M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2m0-16-2 2M6 18l-2 2m8-13a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"

@@ -48,6 +48,36 @@ fn calendar_tags_include_visible_days_from_adjoining_months(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn calendar_overflow_stays_in_a_dismissible_day_popup(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, size};
+
+    let source = (0..8)
+        .map(|index| format!("- TODO Task {index}\n  SCHEDULED: <2026-12-01 Tue>\n"))
+        .collect::<String>();
+    let (_tmp, view, window) = open_graph(cx, &source);
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            app.root = Some(app.store.as_ref().unwrap().root().to_owned())
+        });
+    });
+    window.simulate_resize(size(px(1120.), px(550.)));
+    window.simulate_keystrokes("c");
+    let more = window.debug_bounds("calendar-more-2026-12-01").unwrap();
+    window.simulate_click(more.center(), Modifiers::default());
+    assert!(window.debug_bounds("calendar-day-popup").is_some());
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.calendar_popup, Some(app.today));
+        assert!(app.entries.is_empty());
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| assert!(view.read(cx).calendar_popup.is_none()));
+    window.simulate_click(more.center(), Modifiers::default());
+    window.simulate_click(point(px(230.), px(12.)), Modifiers::default());
+    window.update(|_, cx| assert!(view.read(cx).calendar_popup.is_none()));
+}
+
+#[gpui::test]
 fn clearing_the_tag_control_keeps_the_search_query(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 

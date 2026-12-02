@@ -42,7 +42,8 @@ pub struct TodoApp {
     view: View,
     filters: Filters,
     today: NaiveDate,
-    calendar_day: NaiveDate,
+    calendar_month: NaiveDate,
+    calendar_popup: Option<NaiveDate>,
     clock: Box<dyn Fn() -> DateTime<Local>>,
     _day_timer: gpui::Task<()>,
     _day_activation: gpui::Subscription,
@@ -95,7 +96,8 @@ impl TodoApp {
             view: View::Today,
             filters: Filters::new(locale, window, cx),
             today,
-            calendar_day: today,
+            calendar_month: today,
+            calendar_popup: None,
             clock: Box::new(clock),
             _day_timer,
             _day_activation,
@@ -133,6 +135,7 @@ impl TodoApp {
         // like a dead end; the worker fills the rows in when it is done.
         self.opening = Some(path.clone());
         self.view = View::Today;
+        self.calendar_popup = None;
         self.list.reset(0);
         self.enqueue(Command::Open(path), cx);
     }
@@ -208,6 +211,11 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
+        if key.key == "escape" && self.calendar_popup.take().is_some() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if self.search_focused(window, cx) {
             return;
         }

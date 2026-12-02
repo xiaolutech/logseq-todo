@@ -29,11 +29,15 @@ pub fn calendar_weeks(month: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
         .collect()
 }
 
+pub fn calendar_shows(task: &Task) -> bool {
+    task.is_active() || task.status == TaskMarker::Done
+}
+
 pub fn calendar_buckets<'a>(
     tasks: impl Iterator<Item = (usize, &'a Task)>,
 ) -> BTreeMap<NaiveDate, Vec<(usize, PlanningKind)>> {
     let mut days = BTreeMap::<_, Vec<_>>::new();
-    for (index, task) in tasks.filter(|(_, task)| task.is_active()) {
+    for (index, task) in tasks.filter(|(_, task)| calendar_shows(task)) {
         for (day, kind) in task.calendar_dates() {
             days.entry(day).or_default().push((index, kind));
         }
@@ -206,6 +210,8 @@ mod tests {
                     "- TODO undated\n",
                     "- DONE completed\n",
                     "  DEADLINE: <2026-12-07 Mon>\n",
+                    "- CANCELED canceled\n",
+                    "  DEADLINE: <2026-12-07 Mon>\n",
                 ),
             ),
             ("journals/2026_12_01.md", "- TODO journal day\n"),
@@ -230,18 +236,10 @@ mod tests {
             entries(seventh),
             [
                 ("same day", PlanningKind::Deadline),
+                ("completed", PlanningKind::Deadline),
                 ("separate dates", PlanningKind::Scheduled),
             ]
         );
-        assert!(View::Calendar.includes(task(&tasks, "separate dates"), seventh));
-        assert!(View::Calendar.includes(task(&tasks, "journal day"), today()));
-        assert!(!View::Calendar.includes(task(&tasks, "completed"), seventh));
-        assert!(completed_in_view(
-            View::Calendar,
-            task(&tasks, "completed"),
-            seventh,
-            None,
-        ));
     }
 
     #[test]
