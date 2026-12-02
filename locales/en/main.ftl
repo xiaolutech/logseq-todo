@@ -61,6 +61,10 @@ no-date = No date
 source = LOGSEQ SOURCE
 open-in-logseq = Open in Logseq
 block-number = Block #{ $count }
+more-bullets = { $count ->
+    [one] { $count } more sub-bullet
+   *[other] { $count } more sub-bullets
+    }
 opening-graph-title = Reading the graph…
 opening-graph-hint = Pages are scanned in the background; tasks appear as soon as the first pass is done.
 loading = Loading…

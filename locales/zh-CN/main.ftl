@@ -61,6 +61,7 @@ no-date = 无日期
 source = LOGSEQ 来源
 open-in-logseq = 在 Logseq 中打开
 block-number = 块 #{ $count }
+more-bullets = 还有 { $count } 条
 opening-graph-title = 正在读取图谱…
 opening-graph-hint = 页面在后台解析，第一遍扫描完成后任务会自动出现。
 loading = 加载中…

@@ -169,6 +169,61 @@ fn reports_nested_block_context_and_journal_date() {
 }
 
 #[test]
+fn previews_nested_bullets_without_repeating_nested_tasks() {
+    let (_tmp, mut store, file) = fixture();
+    let source = concat!(
+        "- TODO Ship the release\n",
+        "  id:: 11111111-1111-1111-1111-111111111111\n",
+        "  - Write the notes\n",
+        "    - Only under the notes bullet\n",
+        "  - owner:: Studio\n",
+        "  - TODO Tag the build\n",
+        "    id:: 22222222-2222-2222-2222-222222222222\n",
+        "    - Only under the child task\n",
+        "  - Announce it\n",
+        "    - With a screenshot\n",
+    );
+    fs::write(&file, source).unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    fn preview(task: &Task) -> Vec<(&str, u32)> {
+        task.children()
+            .iter()
+            .map(|child| (child.text(), child.level()))
+            .collect()
+    }
+    let parent = tasks
+        .iter()
+        .find(|task| task.title == "Ship the release")
+        .unwrap();
+    assert_eq!(
+        preview(parent),
+        [
+            ("Write the notes", 1),
+            ("Only under the notes bullet", 2),
+            ("Announce it", 1),
+            ("With a screenshot", 2),
+        ]
+    );
+    // A nested task has a row of its own, so its parent does not repeat it; its own bullets still
+    // preview under its own row.
+    let child = tasks
+        .iter()
+        .find(|task| task.title == "Tag the build")
+        .unwrap();
+    assert_eq!(preview(child), [("Only under the child task", 1)]);
+    assert!(parent.ancestors().is_empty());
+    // Neither task carries an ephemeral selector, so the page cache falls back to the graph
+    // revision; a rewrite must still invalidate it.
+    fs::write(&file, format!("{source}  - One more step\n")).unwrap();
+    let refreshed = store.list(date(1), true).unwrap();
+    let parent = refreshed
+        .iter()
+        .find(|task| task.title == "Ship the release")
+        .unwrap();
+    assert_eq!(preview(parent).last(), Some(&("One more step", 1u32)));
+}
+
+#[test]
 fn reloads_external_edits_renames_and_deletions_but_not_own_writes() {
     let (_tmp, mut store, file) = fixture();
     let today = date(1);

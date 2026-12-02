@@ -7,6 +7,7 @@ A GPUI desktop task manager for Logseq **Markdown** graphs. (DB graphs are not s
 ## Features
 
 - Views: Today, Overdue, Upcoming, Anytime, Someday, plus by status
+- A task's nested bullets appear indented beneath its title in the list
 - Edit a task's text, status, priority, scheduled date, and deadline in a detail pane
 - Open a task's source block in Logseq from its detail pane or with `o` in the task list; this may add an `id::` property to the block
 - Keyboard shortcuts for navigation, completion, start/pause, and editing
