@@ -104,7 +104,8 @@ jobs:
   draft-release:
     name: Stage draft GitHub Release
     needs: [package-macos, package-windows]
-    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v')) }}
+    # A tag push skips nightly-source, so the implicit success() check would skip this job too.
+    if: ${{ !cancelled() && needs.package-macos.result == 'success' && needs.package-windows.result == 'success' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

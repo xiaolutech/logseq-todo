@@ -45,7 +45,16 @@ class ReleaseSecretsTest(unittest.TestCase):
         self.assertNotIn("permissions", windows)
         self.assertEqual(draft["permissions"], {"contents": "write"})
         self.assertEqual(draft["needs"], ["package-macos", "package-windows"])
-        self.assertIn(draft["if"][4:-3], windows["if"])
+        trigger = (
+            "(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || "
+            "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
+            "&& startsWith(inputs.release_tag, 'v'))"
+        )
+        self.assertIn(trigger, windows["if"])
+        self.assertIn(trigger, draft["if"])
+        self.assertIn("!cancelled()", draft["if"])
+        for job in draft["needs"]:
+            self.assertIn(f"needs.{job}.result == 'success'", draft["if"])
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", draft["if"])
 
         notarize = next(step for step in package["steps"] if step.get("run") == "script/bundle-mac notarize")
