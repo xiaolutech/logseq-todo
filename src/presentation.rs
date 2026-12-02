@@ -4,10 +4,45 @@
 //! statuses are terminal. They are policy over the task model, not rendering: nothing here needs a
 //! GPUI window, so the rules can be verified with plain unit tests.
 
-use chrono::{DateTime, Datelike, Local, NaiveDate};
-use logseq_graph::domain::TaskMarker;
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate};
+use logseq_graph::domain::{PlanningKind, TaskMarker};
 
 use crate::tasks::{Task, View};
+
+pub fn calendar_weeks(month: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
+    let first = month.with_day(1).expect("first day of month");
+    let start = first.weekday().num_days_from_monday();
+    let week_count = (start + first.num_days_in_month() as u32).div_ceil(7);
+    (0..week_count)
+        .map(|week| {
+            std::array::from_fn(|weekday| {
+                let offset = week * 7 + weekday as u32;
+                if offset >= start {
+                    first.checked_add_days(Days::new(u64::from(offset - start)))
+                } else {
+                    first.checked_sub_days(Days::new(u64::from(start - offset)))
+                }
+            })
+        })
+        .collect()
+}
+
+pub fn calendar_buckets<'a>(
+    tasks: impl Iterator<Item = (usize, &'a Task)>,
+) -> BTreeMap<NaiveDate, Vec<(usize, PlanningKind)>> {
+    let mut days = BTreeMap::<_, Vec<_>>::new();
+    for (index, task) in tasks.filter(|(_, task)| task.is_active()) {
+        for (day, kind) in task.calendar_dates() {
+            days.entry(day).or_default().push((index, kind));
+        }
+    }
+    for tasks in days.values_mut() {
+        tasks.sort_by_key(|&(_, kind)| kind != PlanningKind::Deadline);
+    }
+    days
+}
 
 /// The status views the sidebar lists, in display order.
 pub const STATUS_ORDER: [TaskMarker; 8] = [
@@ -99,7 +134,6 @@ pub fn terminal_view(view: View) -> bool {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone as _;
-    use logseq_graph::domain::PlanningKind;
 
     use super::*;
     use crate::tasks::TaskStore;
@@ -141,6 +175,73 @@ mod tests {
             .earliest()
             .unwrap()
             .timestamp_micros()
+    }
+
+    #[test]
+    fn calendar_weeks_start_on_monday_and_cover_the_month() {
+        let january = calendar_weeks(day(2027, 1, 16));
+        assert_eq!(january[0][0], Some(day(2026, 12, 28)));
+        assert_eq!(january[4][6], Some(day(2027, 1, 31)));
+        assert_eq!(january.len(), 5);
+
+        let leap_february = calendar_weeks(day(2028, 2, 29));
+        assert_eq!(leap_february[4][1], Some(day(2028, 2, 29)));
+        assert_eq!(leap_february[4][2], Some(day(2028, 3, 1)));
+        assert_eq!(calendar_weeks(day(2026, 8, 1)).len(), 6);
+        assert_eq!(calendar_weeks(day(2027, 2, 1)).len(), 4);
+    }
+
+    #[test]
+    fn calendar_buckets_use_both_dates_but_count_a_same_day_deadline_once() {
+        let (_graph, tasks) = load_pages(&[
+            (
+                "pages/Tasks.md",
+                concat!(
+                    "- TODO separate dates\n",
+                    "  SCHEDULED: <2026-12-07 Mon>\n",
+                    "  DEADLINE: <2026-12-01 Tue>\n",
+                    "- DOING same day\n",
+                    "  SCHEDULED: <2026-12-07 Mon>\n",
+                    "  DEADLINE: <2026-12-07 Mon>\n",
+                    "- TODO undated\n",
+                    "- DONE completed\n",
+                    "  DEADLINE: <2026-12-07 Mon>\n",
+                ),
+            ),
+            ("journals/2026_12_01.md", "- TODO journal day\n"),
+        ]);
+        let buckets = calendar_buckets(tasks.iter().enumerate());
+        let entries = |date| {
+            buckets[&date]
+                .iter()
+                .map(|&(index, kind)| (tasks[index].title.as_str(), kind))
+                .collect::<Vec<_>>()
+        };
+        let seventh = day(2026, 12, 7);
+        assert_eq!(buckets.len(), 2);
+        assert_eq!(
+            entries(today()),
+            [
+                ("separate dates", PlanningKind::Deadline),
+                ("journal day", PlanningKind::Scheduled),
+            ]
+        );
+        assert_eq!(
+            entries(seventh),
+            [
+                ("same day", PlanningKind::Deadline),
+                ("separate dates", PlanningKind::Scheduled),
+            ]
+        );
+        assert!(View::Calendar.includes(task(&tasks, "separate dates"), seventh));
+        assert!(View::Calendar.includes(task(&tasks, "journal day"), today()));
+        assert!(!View::Calendar.includes(task(&tasks, "completed"), seventh));
+        assert!(completed_in_view(
+            View::Calendar,
+            task(&tasks, "completed"),
+            seventh,
+            None,
+        ));
     }
 
     #[test]

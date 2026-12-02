@@ -222,6 +222,23 @@ impl Task {
             .or(self.journal_date())
     }
 
+    pub fn calendar_dates(&self) -> impl Iterator<Item = (NaiveDate, PlanningKind)> {
+        let deadline = self.date(PlanningKind::Deadline);
+        let planned = if deadline.is_none() {
+            self.effective_date()
+        } else {
+            self.date(PlanningKind::Scheduled)
+        };
+        [
+            planned
+                .filter(|&day| Some(day) != deadline)
+                .map(|day| (day, PlanningKind::Scheduled)),
+            deadline.map(|day| (day, PlanningKind::Deadline)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     pub(super) fn from_block(block: QueryBlock) -> Option<Self> {
         let status = block.task_marker()?;
         let logbook_time = (!active(status)

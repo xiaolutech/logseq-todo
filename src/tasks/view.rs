@@ -19,6 +19,7 @@ pub enum View {
     Upcoming,
     Anytime,
     Someday,
+    Calendar,
     Status(TaskMarker),
 }
 
@@ -38,11 +39,15 @@ impl View {
             Self::Upcoming => "Upcoming",
             Self::Anytime => "Anytime",
             Self::Someday => "Someday",
+            Self::Calendar => "Calendar",
             Self::Status(marker) => status_group(marker).as_str(),
         }
     }
 
     pub fn includes(self, task: &Task, today: NaiveDate) -> bool {
+        if self == Self::Calendar {
+            return task.is_active() && self.matches_date(task, today);
+        }
         self.includes_planning(
             task.status,
             task.effective_date(),
@@ -73,6 +78,9 @@ impl View {
     }
 
     pub fn matches_date(self, task: &Task, today: NaiveDate) -> bool {
+        if self == Self::Calendar {
+            return task.calendar_dates().any(|(date, _)| date == today);
+        }
         self.matches_dates(
             task.effective_date(),
             task.date(PlanningKind::Deadline),
@@ -95,7 +103,7 @@ impl View {
             Self::Overdue => days.is_some_and(|days| days < 0),
             Self::Upcoming => days.is_some_and(|days| (1..=14).contains(&days)),
             Self::Someday => days.is_some_and(|days| days > 14),
-            Self::Anytime | Self::Status(_) => false,
+            Self::Anytime | Self::Calendar | Self::Status(_) => false,
         }
     }
 }

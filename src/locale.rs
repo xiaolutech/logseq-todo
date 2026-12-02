@@ -127,6 +127,12 @@ impl Locale {
         self.date("date-month", date)
     }
 
+    pub fn weekday_short(self, weekday: u32) -> String {
+        let mut args = FluentArgs::new();
+        args.set("weekday", weekday);
+        self.format("weekday-short-name", Some(&args))
+    }
+
     pub fn full_date(self, date: NaiveDate) -> String {
         self.date("date-full", date)
     }
@@ -148,6 +154,7 @@ impl Locale {
             View::Upcoming => self.text("upcoming"),
             View::Anytime => self.text("anytime"),
             View::Someday => self.text("someday"),
+            View::Calendar => self.text("calendar"),
             View::Status(_) => view.label().to_owned(),
         }
     }

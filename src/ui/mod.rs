@@ -42,6 +42,7 @@ pub struct TodoApp {
     view: View,
     filters: Filters,
     today: NaiveDate,
+    calendar_day: NaiveDate,
     clock: Box<dyn Fn() -> DateTime<Local>>,
     _day_timer: gpui::Task<()>,
     _day_activation: gpui::Subscription,
@@ -83,6 +84,7 @@ impl TodoApp {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let (_day_timer, _day_activation) = day::observe(window, cx);
+        let today = clock().date_naive();
         Self {
             locale,
             store: None,
@@ -92,7 +94,8 @@ impl TodoApp {
             tasks: Vec::new(),
             view: View::Today,
             filters: Filters::new(locale, window, cx),
-            today: clock().date_naive(),
+            today,
+            calendar_day: today,
             clock: Box::new(clock),
             _day_timer,
             _day_activation,
@@ -232,6 +235,7 @@ impl TodoApp {
                 };
                 let views = View::PLANNING
                     .into_iter()
+                    .chain([View::Calendar])
                     .chain(self.status_views().into_iter().map(|(view, _)| view));
                 if let Some(view) = views.into_iter().nth(index) {
                     self.switch_view(view, window, cx);

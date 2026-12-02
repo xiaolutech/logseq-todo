@@ -8,6 +8,7 @@ use gpui_component::{
     calendar::Date,
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
+use logseq_todo::tasks::View;
 
 use super::super::{Group, TodoApp};
 use super::theme::Palette;
@@ -266,6 +267,9 @@ impl Render for TodoApp {
             this.update(cx, |app, cx| {
                 let row: AnyElement = if i == 0 {
                     app.heading_notices(total, completed_count, p, cx)
+                        .when(app.view == View::Calendar && app.root.is_some(), |el| {
+                            el.child(app.calendar(total, completed_count, p, cx))
+                        })
                         .into_any_element()
                 } else {
                     app.entry_row(entries[i - 1], p, cx)
