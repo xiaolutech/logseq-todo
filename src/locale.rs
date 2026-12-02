@@ -208,6 +208,18 @@ mod tests {
     }
 
     #[test]
+    fn update_settings_errors_include_the_detail_in_both_languages() {
+        assert_eq!(
+            ENGLISH.error("error-save-updates", "disk full"),
+            "Could not save update settings: disk full"
+        );
+        assert_eq!(
+            CHINESE.error("error-save-updates", "磁盘已满"),
+            "无法保存更新设置：磁盘已满"
+        );
+    }
+
+    #[test]
     fn localizes_labels_and_dates() {
         assert_eq!(Locale::parse("zh_CN.UTF-8"), Some(CHINESE));
         assert_eq!(Locale::parse("en-GB"), Some(ENGLISH));
