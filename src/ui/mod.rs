@@ -10,6 +10,7 @@ mod motion;
 mod session;
 mod updates;
 mod view;
+mod view_actions;
 mod watch;
 
 use std::{collections::VecDeque, path::PathBuf};
@@ -19,7 +20,7 @@ use gpui::{
     Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, PathPromptOptions,
     Window, px,
 };
-use logseq_todo::presentation::{CalendarMode, Group, STATUS_ORDER, work_status};
+use logseq_todo::presentation::{CalendarMode, Group, work_status};
 use logseq_todo::tasks::{Change, Task, TaskId, TaskStore, View};
 
 use crate::locale::Locale;

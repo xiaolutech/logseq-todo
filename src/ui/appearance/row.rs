@@ -1,34 +1,65 @@
 use chrono::{DateTime, Local, NaiveDate};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, Stateful, StyledText, div,
-    prelude::*, px, rgb,
+    Animation, AnimationExt as _, AnyElement, App, Div, FontWeight, IntoElement, Pixels,
+    RenderOnce, Stateful, StyledText, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
 };
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
-use logseq_todo::tasks::{Change, Task, View, deadline_soon, status_group};
+use logseq_todo::{
+    presentation::work_status,
+    tasks::{Task, deadline_soon, status_group},
+};
 
-use super::super::{LEAVE_ANIMATION, STATUS_ANIMATION, StatusMotion, TodoApp, work_status};
+use super::super::{LEAVE_ANIMATION, STATUS_ANIMATION};
+use super::actions::{TaskAction, ViewAction, ViewActions};
 use super::highlight::title_highlights;
 use super::theme::{Palette, mix, mixed_color};
 use super::widgets::{ease_out, glyph};
+use super::{page_label, task_controls};
+use crate::locale::Locale;
 
-impl TodoApp {
-    pub(super) fn task_row(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let task = &self.tasks[index];
-        let motion = self
-            .motion
-            .as_ref()
-            .filter(|motion| motion.before.same_position(task));
-        let can_edit = !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving);
-        let selected = self
-            .selected
-            .as_ref()
-            .is_some_and(|selected| selected == task.id());
-        let circle = self.status_circle(index, motion, can_edit, p, cx);
-        let pill = self.status_pill(index, motion, can_edit, p, cx);
+#[derive(Clone, Copy)]
+pub(super) struct ItemMotion {
+    pub before: TaskMarker,
+    pub collapsing: bool,
+    pub height: Option<Pixels>,
+}
+
+#[derive(IntoElement)]
+pub(super) struct TaskItemView {
+    pub index: usize,
+    pub task: Task,
+    pub motion: Option<ItemMotion>,
+    pub editable: bool,
+    pub selected: bool,
+    pub compact: bool,
+    pub locale: Locale,
+    pub today: NaiveDate,
+    pub show_page: bool,
+    pub highlight_due_soon: bool,
+    pub activity_time: Option<i64>,
+    pub palette: Palette,
+    pub actions: ViewActions,
+}
+
+impl RenderOnce for TaskItemView {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.render_view()
+    }
+}
+
+impl TaskItemView {
+    fn render_view(&self) -> AnyElement {
+        let (index, p) = (self.index, self.palette);
+        let task = &self.task;
+        let motion = self.motion.as_ref();
+        let can_edit = self.editable;
+        let selected = self.selected;
+        let circle = self.status_circle(motion, can_edit, p);
+        let pill = self.status_pill(motion, can_edit, p);
         let priority = task.priority();
         let row = div()
             .id(("task", index))
@@ -45,9 +76,9 @@ impl TodoApp {
             .child(circle)
             .child(pill)
             .when_some(priority, |el, priority| {
-                el.child(self.priority_control(index, priority, can_edit, p, cx))
+                el.child(self.priority_control(priority, can_edit, p))
             })
-            .child(self.edit_area(index, p, cx));
+            .child(self.edit_area(p));
         if let Some(motion) = motion.filter(|motion| motion.collapsing) {
             let height = motion
                 .height
@@ -66,15 +97,8 @@ impl TodoApp {
         }
     }
 
-    fn status_circle(
-        &self,
-        index: usize,
-        motion: Option<&StatusMotion>,
-        can_edit: bool,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let task = &self.tasks[index];
+    fn status_circle(&self, motion: Option<&ItemMotion>, can_edit: bool, p: Palette) -> AnyElement {
+        let task = &self.task;
         let done = task.status == TaskMarker::Done;
         let circle = div()
             .id("complete")
@@ -89,12 +113,9 @@ impl TodoApp {
             .text_xs()
             .text_color(rgb(p.canvas))
             .when(can_edit, |el| {
-                el.cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        cx.stop_propagation();
-                        app.focus.focus(window, cx);
-                        app.update_graph(Some((index, Change::Complete)), cx);
-                    }))
+                el.cursor_pointer().on_click(self.actions.stopping_listener(
+                    ViewAction::ActivateTask(task.id().clone(), TaskAction::Complete),
+                ))
             });
         let ring = task
             .priority()
@@ -110,7 +131,7 @@ impl TodoApp {
             ))
         };
         if let Some(motion) = motion {
-            let was_done = motion.before.status == TaskMarker::Done;
+            let was_done = motion.before == TaskMarker::Done;
             circle
                 .child(check(0.).with_animation(
                     "check",
@@ -150,15 +171,8 @@ impl TodoApp {
         }
     }
 
-    fn status_pill(
-        &self,
-        index: usize,
-        motion: Option<&StatusMotion>,
-        can_edit: bool,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let task = &self.tasks[index];
+    fn status_pill(&self, motion: Option<&ItemMotion>, can_edit: bool, p: Palette) -> AnyElement {
+        let task = &self.task;
         let next = work_status(task.status);
         let pill = div()
             .id("row-status")
@@ -182,16 +196,16 @@ impl TodoApp {
             .when_some(next.filter(|_| can_edit), |el, next| {
                 el.cursor_pointer()
                     .hover(move |el| el.bg(rgb(p.hover)))
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.focus.focus(window, cx);
-                        app.update_graph(Some((index, Change::Status(next))), cx);
-                    }))
+                    .on_click(self.actions.listener(ViewAction::ActivateTask(
+                        task.id().clone(),
+                        TaskAction::Status(next),
+                    )))
             });
         let tone = p.status(task.status);
         let border = p.pill_border(task.status);
         if let Some(motion) = motion {
-            let previous = p.status(motion.before.status);
-            let previous_border = p.pill_border(motion.before.status);
+            let previous = p.status(motion.before);
+            let previous_border = p.pill_border(motion.before);
             pill.with_animation(
                 "pill-tone",
                 Animation::new(STATUS_ANIMATION).with_easing(ease_out),
@@ -208,17 +222,10 @@ impl TodoApp {
         }
     }
 
-    fn priority_control(
-        &self,
-        index: usize,
-        priority: Priority,
-        can_edit: bool,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    fn priority_control(&self, priority: Priority, can_edit: bool, p: Palette) -> impl IntoElement {
         let color = p.priority(priority);
-        self.priority_menu(
-            index,
+        task_controls::priority_menu(
+            &self.task,
             Button::new("row-priority")
                 .ghost()
                 .mt(px(2.))
@@ -232,21 +239,22 @@ impl TodoApp {
                 .text_color(rgb(color))
                 .label(format!("#{}", priority.as_str()))
                 .disabled(!can_edit),
-            cx,
+            self.locale,
+            &self.actions,
         )
     }
 
-    fn edit_area(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let task = &self.tasks[index];
+    fn edit_area(&self, p: Palette) -> Stateful<Div> {
+        let task = &self.task;
         let done = task.status == TaskMarker::Done;
         div()
             .id("edit-task")
             .flex_1()
             .cursor_pointer()
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.selected = Some(app.tasks[index].id().clone());
-                app.show_editor(index, window, cx);
-            }))
+            .on_click(
+                self.actions
+                    .listener(ViewAction::SelectTask(task.id().clone())),
+            )
             .min_w_0()
             .flex()
             .flex_col()
@@ -338,9 +346,7 @@ impl TodoApp {
             .collect::<Vec<_>>()
             .join(" › ");
         let activity_time = self
-            .terminal_view()
-            .then(|| self.activity.time(task))
-            .flatten()
+            .activity_time
             .and_then(DateTime::from_timestamp_micros)
             .map(|time| {
                 let local = time.with_timezone(&Local);
@@ -362,19 +368,15 @@ impl TodoApp {
             .gap(px(6.))
             .text_size(px(11.))
             .text_color(rgb(p.faint))
-            .when(
-                self.terminal_view()
-                    || matches!(self.view, View::Today | View::Upcoming | View::Someday),
-                |el| {
-                    el.child(
-                        div()
-                            .min_w_0()
-                            .max_w_full()
-                            .truncate()
-                            .child(self.page_label(task)),
-                    )
-                },
-            )
+            .when(self.show_page, |el| {
+                el.child(
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .truncate()
+                        .child(page_label(task, self.locale)),
+                )
+            })
             .children(
                 planning
                     .into_iter()
@@ -395,7 +397,7 @@ impl TodoApp {
         date: NaiveDate,
         p: Palette,
     ) -> Option<Div> {
-        let due_soon = self.view == View::Today
+        let due_soon = self.highlight_due_soon
             && task.is_active()
             && kind == PlanningKind::Deadline
             && deadline_soon(date, self.today);

@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use chrono::{Datelike, NaiveDate};
 use gpui::{
-    AvailableSpace, Context, Div, FontWeight, Pixels, Stateful, anchored, canvas, deferred, div,
-    prelude::*, px, rgb, size,
+    AnyElement, App, AvailableSpace, Div, FontWeight, IntoElement, Pixels, RenderOnce, Stateful,
+    Window, anchored, canvas, deferred, div, prelude::*, px, rgb, size,
 };
 use gpui_component::{
     Disableable, Icon, Selectable, Sizable,
@@ -12,22 +12,60 @@ use gpui_component::{
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{
-    presentation::{CalendarMode, calendar_buckets, calendar_week, calendar_weeks},
-    tasks::Change,
+    presentation::{CalendarMode, calendar_week, calendar_weeks},
+    tasks::TaskId,
 };
 
-use super::super::TodoApp;
 use super::MACOS_TITLEBAR;
+use super::actions::{TaskAction, ViewAction, ViewActions};
+use super::filter_bar::FilterBar;
 use super::theme::{Palette, mixed_color};
 use super::widgets::glyph;
+use crate::locale::Locale;
 
 const CHIP_HEIGHT: f32 = 20.;
 const CHIP_GAP: f32 = 2.;
 const CELL_HEADER: f32 = 38.;
 
-impl TodoApp {
-    pub(super) fn calendar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let has_graph = self.root.is_some();
+#[derive(Clone)]
+pub(super) struct CalendarItem {
+    pub index: usize,
+    pub id: TaskId,
+    pub title: String,
+    pub untitled: bool,
+    pub status: TaskMarker,
+}
+
+#[derive(Clone)]
+pub(super) struct CalendarContent {
+    pub locale: Locale,
+    pub today: NaiveDate,
+    pub calendar_anchor: NaiveDate,
+    pub calendar_mode: CalendarMode,
+    pub calendar_popup: Option<NaiveDate>,
+    pub has_graph: bool,
+    pub busy: bool,
+    pub selected: Option<TaskId>,
+    pub tasks: Arc<BTreeMap<NaiveDate, Vec<(CalendarItem, PlanningKind)>>>,
+    pub palette: Palette,
+    pub actions: ViewActions,
+}
+
+#[derive(IntoElement)]
+pub(super) struct CalendarView {
+    pub content: CalendarContent,
+    pub filter: Option<FilterBar>,
+    pub notices: Vec<AnyElement>,
+}
+impl RenderOnce for CalendarView {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.content.render_view(self.filter, self.notices)
+    }
+}
+
+impl CalendarContent {
+    fn render_view(&self, filter: Option<FilterBar>, notices: Vec<AnyElement>) -> Div {
+        let (has_graph, p) = (self.has_graph, self.palette);
         div()
             .size_full()
             .flex()
@@ -35,20 +73,19 @@ impl TodoApp {
             .px_6()
             .pt(if MACOS_TITLEBAR { px(20.) } else { px(44.) })
             .pb_6()
-            .child(self.calendar_toolbar(has_graph, p, cx))
-            .children(self.update_notice(p, cx))
-            .child(self.heading_notices(0, 0, p, cx))
+            .child(self.calendar_toolbar(filter, p))
+            .children(notices)
             .when(has_graph, |el| {
                 el.child(match self.calendar_mode {
-                    CalendarMode::Month => self.calendar_month_grid(cx, p),
-                    CalendarMode::Week => self.calendar_week_columns(cx, p),
+                    CalendarMode::Month => self.calendar_month_grid(p),
+                    CalendarMode::Week => self.calendar_week_columns(p),
                 })
             })
     }
 
-    fn calendar_month_grid(&self, cx: &Context<Self>, p: Palette) -> Div {
+    fn calendar_month_grid(&self, p: Palette) -> Div {
         let weeks = calendar_weeks(self.calendar_anchor);
-        let this = cx.weak_entity();
+        let content = self.clone();
         div()
             .flex_1()
             .min_h_0()
@@ -68,11 +105,7 @@ impl TodoApp {
                 canvas(
                     move |bounds, window, cx| {
                         let height = bounds.size.height / weeks.len() as f32;
-                        let mut grid = this
-                            .update(cx, |app, cx| {
-                                app.calendar_grid(weeks, height, p, cx).into_any_element()
-                            })
-                            .ok()?;
+                        let mut grid = content.calendar_grid(weeks, height, p).into_any_element();
                         grid.prepaint_as_root(
                             bounds.origin,
                             size(
@@ -95,7 +128,7 @@ impl TodoApp {
             )
     }
 
-    fn calendar_toolbar(&self, has_graph: bool, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn calendar_toolbar(&self, filter: Option<FilterBar>, p: Palette) -> Div {
         let lang = self.locale;
         let title = match self.calendar_mode {
             CalendarMode::Month => lang.month(self.calendar_anchor),
@@ -132,12 +165,10 @@ impl TodoApp {
                             .small()
                             .outline()
                             .label(lang.text("today"))
-                            .on_click(
-                                cx.listener(|app, _, _, cx| app.show_calendar_date(app.today, cx)),
-                            ),
+                            .on_click(self.actions.listener(ViewAction::CalendarDate(self.today))),
                     )
-                    .child(self.period_button(false, cx))
-                    .child(self.period_button(true, cx)),
+                    .child(self.period_button(false))
+                    .child(self.period_button(true)),
             )
             .child(
                 ButtonGroup::new("calendar-mode")
@@ -147,32 +178,34 @@ impl TodoApp {
                         Button::new("calendar-month")
                             .label(lang.text("calendar-month"))
                             .selected(self.calendar_mode == CalendarMode::Month)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.switch_calendar_mode(CalendarMode::Month, cx);
-                            })),
+                            .on_click(
+                                self.actions
+                                    .listener(ViewAction::CalendarMode(CalendarMode::Month)),
+                            ),
                     )
                     .child(
                         Button::new("calendar-week")
                             .label(lang.text("calendar-week"))
                             .selected(self.calendar_mode == CalendarMode::Week)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.switch_calendar_mode(CalendarMode::Week, cx);
-                            })),
+                            .on_click(
+                                self.actions
+                                    .listener(ViewAction::CalendarMode(CalendarMode::Week)),
+                            ),
                     ),
             )
-            .when(has_graph, |el| {
+            .when_some(filter, |el, filter| {
                 el.child(
                     div()
                         .flex_1()
                         .min_w(px(168.))
                         .max_w(px(320.))
                         .ml_auto()
-                        .child(self.filter_controls(true, p, cx)),
+                        .child(filter),
                 )
             })
     }
 
-    fn period_button(&self, next: bool, cx: &mut Context<Self>) -> Button {
+    fn period_button(&self, next: bool) -> Button {
         let date = self.calendar_mode.step(self.calendar_anchor, next);
         let id = match (self.calendar_mode, next) {
             (CalendarMode::Month, false) => "calendar-previous-month",
@@ -192,24 +225,13 @@ impl TodoApp {
             .accessibility_label(self.locale.text(id))
             .tooltip(self.locale.text(id))
             .disabled(date.is_none())
-            .on_click(cx.listener(move |app, _, _, cx| {
-                if let Some(date) = date {
-                    app.show_calendar_date(date, cx);
-                }
-            }))
+            .when_some(date, |el, date| {
+                el.on_click(self.actions.listener(ViewAction::CalendarDate(date)))
+            })
     }
 
-    fn calendar_tasks(&self) -> BTreeMap<NaiveDate, Vec<(usize, PlanningKind)>> {
-        calendar_buckets(
-            self.tasks
-                .iter()
-                .enumerate()
-                .filter(|(_, task)| self.filters.matches(task)),
-        )
-    }
-
-    fn calendar_week_columns(&self, cx: &mut Context<Self>, p: Palette) -> Div {
-        let tasks = self.calendar_tasks();
+    fn calendar_week_columns(&self, p: Palette) -> Div {
+        let tasks = &self.tasks;
         div()
             .flex_1()
             .min_h_0()
@@ -285,7 +307,7 @@ impl TodoApp {
                                     .get(&day)
                                     .into_iter()
                                     .flatten()
-                                    .map(|&(index, kind)| self.calendar_chip(index, kind, p, cx)),
+                                    .map(|(item, kind)| self.calendar_chip(item, *kind, p)),
                             ),
                     )
             }))
@@ -296,9 +318,8 @@ impl TodoApp {
         weeks: Vec<[Option<NaiveDate>; 7]>,
         row_height: Pixels,
         p: Palette,
-        cx: &mut Context<Self>,
     ) -> Div {
-        let days = self.calendar_tasks();
+        let days = &self.tasks;
         let slots = ((f32::from(row_height) - CELL_HEADER) / (CHIP_HEIGHT + CHIP_GAP))
             .floor()
             .max(0.) as usize;
@@ -314,7 +335,7 @@ impl TodoApp {
                     let tasks = day
                         .and_then(|day| days.get(&day).map(Vec::as_slice))
                         .unwrap_or_default();
-                    self.calendar_cell(day, tasks, slots, p, cx)
+                    self.calendar_cell(day, tasks, slots, p)
                 }))
             }))
     }
@@ -322,10 +343,9 @@ impl TodoApp {
     fn calendar_cell(
         &self,
         day: Option<NaiveDate>,
-        tasks: &[(usize, PlanningKind)],
+        tasks: &[(CalendarItem, PlanningKind)],
         slots: usize,
         p: Palette,
-        cx: &mut Context<Self>,
     ) -> Div {
         let cell = div()
             .flex_1()
@@ -358,11 +378,7 @@ impl TodoApp {
                     el.bg(rgb(mixed_color(p.canvas, p.blue_tint, 0.3)))
                 })
                 .cursor_pointer()
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    app.calendar_popup = Some(day);
-                    app.focus.focus(window, cx);
-                    cx.notify();
-                }))
+                .on_click(self.actions.listener(ViewAction::OpenDay(day)))
                 .child(
                     div()
                         .mb_1()
@@ -381,7 +397,7 @@ impl TodoApp {
                     tasks
                         .iter()
                         .take(visible)
-                        .map(|&(index, kind)| self.calendar_chip(index, kind, p, cx)),
+                        .map(|(item, kind)| self.calendar_chip(item, *kind, p)),
                 )
                 .when(tasks.len() > visible, |el| {
                     el.child(
@@ -404,7 +420,7 @@ impl TodoApp {
                             deferred(
                                 anchored()
                                     .snap_to_window_with_margin(px(8.))
-                                    .child(self.calendar_popup(day, tasks, p, cx)),
+                                    .child(self.calendar_popup(day, tasks, p)),
                             )
                             .with_priority(1),
                         ),
@@ -416,9 +432,8 @@ impl TodoApp {
     fn calendar_popup(
         &self,
         day: NaiveDate,
-        tasks: &[(usize, PlanningKind)],
+        tasks: &[(CalendarItem, PlanningKind)],
         p: Palette,
-        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let lang = self.locale;
         let close = lang.text("calendar-close-day");
@@ -427,12 +442,7 @@ impl TodoApp {
             .debug_selector(|| "calendar-day-popup".into())
             .occlude()
             .cursor_default()
-            .on_mouse_down_out(cx.listener(move |app, _, _, cx| {
-                if app.calendar_popup == Some(day) {
-                    app.calendar_popup = None;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_down_out(self.actions.listener(ViewAction::CloseDay(day)))
             .on_click(|_, _, cx| cx.stop_propagation())
             .w(px(265.))
             .rounded(px(8.))
@@ -462,11 +472,7 @@ impl TodoApp {
                             .icon(Icon::empty().path("icons/close.svg"))
                             .accessibility_label(close.clone())
                             .tooltip(close)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                cx.stop_propagation();
-                                app.calendar_popup = None;
-                                cx.notify();
-                            })),
+                            .on_click(self.actions.stopping_listener(ViewAction::CloseDay(day))),
                     ),
             )
             .child(
@@ -477,7 +483,7 @@ impl TodoApp {
                     .children(
                         tasks
                             .iter()
-                            .map(|&(index, kind)| self.calendar_chip(index, kind, p, cx)),
+                            .map(|(item, kind)| self.calendar_chip(item, *kind, p)),
                     )
                     .when(tasks.is_empty(), |el| {
                         el.child(
@@ -490,18 +496,12 @@ impl TodoApp {
             )
     }
 
-    fn calendar_chip(
-        &self,
-        index: usize,
-        kind: PlanningKind,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn calendar_chip(&self, task: &CalendarItem, kind: PlanningKind, p: Palette) -> Stateful<Div> {
         let lang = self.locale;
-        let task = &self.tasks[index];
+        let index = task.index;
         let done = task.status == TaskMarker::Done;
         let deadline = kind == PlanningKind::Deadline;
-        let title = if task.title_text().is_empty() {
+        let title = if task.untitled {
             lang.text("untitled-task")
         } else {
             task.title.clone()
@@ -525,10 +525,7 @@ impl TodoApp {
         } else {
             p.blue_tint
         };
-        let selected = self
-            .editor
-            .as_ref()
-            .is_some_and(|editor| &editor.task == task.id());
+        let selected = self.selected.as_ref() == Some(&task.id);
         div()
             .id(("calendar-chip", index))
             .mb(px(CHIP_GAP))
@@ -544,12 +541,10 @@ impl TodoApp {
             .cursor_pointer()
             .hover(move |el| el.bg(rgb(mixed_color(bg, p.selected, 0.55))))
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-            .on_click(cx.listener(move |app, _, window, cx| {
-                cx.stop_propagation();
-                app.calendar_popup = None;
-                app.show_editor(index, window, cx);
-                cx.notify();
-            }))
+            .on_click(
+                self.actions
+                    .stopping_listener(ViewAction::SelectTask(task.id.clone())),
+            )
             .child(
                 div()
                     .id("calendar-complete")
@@ -566,12 +561,11 @@ impl TodoApp {
                         el.bg(rgb(p.green))
                             .child(glyph("icons/check.svg", 9., p.canvas))
                     })
-                    .when(!self.busy(), |el| {
-                        el.on_click(cx.listener(move |app, _, window, cx| {
-                            cx.stop_propagation();
-                            app.focus.focus(window, cx);
-                            app.update_graph(Some((index, Change::Complete)), cx);
-                        }))
+                    .when(!self.busy, |el| {
+                        el.on_click(self.actions.stopping_listener(ViewAction::ActivateTask(
+                            task.id.clone(),
+                            TaskAction::Complete,
+                        )))
                     }),
             )
             .when(deadline, |el| el.child(glyph("icons/flag.svg", 9., color)))

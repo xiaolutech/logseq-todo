@@ -4,25 +4,32 @@ use super::*;
 
 #[gpui::test]
 fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppContext) {
+    use super::super::appearance::{actions::TaskAction, task_controls::task_menu_item};
     use gpui_component::menu::PopupMenuItem;
     use logseq_graph::domain::{Priority, TaskMarker};
 
     let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
     let ids = ids_by_title(window, &view);
     let items = window.update(|_, cx| {
-        let target = (view.read(cx).graph_generation, ids["alpha"].clone());
-        [
-            TodoApp::task_menu_item(
-                "CANCELED".into(),
-                false,
-                view.downgrade(),
-                target.clone(),
-                || Change::Status(TaskMarker::Canceled),
-            ),
-            TodoApp::task_menu_item("A".into(), false, view.downgrade(), target, || {
-                Change::Priority(Some(Priority::A))
-            }),
-        ]
+        view.update(cx, |app, cx| {
+            let actions = app.view_actions(cx);
+            [
+                task_menu_item(
+                    "CANCELED".into(),
+                    false,
+                    ids["alpha"].clone(),
+                    TaskAction::Status(TaskMarker::Canceled),
+                    &actions,
+                ),
+                task_menu_item(
+                    "A".into(),
+                    false,
+                    ids["alpha"].clone(),
+                    TaskAction::Priority(Some(Priority::A)),
+                    &actions,
+                ),
+            ]
+        })
     });
     refresh(&graph, &reordered_page(), &view, window);
     for item in items {
@@ -39,6 +46,60 @@ fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppCo
     let page = std::fs::read_to_string(page_path(&graph)).unwrap();
     assert!(page.contains("CANCELED [#A] alpha"), "{page}");
     assert!(page.contains("DOING gamma"), "{page}");
+}
+
+#[gpui::test]
+fn task_menu_actions_are_scoped_to_the_graph_that_created_them(cx: &mut gpui::TestAppContext) {
+    use super::super::appearance::{actions::TaskAction, task_controls::task_menu_item};
+    use gpui_component::menu::PopupMenuItem;
+    use logseq_graph::domain::TaskMarker;
+
+    let source = durable_page("alpha");
+    let (previous, view, window) = open_graph(cx, &source);
+    let id = ids_by_title(window, &view)["alpha"].clone();
+    let item = window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            task_menu_item(
+                "CANCELED".into(),
+                false,
+                id.clone(),
+                TaskAction::Status(TaskMarker::Canceled),
+                &app.view_actions(cx),
+            )
+        })
+    });
+    let next_source = durable_page("another graph's task");
+    let (next, mut store) = graph(&next_source);
+    let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            // Seed the next session without starting native watchers on the test scheduler.
+            app.graph_generation += 1;
+            app.store = Some(store);
+            app.tasks = tasks;
+            app.root = Some(next.path().join("graph"));
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(ids_by_title(window, &view)["another graph's task"], id);
+    let PopupMenuItem::Item {
+        handler: Some(handler),
+        ..
+    } = item
+    else {
+        panic!("expected a clickable menu item");
+    };
+    window.update(|window, cx| handler(&gpui::ClickEvent::default(), window, cx));
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&next)).unwrap(),
+        next_source
+    );
+    assert_eq!(
+        std::fs::read_to_string(page_path(&previous)).unwrap(),
+        source
+    );
 }
 
 #[gpui::test]

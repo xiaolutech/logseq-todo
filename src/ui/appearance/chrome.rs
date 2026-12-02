@@ -1,4 +1,4 @@
-use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
 #[cfg(target_os = "macos")]
 use gpui_component::Disableable;
 use gpui_component::{
@@ -6,92 +6,14 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
-use logseq_todo::tasks::{Task, View};
+use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
-use super::theme::{Palette, mixed_color};
+use super::theme::Palette;
 use super::widgets::glyph;
 use crate::locale::Locale;
 
 impl TodoApp {
-    pub(super) fn nav(
-        &self,
-        view: View,
-        count: usize,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let selected = self.view == view;
-        let (icon, tone) = match view {
-            View::Today => (Some("icons/sunrise.svg"), p.blue),
-            View::Overdue => (Some("icons/circle-alert.svg"), p.red),
-            View::Upcoming => (Some("icons/calendar.svg"), p.priority_c),
-            View::Anytime => (Some("icons/inbox.svg"), p.muted),
-            View::Someday => (Some("icons/archive.svg"), p.muted),
-            View::Calendar => (Some("icons/calendar.svg"), p.blue),
-            View::Status(marker) => (None, p.status(marker)),
-        };
-        div()
-            .id(view.label())
-            .h(px(36.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(10.))
-            .mb(px(3.))
-            .rounded(px(6.))
-            .when(selected, |el| {
-                el.bg(rgb(p.rail_selected))
-                    .text_color(rgb(p.rail_selected_ink))
-                    .font_weight(FontWeight::MEDIUM)
-            })
-            .hover(move |el| {
-                el.bg(rgb(if selected {
-                    p.rail_selected
-                } else {
-                    mixed_color(p.rail, p.rail_selected, 0.6)
-                }))
-            })
-            .cursor_pointer()
-            .on_click(cx.listener(move |app, _, window, cx| app.switch_view(view, window, cx)))
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(match icon {
-                        Some(path) => glyph(path, 16., if selected { p.blue } else { tone })
-                            .into_any_element(),
-                        None => div()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(rgb(tone))
-                            .into_any_element(),
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .when(matches!(view, View::Status(_)), |el| {
-                        el.font_family("monospace").text_size(px(12.5))
-                    })
-                    .child(self.locale.view(view)),
-            )
-            .when(view != View::Calendar, |el| {
-                el.child(
-                    div()
-                        .min_w(px(22.))
-                        .text_center()
-                        .rounded(px(5.))
-                        .when(selected, |el| el.bg(rgb(p.canvas)))
-                        .text_size(px(11.))
-                        .text_color(rgb(if selected { p.blue_ink } else { p.muted }))
-                        .child(count.to_string()),
-                )
-            })
-    }
-
     pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let lang = self.locale;
         let dark = self.dark;
@@ -289,8 +211,7 @@ impl TodoApp {
     }
 
     pub(super) fn page_label(&self, task: &Task) -> String {
-        task.journal_date()
-            .map_or_else(|| task.page().to_owned(), |date| self.locale.journal(date))
+        super::page_label(task, self.locale)
     }
 
     pub(super) fn section_header(
