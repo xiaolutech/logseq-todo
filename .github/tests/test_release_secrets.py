@@ -34,6 +34,24 @@ class ReleaseSecretsTest(unittest.TestCase):
                 self.assertIn("if", step)
         self.assertNotIn("secrets.", str(config))
 
+    def test_release_publishes_the_packaged_artifact_with_job_scoped_write_permission(self):
+        workflow = Path(__file__).resolve().parents[1] / "workflows/release-macos.yml"
+        config = yaml.safe_load(workflow.read_text())
+        package = config["jobs"]["package-macos"]
+        publish = config["jobs"]["publish-release"]
+        self.assertEqual(config["permissions"], {"contents": "read"})
+        self.assertNotIn("permissions", package)
+        self.assertEqual(publish["permissions"], {"contents": "write"})
+        self.assertEqual(publish["needs"], "package-macos")
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", publish["if"])
+
+        notarize = next(step for step in package["steps"] if step.get("run") == "script/bundle-mac notarize")
+        upload = next(step for step in package["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
+        download, create = publish["steps"]
+        self.assertLess(package["steps"].index(notarize), package["steps"].index(upload))
+        self.assertEqual(download["with"]["name"], upload["with"]["name"])
+        self.assertIn('gh release create "$RELEASE_TAG" "$zip" --verify-tag', create["run"])
+
 
 if __name__ == "__main__":
     unittest.main()

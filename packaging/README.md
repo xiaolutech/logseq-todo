@@ -10,7 +10,9 @@ below is driven by environment variables, so the same script runs locally and in
 [Release macOS workflow](../.github/workflows/release-macos.yml), which feeds it the
 repository secrets only in the signing and notarizing steps and uploads the zip as the workflow
 artifact. The workflow runs on every `main` push, on `v*` tags and on manual runs; it notarizes
-only on a tag or when a manual run enables **Notarize and staple the macOS app**.
+on a tag or when requested by a manual run. A `v*` tag push also publishes the notarized zip
+on GitHub Releases. To publish an existing tag, run **Release macOS** from `main` and enter
+the tag in **Existing v* tag to build, notarize and publish**.
 
 | Variable | Effect |
 | --- | --- |
