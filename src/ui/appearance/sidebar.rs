@@ -61,7 +61,7 @@ impl TodoApp {
 
     fn sidebar_graph(&self, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let lang = self.locale;
-        let path = self.root.as_ref().map_or_else(
+        let path = self.opening.as_ref().or(self.root.as_ref()).map_or_else(
             || lang.text("no-graph").to_owned(),
             |root| {
                 let home = directories::BaseDirs::new();

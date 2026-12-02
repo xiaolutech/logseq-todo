@@ -63,7 +63,7 @@ impl TodoApp {
             .flex()
             .flex_col()
             .gap_1()
-            .when(self.busy(), |el| {
+            .when(self.busy() && self.store.is_some(), |el| {
                 el.child(
                     div()
                         .mt_6()
@@ -71,6 +71,9 @@ impl TodoApp {
                         .text_color(rgb(p.muted))
                         .child(lang.text("loading")),
                 )
+            })
+            .when(self.store.is_none() && self.busy(), |el| {
+                el.child(self.opening_graph(p))
             })
             .when(
                 self.store.is_some()
@@ -222,6 +225,42 @@ impl TodoApp {
                             ))
                         },
                     ),
+            )
+    }
+
+    /// The first read of a graph the app has not opened before: the page is already the app's,
+    /// and the rows arrive when the background pass finishes.
+    fn opening_graph(&self, p: Palette) -> Div {
+        let lang = self.locale;
+        div()
+            .py(px(80.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .gap_2()
+            .child(glyph("icons/folder-open.svg", 40., p.muted))
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(lang.text("opening-graph-title")),
+            )
+            .when_some(self.opening.clone(), |el, path| {
+                el.child(
+                    div()
+                        .max_w(px(520.))
+                        .text_sm()
+                        .text_color(rgb(p.muted))
+                        .child(path.display().to_string()),
+                )
+            })
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .text_sm()
+                    .text_color(rgb(p.muted))
+                    .child(lang.text("opening-graph-hint")),
             )
     }
 

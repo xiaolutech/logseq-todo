@@ -89,6 +89,7 @@ impl TodoApp {
             let result = operation.await;
             this.update(cx, |app, cx| {
                 app.in_flight = false;
+                app.opening = None;
                 match result {
                     Ok((store, tasks, activity, watcher)) => {
                         app.watcher = None;

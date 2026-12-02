@@ -34,6 +34,8 @@ pub struct TodoApp {
     locale: Locale,
     store: Option<TaskStore>,
     root: Option<PathBuf>,
+    /// The graph being read, shown while its first listing is still in flight.
+    opening: Option<PathBuf>,
     graph_generation: u64,
     tasks: Vec<Task>,
     view: View,
@@ -83,6 +85,7 @@ impl TodoApp {
             locale,
             store: None,
             root: None,
+            opening: None,
             graph_generation: 0,
             tasks: Vec::new(),
             view: View::Today,
@@ -120,6 +123,10 @@ impl TodoApp {
         self.error = None;
         self.editor = None;
         self.selected = None;
+        // Show the graph and its page before the read finishes, so choosing a folder never looks
+        // like a dead end; the worker fills the rows in when it is done.
+        self.opening = Some(path.clone());
+        self.view = View::Today;
         self.list.reset(0);
         self.enqueue(Command::Open(path), cx);
     }
