@@ -39,9 +39,9 @@ pub fn task_group(view: View, task: &Task, today: NaiveDate) -> Group {
         View::Today if task.is_working() => Group::Working,
         View::Today if View::Overdue.matches_date(task, today) => Group::Overdue,
         View::Today => Group::Today,
-        View::Upcoming => task.planning_date().map_or(Group::Page, Group::Date),
+        View::Upcoming => task.effective_date().map_or(Group::Page, Group::Date),
         View::Someday => task
-            .planning_date()
+            .effective_date()
             .and_then(|date| date.with_day(1))
             .map_or(Group::Page, Group::Month),
         _ => Group::Page,
@@ -99,6 +99,7 @@ pub fn terminal_view(view: View) -> bool {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone as _;
+    use logseq_graph::domain::PlanningKind;
 
     use super::*;
     use crate::tasks::TaskStore;
@@ -114,11 +115,17 @@ mod tests {
     /// Loads one synthetic page and returns the tasks in it. The returned directory keeps the graph
     /// alive while the tasks are used.
     fn load(source: &str) -> (tempfile::TempDir, Vec<Task>) {
+        load_pages(&[("pages/Tasks.md", source)])
+    }
+
+    fn load_pages(pages: &[(&str, &str)]) -> (tempfile::TempDir, Vec<Task>) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("graph");
-        let pages = root.join("pages");
-        std::fs::create_dir_all(&pages).unwrap();
-        std::fs::write(pages.join("Tasks.md"), source).unwrap();
+        for (path, source) in pages {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, source).unwrap();
+        }
         let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
         let tasks = store.list(today(), false).unwrap();
         (tmp, tasks)
@@ -157,6 +164,57 @@ mod tests {
                 (Group::Overdue, "Book a room for the design review"),
             ]
         );
+    }
+
+    #[test]
+    fn journal_day_is_used_only_without_explicit_planning() {
+        let (_graph, tasks) = load_pages(&[
+            ("pages/Tasks.md", "- TODO undated page task\n"),
+            (
+                "journals/2026_11_30.md",
+                concat!(
+                    "- TODO yesterday\n",
+                    "- TODO rescheduled\n  SCHEDULED: <2026-12-05 Sat>\n",
+                    "- TODO deadline only\n  DEADLINE: <2026-12-03 Thu>\n",
+                ),
+            ),
+            ("journals/2026_12_01.md", "- Notes\n  - TODO today\n"),
+            (
+                "journals/2026_12_03.md",
+                "- TODO upcoming\n- DOING working ahead\n- DONE finished\n",
+            ),
+            ("journals/2026_12_16.md", "- TODO someday\n"),
+        ]);
+        let views = |title| {
+            View::PLANNING
+                .into_iter()
+                .filter(|view| view.includes(task(&tasks, title), today()))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(views("undated page task"), [View::Anytime]);
+        assert_eq!(views("yesterday"), [View::Today, View::Overdue]);
+        assert_eq!(views("today"), [View::Today]);
+        assert_eq!(views("upcoming"), [View::Upcoming]);
+        assert_eq!(views("working ahead"), [View::Today, View::Upcoming]);
+        assert_eq!(views("someday"), [View::Someday]);
+        assert_eq!(views("rescheduled"), [View::Upcoming]);
+        assert_eq!(views("deadline only"), [View::Today, View::Upcoming]);
+        assert!(views("finished").is_empty());
+
+        let todays_task = task(&tasks, "today");
+        assert_eq!(todays_task.date(PlanningKind::Scheduled), None);
+        assert_eq!(todays_task.date(PlanningKind::Deadline), None);
+        for (view, title, group) in [
+            (View::Today, "yesterday", Group::Overdue),
+            (View::Today, "today", Group::Today),
+            (View::Today, "working ahead", Group::Working),
+            (View::Upcoming, "upcoming", Group::Date(day(2026, 12, 3))),
+            (View::Upcoming, "rescheduled", Group::Date(day(2026, 12, 5))),
+            (View::Someday, "someday", Group::Month(day(2026, 12, 1))),
+        ] {
+            assert_eq!(task_group(view, task(&tasks, title), today()), group);
+        }
     }
 
     #[test]

@@ -45,7 +45,7 @@ impl View {
     pub fn includes(self, task: &Task, today: NaiveDate) -> bool {
         self.includes_planning(
             task.status,
-            task.date(PlanningKind::Scheduled),
+            task.effective_date(),
             task.date(PlanningKind::Deadline),
             today,
         )
@@ -54,7 +54,7 @@ impl View {
     fn includes_planning(
         self,
         status: TaskMarker,
-        scheduled: Option<NaiveDate>,
+        effective_date: Option<NaiveDate>,
         deadline: Option<NaiveDate>,
         today: NaiveDate,
     ) -> bool {
@@ -66,16 +66,15 @@ impl View {
                 Self::Today if working(status) => true,
                 Self::Anytime => {
                     matches!(status, TaskMarker::Todo | TaskMarker::Later)
-                        && scheduled.is_none()
-                        && deadline.is_none()
+                        && effective_date.is_none()
                 }
-                _ => self.matches_dates(scheduled, deadline, today),
+                _ => self.matches_dates(effective_date, deadline, today),
             }
     }
 
     pub fn matches_date(self, task: &Task, today: NaiveDate) -> bool {
         self.matches_dates(
-            task.date(PlanningKind::Scheduled),
+            task.effective_date(),
             task.date(PlanningKind::Deadline),
             today,
         )
@@ -83,11 +82,11 @@ impl View {
 
     fn matches_dates(
         self,
-        scheduled: Option<NaiveDate>,
+        effective_date: Option<NaiveDate>,
         deadline: Option<NaiveDate>,
         today: NaiveDate,
     ) -> bool {
-        let days = planning_date(scheduled, deadline).map(|date| (date - today).num_days());
+        let days = effective_date.map(|date| (date - today).num_days());
         match self {
             Self::Today => {
                 days.is_some_and(|days| days <= 0)
@@ -99,13 +98,6 @@ impl View {
             Self::Anytime | Self::Status(_) => false,
         }
     }
-}
-
-pub(super) fn planning_date(
-    scheduled: Option<NaiveDate>,
-    deadline: Option<NaiveDate>,
-) -> Option<NaiveDate> {
-    scheduled.into_iter().chain(deadline).min()
 }
 
 pub fn deadline_soon(deadline: NaiveDate, today: NaiveDate) -> bool {
@@ -134,10 +126,13 @@ mod tests {
     #[test]
     fn planning_views_apply_early_deadline_and_fourteen_day_boundaries() {
         let today = date(10);
-        let views = |scheduled, deadline| {
+        let views = |scheduled: Option<NaiveDate>, deadline| {
+            let effective_date = scheduled.into_iter().chain(deadline).min();
             View::PLANNING
                 .into_iter()
-                .filter(|view| view.includes_planning(TaskMarker::Todo, scheduled, deadline, today))
+                .filter(|view| {
+                    view.includes_planning(TaskMarker::Todo, effective_date, deadline, today)
+                })
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -171,7 +166,12 @@ mod tests {
         for marker in [TaskMarker::Todo, TaskMarker::Later] {
             assert!(!View::Today.includes_planning(marker, None, None, today));
             assert!(View::Anytime.includes_planning(marker, None, None, today));
-            assert!(!View::Anytime.includes_planning(marker, None, Some(date(25)), today));
+            assert!(!View::Anytime.includes_planning(
+                marker,
+                Some(date(25)),
+                Some(date(25)),
+                today
+            ));
         }
         for marker in [
             TaskMarker::Done,

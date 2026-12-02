@@ -10,7 +10,7 @@ use logseq_graph::domain::{
 };
 use sha2::{Digest, Sha256};
 
-use super::view::{active, planning_date, working};
+use super::view::{active, working};
 
 /// A task's identity, stable across graph refreshes.
 ///
@@ -213,11 +213,13 @@ impl Task {
         NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)
     }
 
-    pub fn planning_date(&self) -> Option<NaiveDate> {
-        planning_date(
-            self.date(PlanningKind::Scheduled),
-            self.date(PlanningKind::Deadline),
-        )
+    /// The earliest explicit planning day, or the journal day when neither is set.
+    pub fn effective_date(&self) -> Option<NaiveDate> {
+        self.date(PlanningKind::Scheduled)
+            .into_iter()
+            .chain(self.date(PlanningKind::Deadline))
+            .min()
+            .or(self.journal_date())
     }
 
     pub(super) fn from_block(block: QueryBlock) -> Option<Self> {
