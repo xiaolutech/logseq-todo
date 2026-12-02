@@ -96,3 +96,41 @@ fn clicking_copy_draft_keeps_the_search_input_focused(cx: &mut gpui::TestAppCont
         assert!(app.search_focused(window, cx));
     });
 }
+
+#[gpui::test]
+fn undo_does_not_expire_while_keyboard_focused(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, window) =
+        open_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
+    let root =
+        window.replace_root_view(|window, cx| gpui_component::Root::new(view.clone(), window, cx));
+    window.draw(
+        gpui::point(px(0.), px(0.)),
+        gpui::size(px(1120.), px(740.)),
+        |_, _| root.clone().into_element(),
+    );
+    window.simulate_keystrokes("j x");
+    window.run_until_parked();
+    tab_to_button(window, "undo");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(
+            view.read(cx).undo.is_some(),
+            "focused Undo must remain available"
+        );
+        assert_eq!(
+            gpui_base::test_support::find(window, &[], &"undo".into())
+                .unwrap()
+                .focused(),
+            Some(true)
+        );
+    });
+    window.simulate_keystrokes("shift-tab");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).undo.is_none()));
+}

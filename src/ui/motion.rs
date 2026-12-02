@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Pixels};
+use gpui::{Context, FocusHandle, Pixels};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::{Change, StatusUndo, Task};
 
@@ -23,6 +23,7 @@ pub(super) struct StatusMotion {
 
 pub(super) struct UndoStatus {
     pub(super) shown: Instant,
+    pub(super) focus: FocusHandle,
     pub(super) task: Task,
     pub(super) undo: StatusUndo,
 }
@@ -106,18 +107,37 @@ impl TodoApp {
         let shown = Instant::now();
         self.undo = Some(UndoStatus {
             shown,
+            focus: cx.focus_handle(),
             task: task.clone(),
             undo,
         });
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO_TIMEOUT).await;
-            this.update(cx, |app, cx| {
-                if app.undo.as_ref().is_some_and(|undo| undo.shown == shown) {
-                    app.undo = None;
-                    cx.notify();
+            loop {
+                cx.background_executor().timer(UNDO_TIMEOUT).await;
+                let keep = this
+                    .update(cx, |app, cx| {
+                        let Some(undo) = app.undo.as_ref().filter(|undo| undo.shown == shown)
+                        else {
+                            return false;
+                        };
+                        let focus = undo.focus.clone();
+                        let focused = cx.windows().into_iter().any(|window| {
+                            window
+                                .update(cx, |_, window, _| focus.is_focused(window))
+                                .unwrap_or(false)
+                        });
+                        if focused {
+                            return true;
+                        }
+                        app.undo = None;
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
                 }
-            })
-            .ok();
+            }
         })
         .detach();
     }
