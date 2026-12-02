@@ -202,6 +202,7 @@ impl TodoApp {
                         }))
                         .child(
                             button("undo", lang.text("undo"), p)
+                                .track_focus(&undo.focus)
                                 .debug_selector(|| "undo-status".into())
                                 .on_click(cx.listener(
                                     |app, event: &gpui::ClickEvent, window, cx| {
