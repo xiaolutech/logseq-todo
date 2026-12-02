@@ -21,6 +21,16 @@ publish an existing tag, run **Release macOS** from `main` and enter the tag in
 | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | Import the `.p12` into a temporary keychain first, as a fresh CI runner needs; locally the identity is already in the login keychain |
 | `NOTARIZE=true` | Notarize and staple; needs `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_KEY_P8` and the optional `APPLE_NOTARY_ISSUER_ID`, and fails without them |
 
+## Windows
+
+```sh
+script/bundle-windows
+```
+
+builds the release binary and compiles [`windows.iss`](windows.iss) with Inno Setup 6 into a
+per-user installer, `target/release/Logseq-Todo-v<version>-windows-x86_64-setup.exe`. CI runs it on
+`windows-latest` and uploads the installer as a workflow artifact; nothing signs it yet.
+
 ## The identifier
 
 `identifier` is the only copy of the bundle id. `script/bundle-mac` writes it into the app's

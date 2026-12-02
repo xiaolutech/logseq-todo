@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+
+# Build the release binary and wrap it in a per-user Inno Setup installer. CI runs this same
+# script on a Windows runner from Git Bash.
+#
+# ISCC: the Inno Setup 6 compiler; defaults to the path its installer uses.
+#
+# Output: target/release/Logseq-Todo-v<version>-windows-x86_64-setup.exe
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+iscc=${ISCC:-"C:/Program Files (x86)/Inno Setup 6/ISCC.exe"}
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+# Only x64 is built; the installer refuses other architectures to match.
+name="Logseq-Todo-v$version-windows-x86_64-setup"
+
+echo "Building logseq-todo $version"
+cargo build --release --locked
+
+echo "Packaging target/release/$name.exe"
+# Git Bash would rewrite the /D switches into Windows paths without this.
+MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DAppVersion=$version" "/DOutputName=$name" packaging/windows.iss

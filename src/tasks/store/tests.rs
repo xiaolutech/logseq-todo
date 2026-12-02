@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
@@ -172,8 +172,9 @@ fn reports_nested_block_context_and_journal_date() {
 fn reloads_external_edits_renames_and_deletions_but_not_own_writes() {
     let (_tmp, mut store, file) = fixture();
     let today = date(1);
-    let original = PathBuf::from("pages/Studio.md");
-    let renamed = PathBuf::from("pages/Renamed.md");
+    // The watcher reports paths relative to the root with the platform's separator.
+    let original = Path::new("pages").join("Studio.md");
+    let renamed = Path::new("pages").join("Renamed.md");
     let tasks = store.list(today, false).unwrap();
     store.edit(&tasks[0], Change::Priority(None)).unwrap();
     assert!(

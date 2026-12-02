@@ -8,7 +8,7 @@ configured in `prek.toml`.
 | --- | --- |
 | `README.md` | Product scope and how to run the app |
 | `docs/adr/` | Accepted architecture decisions |
-| `script/` | Executable scripts run from the repository root; `bundle-mac` builds, signs and zips the macOS app and is what the Release macOS workflow runs |
+| `script/` | Executable scripts run from the repository root; `bundle-mac` builds, signs and zips the macOS app and is what the Release macOS workflow runs; `bundle-windows` builds the Inno Setup installer CI uploads |
 | `packaging/` | App bundle metadata and the signing and notarization guide |
 | `src/tasks/` | Task model, task store and graph IO, view predicates and edit types, behind one facade |
 | `src/presentation.rs` | View policy: grouping, ordering and completion rules |

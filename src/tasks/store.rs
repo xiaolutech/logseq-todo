@@ -70,9 +70,8 @@ struct PageAncestry {
 
 impl TaskStore {
     pub fn open(path: &Path) -> Result<Self> {
-        let root = path
-            .canonicalize()
-            .with_context(|| format!("Cannot open {}", path.display()))?;
+        let root =
+            dunce::canonicalize(path).with_context(|| format!("Cannot open {}", path.display()))?;
         let index =
             crate::paths::index(&root).context("Could not locate the app's cache directory")?;
         Self::open_index(root, &index)
@@ -84,9 +83,8 @@ impl TaskStore {
     /// a throwaway graph never leaves an index behind in the user's cache. [`Self::open`] keeps
     /// deriving the index path from the cache directory.
     pub fn open_at(root: &Path, index: &Path) -> Result<Self> {
-        let root = root
-            .canonicalize()
-            .with_context(|| format!("Cannot open {}", root.display()))?;
+        let root =
+            dunce::canonicalize(root).with_context(|| format!("Cannot open {}", root.display()))?;
         Self::open_index(root, index)
     }
 

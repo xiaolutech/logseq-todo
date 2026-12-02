@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
 use logseq_todo::tasks::View;
 
@@ -69,7 +71,7 @@ impl TodoApp {
                     .and_then(|base| root.strip_prefix(base.home_dir()).ok())
                     .map_or_else(
                         || root.display().to_string(),
-                        |path| format!("~/{}", path.display()),
+                        |path| Path::new("~").join(path).display().to_string(),
                     )
             },
         );

@@ -3675,6 +3675,7 @@ dependencies = [
  "async-channel",
  "chrono",
  "directories",
+ "dunce",
  "fluent-bundle",
  "fluent-syntax",
  "gpui-component",

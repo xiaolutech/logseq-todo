@@ -78,7 +78,7 @@ impl TodoApp {
     fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let today = (self.clock)().date_naive();
         let operation = cx.background_executor().spawn(async move {
-            let path = path.canonicalize()?;
+            let path = dunce::canonicalize(path)?;
             let watcher = watch::watch(&path);
             let mut store = TaskStore::open(&path)?;
             let tasks = store.list(today, false)?;
