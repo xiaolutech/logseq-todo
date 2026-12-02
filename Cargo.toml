@@ -10,30 +10,30 @@ async-channel = "2.5.0"
 chrono = "0.4.45"
 directories = "6"
 fluent-bundle = "0.16"
-gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui = { package = "gpui-pre", version = "=0.3.13" }
 gpui-component = "0.10.0"
-gpui-platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit", "runtime_shaders"] }
-hex = "0.4"
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.13", features = ["font-kit", "runtime_shaders"] }
+hex = "0.4.3"
 include_dir = "0.7.4"
 logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "197d25b4fda394fe50b5452408bf22ac9d358f56" }
 notify = "7"
-percent-encoding = "2.3"
-semver = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+percent-encoding = "2.3.2"
+semver = "1.0.28"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 sha2 = "0.11.1"
 sys-locale = "0.3.2"
 umol-edn = "0.11"
-ureq = "3"
-uuid = { version = "1", features = ["v4"] }
+ureq = "3.5.2"
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
+libc = "0.2.191"
 tempfile = "=3.27.0"
 
 [dev-dependencies]
 fluent-syntax = "=0.12.0"
-gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.13", features = ["test-support"] }
 tempfile = "=3.27.0"
 
 [[test]]
