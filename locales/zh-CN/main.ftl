@@ -107,6 +107,7 @@ error-record-activity = 已保存任务，但无法记录操作时间：{ $detai
 error-refresh = 无法刷新任务：{ $detail }
 error-watch-graph = 无法监控图谱文件。请手动刷新以加载外部更改：{ $detail }
 error-save-language = 无法保存语言设置：{ $detail }
+error-save-theme = 无法保存主题设置：{ $detail }
 error-save-last-graph = 无法记住此 graph，下次启动不会自动打开：{ $detail }
 error-startup = 无法打开 Logseq Todo：{ $detail }
 error-edit-task = 无法修改任务：{ $detail }

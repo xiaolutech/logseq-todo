@@ -69,6 +69,32 @@ fn fixture_clock() -> chrono::DateTime<Local> {
         .unwrap()
 }
 
+#[gpui::test]
+fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config/theme");
+    cx.update(gpui_component::init);
+
+    for (dark, toggle) in [(false, true), (true, true), (false, false)] {
+        let (view, window) = cx.add_window_view(|window, cx| {
+            TodoApp::with_theme_path(
+                Locale::load(),
+                fixture_clock,
+                Some(file.clone()),
+                window,
+                cx,
+            )
+        });
+        window.update(|window, cx| {
+            assert_eq!(view.read(cx).dark, dark);
+            assert_eq!(gpui_component::Theme::global(cx).is_dark(), dark);
+            if toggle {
+                view.update(cx, |app, cx| app.toggle_theme(window, cx));
+            }
+        });
+    }
+}
+
 /// Loads `source` into a temporary graph and opens it in the app, rendering once.
 fn open_graph<'a>(
     cx: &'a mut gpui::TestAppContext,

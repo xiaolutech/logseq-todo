@@ -11,6 +11,7 @@ mod filter;
 mod motion;
 mod session;
 mod theme;
+mod theme_preference;
 mod updates;
 mod view;
 mod view_actions;
@@ -61,6 +62,7 @@ pub struct TodoApp {
     list: ListState,
     selected: Option<TaskId>,
     dark: bool,
+    theme_path: Option<PathBuf>,
     compact: bool,
     show_shortcuts: bool,
     activity: Activity,
@@ -79,16 +81,28 @@ pub struct TodoApp {
 
 impl TodoApp {
     pub fn new(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_clock(locale, Local::now, window, cx)
+        Self::with_theme_path(locale, Local::now, logseq_todo::paths::theme(), window, cx)
     }
 
+    #[cfg(test)]
     fn with_clock(
         locale: Locale,
         clock: impl Fn() -> DateTime<Local> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        appearance::apply_theme(false, window, cx);
+        Self::with_theme_path(locale, clock, None, window, cx)
+    }
+
+    fn with_theme_path(
+        locale: Locale,
+        clock: impl Fn() -> DateTime<Local> + 'static,
+        theme_path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let dark = theme_preference::load(theme_path.as_deref());
+        appearance::apply_theme(dark, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let (_day_timer, _day_activation) = day::observe(window, cx);
@@ -117,7 +131,8 @@ impl TodoApp {
             titlebar_pressed: false,
             list: ListState::new(0, ListAlignment::Top, px(240.)),
             selected: None,
-            dark: false,
+            dark,
+            theme_path,
             compact: false,
             show_shortcuts: false,
             activity: Activity::default(),
@@ -200,6 +215,9 @@ impl TodoApp {
     pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dark = !self.dark;
         appearance::apply_theme(self.dark, window, cx);
+        if let Err(error) = theme_preference::save(self.theme_path.as_deref(), self.dark) {
+            self.error = Some(self.locale.error("error-save-theme", error));
+        }
         cx.notify();
     }
 

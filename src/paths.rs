@@ -60,6 +60,10 @@ pub fn language() -> Option<PathBuf> {
     Some(dirs()?.config_dir().join("language"))
 }
 
+pub fn theme() -> Option<PathBuf> {
+    Some(dirs()?.config_dir().join("theme"))
+}
+
 pub fn automatic_updates() -> Option<PathBuf> {
     Some(dirs()?.config_dir().join("automatic-updates"))
 }
