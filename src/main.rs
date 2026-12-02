@@ -1,5 +1,6 @@
 mod locale;
 mod ui;
+mod update;
 
 use std::{borrow::Cow, path::PathBuf};
 
@@ -95,6 +96,7 @@ fn main() {
                 |window, cx| {
                     let view = cx.new(|cx| {
                         let mut app = ui::TodoApp::new(locale, window, cx);
+                        app.check_for_updates_on_startup(cx);
                         if let Some(path) = initial {
                             app.open(path, cx);
                         }

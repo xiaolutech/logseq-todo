@@ -8,6 +8,7 @@ mod editor;
 mod filter;
 mod motion;
 mod session;
+mod updates;
 mod view;
 mod watch;
 
@@ -65,6 +66,7 @@ pub struct TodoApp {
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
     external_draft: Option<String>,
     sync_title: bool,
+    updates: updates::Updates,
 }
 
 impl TodoApp {
@@ -115,6 +117,7 @@ impl TodoApp {
             external_anchor: None,
             external_draft: None,
             sync_title: false,
+            updates: updates::Updates::load(),
         }
     }
 

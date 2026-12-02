@@ -6,7 +6,7 @@ use gpui_component::{
 };
 use logseq_todo::tasks::{Task, View};
 
-use super::super::{Group, TodoApp};
+use super::super::{Group, TodoApp, updates::Status};
 use super::theme::{Palette, mixed_color};
 use super::widgets::glyph;
 use crate::locale::Locale;
@@ -87,6 +87,8 @@ impl TodoApp {
         let dark = self.dark;
         let compact = self.compact;
         let has_graph = self.store.is_some();
+        let automatic_updates = self.updates.automatic;
+        let can_check = self.updates.status.can_check();
         let this = cx.weak_entity();
         Button::new("settings")
             .small()
@@ -97,6 +99,8 @@ impl TodoApp {
                 let theme_app = this.clone();
                 let language_app = this.clone();
                 let density_app = this.clone();
+                let updates_app = this.clone();
+                let check_app = this.clone();
                 let menu = menu
                     .submenu(lang.text("density"), window, cx, move |menu, _, _| {
                         [(false, "comfortable"), (true, "compact")]
@@ -156,6 +160,25 @@ impl TodoApp {
                                 },
                             )
                         },
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(lang.text("automatic-update-checks"))
+                            .checked(automatic_updates)
+                            .on_click(move |_, _, cx| {
+                                updates_app
+                                    .update(cx, TodoApp::toggle_automatic_updates)
+                                    .ok();
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(lang.text("check-for-updates"))
+                            .disabled(!can_check)
+                            .on_click(move |_, _, cx| {
+                                check_app
+                                    .update(cx, |app, cx| app.check_for_updates(true, cx))
+                                    .ok();
+                            }),
                     );
                 if has_graph {
                     let app = this.clone();
@@ -169,6 +192,89 @@ impl TodoApp {
                     menu
                 }
             })
+    }
+
+    pub(super) fn update_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
+        let lang = self.locale;
+        let (message, action) = match &self.updates.status {
+            Status::Idle | Status::Checking(false) => return None,
+            Status::Checking(true) => (lang.text("update-checking"), None),
+            Status::Current => (lang.text("update-current"), None),
+            Status::CheckFailed => (lang.text("update-check-failed"), None),
+            Status::Available(release, can_install) => (
+                lang.variable("update-available", "version", release.version.to_string()),
+                Some(lang.text(if *can_install {
+                    "update-install"
+                } else {
+                    "update-release"
+                })),
+            ),
+            #[cfg(target_os = "macos")]
+            Status::Installing => (lang.text("update-installing"), None),
+            #[cfg(target_os = "macos")]
+            Status::InstallFailed(_) => (
+                lang.text("update-install-failed"),
+                Some(lang.text("update-release")),
+            ),
+            #[cfg(target_os = "macos")]
+            Status::Restart(_, failed) => {
+                let can_restart = self.can_restart_update();
+                let message = if *failed {
+                    "update-restart-failed"
+                } else if can_restart {
+                    "update-installed"
+                } else {
+                    "update-finish-editing"
+                };
+                return Some(
+                    Self::update_banner(lang.text(message), p).child(
+                        Button::new("restart-update")
+                            .small()
+                            .ghost()
+                            .label(lang.text("update-restart"))
+                            .disabled(!can_restart)
+                            .on_click(cx.listener(|app, _, _, cx| app.restart_after_update(cx))),
+                    ),
+                );
+            }
+        };
+        Some(
+            Self::update_banner(message, p)
+                .when_some(action, |el, label| {
+                    el.child(
+                        Button::new("get-update")
+                            .small()
+                            .ghost()
+                            .label(label)
+                            .on_click(cx.listener(|app, _, _, cx| app.get_update(cx))),
+                    )
+                })
+                .when(self.updates.status.can_dismiss(), |el| {
+                    el.child(
+                        Button::new("dismiss-update")
+                            .small()
+                            .ghost()
+                            .label("×")
+                            .tooltip(lang.text("update-dismiss"))
+                            .accessibility_label(lang.text("update-dismiss"))
+                            .on_click(cx.listener(|app, _, _, cx| app.dismiss_update_notice(cx))),
+                    )
+                }),
+        )
+    }
+
+    fn update_banner(message: String, p: Palette) -> Div {
+        div()
+            .mt_3()
+            .px_3()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(6.))
+            .bg(rgb(p.blue_tint))
+            .text_color(rgb(p.blue_ink))
+            .child(div().flex_1().child(message))
     }
 
     pub(super) fn page_label(&self, task: &Task) -> String {

@@ -324,7 +324,8 @@ impl Render for TodoApp {
                                         .w_full()
                                         .max_w(px(768.))
                                         .px_8()
-                                        .child(self.heading(total, p, cx)),
+                                        .child(self.heading(total, p, cx))
+                                        .children(self.update_notice(p, cx)),
                                 ),
                             )
                             .child(body.w_full().flex_1().min_h_0())
