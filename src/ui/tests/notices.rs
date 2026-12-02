@@ -12,13 +12,16 @@ fn draw(view: &Entity<TodoApp>, window: &mut gpui::VisualTestContext) {
 
 #[gpui::test]
 fn an_edit_on_an_open_graph_never_looks_like_a_first_read(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
     let (_graph, view, window) = open_graph(cx, &durable_page("alpha"));
-    // What every command looks like from the render side: the worker holds the store.
-    let store = window.update(|_, cx| {
-        view.update(cx, |app, _| {
-            app.in_flight = true;
-            app.store.take().unwrap()
-        })
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.update_graph(Some((0, Change::Status(TaskMarker::Done))), cx);
+            // The worker holds the store for as long as the command runs.
+            assert!(app.in_flight);
+            assert!(app.store.is_none());
+        });
     });
     draw(&view, window);
     assert!(
@@ -29,15 +32,18 @@ fn an_edit_on_an_open_graph_never_looks_like_a_first_read(cx: &mut gpui::TestApp
         window.debug_bounds("graph-loading").is_some(),
         "an edit on an open graph hid its loading line"
     );
-    window.update(|_, cx| {
-        view.update(cx, |app, _| {
-            app.store = Some(store);
-            app.in_flight = false;
-        });
-    });
+    window.run_until_parked();
+    // Retire the undo toast before drawing again: an explicit `VisualTestContext::draw` clears the
+    // element arena, and gpui re-prepares a deferred element (the toast) from that cleared arena on
+    // the next draw, which panics. The toast has timed out by the time this frame is real anyway.
+    window.update(|_, cx| view.update(cx, |app, _| app.undo = None));
     draw(&view, window);
     assert!(window.debug_bounds("opening-graph").is_none());
     assert!(window.debug_bounds("graph-loading").is_none());
+    assert_eq!(
+        window.update(|_, cx| view.read(cx).tasks[0].status),
+        TaskMarker::Done
+    );
 }
 
 /// A graph that has not been read yet names itself instead of showing the empty state.
