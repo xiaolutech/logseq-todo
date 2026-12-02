@@ -7,6 +7,25 @@ use gpui::IntoElement as _;
 use super::*;
 
 #[gpui::test]
+fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (_tmp, view, window) =
+        open_graph(cx, include_str!("../../../fixtures/demo/pages/Studio.md"));
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).status_views().len(), 5);
+    });
+    window.simulate_keystrokes("0");
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).view, View::Status(TaskMarker::Done));
+    });
+    window.simulate_keystrokes("c");
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).view, View::Calendar);
+    });
+}
+
+#[gpui::test]
 fn clearing_the_tag_control_keeps_the_search_query(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 
