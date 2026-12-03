@@ -349,16 +349,36 @@ impl TodoApp {
             .flex()
             .flex_col()
             .child(
-                div().flex().justify_center().flex_shrink_0().child(
-                    div()
-                        .w_full()
-                        .max_w(px(748.))
-                        .px_6()
-                        .child(self.heading(total, p, cx))
-                        .children(self.update_notice(p, cx)),
-                ),
+                div()
+                    .id("task-list-heading")
+                    .debug_selector(|| "task-list-heading".into())
+                    .flex()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .bg(rgb(p.canvas))
+                    .occlude()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(748.))
+                            .px_6()
+                            .pb_3()
+                            .border_b_1()
+                            .border_color(rgb(p.line))
+                            .child(self.heading(total, p, cx))
+                            .children(self.update_notice(p, cx)),
+                    ),
             )
-            .child(body.w_full().flex_1().min_h_0())
+            .child(
+                div()
+                    .id("task-list-viewport")
+                    .debug_selector(|| "task-list-viewport".into())
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(body.size_full()),
+            )
     }
 }
 

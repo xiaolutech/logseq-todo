@@ -120,16 +120,7 @@ impl RenderOnce for TaskRow {
                         active: task.is_active(),
                         done: task.status == TaskMarker::Done,
                         palette: p,
-                    }))
-                    .when(self.depth > max_indent, |el| {
-                        el.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(rgb(p.muted))
-                                .child(self.locale.count("task-level", self.depth + 1)),
-                        )
-                    }),
+                    })),
             )
             .when(!children.is_empty(), |el| {
                 el.child(ChildPreview {
@@ -162,10 +153,7 @@ impl RenderOnce for TaskRow {
             .items_start()
             .gap(px(6.))
             .px(px(4.))
-            .py(px(if self.compact { 6. } else { 9. }))
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .rounded(px(8.))
+            .py(px(if self.compact { 4. } else { 6. }))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
             .child(
