@@ -10,7 +10,7 @@ use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
 use crate::locale::Locale;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::Palette;
 use crate::ui::widgets::glyph;
 
 impl TodoApp {
@@ -222,10 +222,7 @@ impl TodoApp {
         gap: bool,
         p: Palette,
     ) -> Div {
-        let tone = match section {
-            Group::Working => p.blue,
-            _ => p.muted,
-        };
+        let tone = p.muted;
         let (label, icon) = match section {
             Group::Working => (self.locale.text("working-group"), "icons/pin.svg"),
             Group::Today => (self.locale.text("today-group"), "icons/file-text.svg"),
@@ -234,9 +231,9 @@ impl TodoApp {
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),
         };
         div()
-            .when(gap, |el| el.pt(px(if self.compact { 20. } else { 32. })))
-            .pb_3()
-            .px_3()
+            .when(gap, |el| el.pt(px(20.)))
+            .pb(px(6.))
+            .px(px(4.))
             .border_b_1()
             .border_color(rgb(p.line))
             .flex()
@@ -254,10 +251,7 @@ impl TodoApp {
                     .child(div().child(label))
                     .child(
                         div()
-                            .px(px(6.))
-                            .py(px(1.))
-                            .rounded(px(999.))
-                            .bg(rgb(mixed_color(p.canvas, p.line, 0.55)))
+                            .px(px(2.))
                             .text_size(px(10.5))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(rgb(p.faint))

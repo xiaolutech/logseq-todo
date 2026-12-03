@@ -18,7 +18,7 @@ pub(super) struct ChildPreview {
 impl RenderOnce for ChildPreview {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         /// Deepest subtree shown; the rest is summarized on the last line.
-        const MAX: usize = 8;
+        const MAX: usize = 2;
         let p = self.palette;
         let shown = self.children.len().min(MAX);
         let hidden = self.children.len() - shown;
@@ -51,15 +51,11 @@ impl RenderOnce for ChildPreview {
         });
         div()
             .debug_selector(|| "task-children".into())
-            .ml(px(2.))
-            .pl(px(12.))
-            .border_l_1()
-            .border_color(rgb(p.line))
             .flex()
             .flex_col()
             .text_size(px(text_size))
             .line_height(px(line_height))
-            .text_color(rgb(p.faint))
+            .text_color(rgb(p.muted))
             .children(lines)
             .children(more)
     }

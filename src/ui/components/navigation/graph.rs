@@ -1,11 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui::{App, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::glyph;
 
 /// The open graph's name, with its home-relative path as a tooltip; clicking asks for another.
 #[derive(IntoElement)]
@@ -38,21 +37,18 @@ impl RenderOnce for GraphChoice {
         div()
             .id("open-graph")
             .debug_selector(|| "open-graph".into())
-            .mx(px(4.))
-            .mt_4()
-            .px_2()
-            .py_2()
+            .mb_1()
+            .px(px(10.))
+            .h(px(28.))
             .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(p.line))
             .hover(move |el| el.bg(rgb(p.hover)))
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(11.))
-            .text_color(rgb(p.muted))
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(p.ink))
             .cursor_pointer()
-            .child(glyph("icons/folder-open.svg", 14., p.muted))
             .child(div().flex_1().min_w_0().truncate().child(name))
             .child("▾")
             .tooltip(move |window, cx| {

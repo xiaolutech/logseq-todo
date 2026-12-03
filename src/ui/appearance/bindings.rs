@@ -41,6 +41,8 @@ impl TodoApp {
             editable: !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving),
             selected: self.selected.as_ref() == Some(task.id()),
             compact: self.compact,
+            depth: 0,
+            progress: None,
             locale: self.locale,
             today: self.today,
             page: (self.terminal_view()
