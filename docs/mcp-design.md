@@ -27,17 +27,23 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
-| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress` only |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `start_task`, `pause_task` only |
 | Provenance | `id::`, `source:: agent`, `op::` written as data on agent-created children; informational, not a UI feature |
 
 ### Non-goals
 
 DB graphs, page creation, **task creation**, deleting/moving blocks, replacing any existing text,
-changing status or dates, arbitrary properties, network transports, a second Markdown parser, and a
+changing dates, arbitrary properties, network transports, a second Markdown parser, and a
 server that runs when the app is closed. These are deferred because neither use case needs them; in
 particular, "record progress as a child bullet" is additive and never has to overwrite user prose.
 When a task is missing, the AI **advises** it this round; `create_task` is a later decision that
 will amend ADR-0003, not a hidden extension of `append_progress`.
+
+Starting and pausing are the one status change the surface allows, because a task an agent works on
+has to look started to the user. `start_task` and `pause_task` are the two directions of the app's
+single start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and `LATER`↔`NOW`. Every
+other marker is refused with `wrong_status` rather than guessed at, and a task already in the
+requested direction answers `changed: false` instead of writing.
 
 ## 3. Architecture
 
@@ -241,14 +247,29 @@ Behaviour:
 The tool never edits the parent's text, status, dates or any other block. There is deliberately no
 `set_status`, `set_property`, `set_title`, `delete`, `move` or `create_task` tool.
 
+### `start_task` / `pause_task` — write (status only)
+
+Input: `task_id` (required).
+
+Both resolve the id against the app's task list and translate it with the app's own
+`presentation::work_status`, so the MCP surface cannot invent a transition the `w` shortcut would not
+make. `start_task` accepts `TODO → DOING` and `LATER → NOW`; `pause_task` accepts `DOING → TODO` and
+`NOW → LATER`. Anything else answers `wrong_status`, and a task already in the requested direction
+answers `changed: false` without writing, so a retried call is safe.
+
+The write uses the same `Change::Status` path the keyboard shortcut uses, through the same single
+queue, so external edits still conflict-check and the undo stack is invalidated the way a UI status
+change does. Neither tool touches text, dates, priority or properties.
+
 ### Tool annotations and errors
 
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
 all `readOnlyHint: true`. `append_progress`:
-`destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. Tool failures are
-reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
-`no_graph`, `graph_changed`, `invalid_text`). Results carry `resultType`, `content` and
-`structuredContent` as required by 2026-07-28. `server/discover` advertises only
+`destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. `start_task` and
+`pause_task`: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`. Tool failures
+are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
+`no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
+and `structuredContent` as required by 2026-07-28. `server/discover` advertises only
 `2026-07-28`; no `initialize` compatibility path.
 
 ## 5. Conflict and freshness model
@@ -271,7 +292,7 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
   amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
   `Command::Mcp`. No other ADR changes.
-- The six tools are exposed over stdio through the bridge and answer `server/discover`,
+- The eight tools are exposed over stdio through the bridge and answer `server/discover`,
   `tools/list` and `tools/call` with 2026-07-28-shaped results.
 - Unit tests: tool input validation; "current" membership uses the app's view policy; context
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;

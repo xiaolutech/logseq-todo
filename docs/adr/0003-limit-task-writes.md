@@ -21,6 +21,7 @@ Scheduled and deadline fields can be cleared independently. Changing a date pres
 
 ## Amendment (2026-12-03)
 
-ADR-0011 permits the embedded MCP server to append one child bullet under an existing task. The
-write is additive, conflict-checked and carries provenance. Text replacement, arbitrary property
-writes and task creation remain outside the app.
+ADR-0011 permits the embedded MCP server to append one child bullet under an existing task and to
+start or pause that task. Both writes are conflict-checked and carry provenance; the status one goes
+through the same `Change::Status` path the keyboard shortcut uses. Text replacement, arbitrary
+property writes and task creation remain outside the app.

@@ -7,6 +7,7 @@ mod performance;
 mod queue;
 mod rollover;
 mod rows;
+mod settings;
 mod watcher;
 
 use std::collections::HashMap;
@@ -80,18 +81,18 @@ fn fixture_clock() -> chrono::DateTime<Local> {
 #[gpui::test]
 fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
-    let file = tmp.path().join("config/theme");
+    let file = tmp.path().join("config.json");
     cx.update(gpui_component::init);
 
     for (dark, toggle) in [(false, true), (true, true), (false, false)] {
+        let config = Config::load_from(&file);
+        let saved = file.clone();
         let (view, window) = cx.add_window_view(|window, cx| {
-            TodoApp::with_preferences(
-                Locale::load(),
+            TodoApp::with_config(
+                Locale::resolve(None),
                 fixture_clock,
-                AppearancePreferences {
-                    theme: Some(file.clone()),
-                    density: None,
-                },
+                config,
+                Some(saved),
                 window,
                 cx,
             )
@@ -104,23 +105,24 @@ fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
             }
         });
     }
+    assert!(!Config::load_from(&file).theme.is_dark(false));
 }
 
 #[gpui::test]
 fn restores_density_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
-    let file = tmp.path().join("config/density");
+    let file = tmp.path().join("config.json");
     cx.update(gpui_component::init);
 
     for (compact, toggle) in [(false, true), (true, true), (false, false)] {
+        let config = Config::load_from(&file);
+        let saved = file.clone();
         let (view, window) = cx.add_window_view(|window, cx| {
-            TodoApp::with_preferences(
-                Locale::load(),
+            TodoApp::with_config(
+                Locale::resolve(None),
                 fixture_clock,
-                AppearancePreferences {
-                    theme: None,
-                    density: Some(file.clone()),
-                },
+                config,
+                Some(saved),
                 window,
                 cx,
             )
@@ -132,6 +134,7 @@ fn restores_density_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
             }
         });
     }
+    assert_eq!(Config::load_from(&file).density, Density::Comfortable);
 }
 
 /// Loads `source` into a temporary graph and opens it in the app, rendering once.
@@ -148,7 +151,7 @@ fn open_graph<'a>(
     let (tmp, store, tasks, root) = fixture(source);
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
-        let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
+        let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
         app.store = Some(store);
         app.root = Some(root);
         app.tasks = tasks;
@@ -179,7 +182,7 @@ fn open_rooted_graph<'a>(
     let mut app = None;
     let (_, window) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
-            let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
+            let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
             app.store = Some(store);
             app.root = Some(root);
             app.tasks = tasks;

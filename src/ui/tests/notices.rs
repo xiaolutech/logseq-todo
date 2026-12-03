@@ -51,7 +51,7 @@ fn an_edit_on_an_open_graph_never_looks_like_a_first_read(cx: &mut gpui::TestApp
 fn the_first_read_names_the_graph_before_its_rows_arrive(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
-        let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
+        let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
         app.opening = Some(PathBuf::from("/graphs/work"));
         app.in_flight = true;
         app

@@ -81,16 +81,18 @@ fn main() {
         logseq_todo::mcp::bridge();
         return;
     }
+    let config = logseq_todo::config::Config::load();
     let initial = std::env::args_os()
         .nth(1)
         .or_else(|| std::env::var_os("LOGSEQ_GRAPH"))
         .map(PathBuf::from)
+        .or_else(|| config.default_graph.clone().filter(|path| path.is_dir()))
         .or_else(last_graph::load);
 
     gpui_platform::application()
         .with_assets(Icons)
         .run(move |cx: &mut App| {
-            let locale = locale::Locale::load();
+            let locale = locale::Locale::resolve(config.language.as_deref());
             gpui_component::init(cx);
             gpui_component::set_locale(locale.code());
             let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
@@ -110,7 +112,7 @@ fn main() {
                 },
                 |window, cx| {
                     let view = cx.new(|cx| {
-                        let mut app = ui::TodoApp::new(locale, window, cx);
+                        let mut app = ui::TodoApp::new(locale, config.clone(), window, cx);
                         app.check_for_updates_on_startup(cx);
                         if let Some(path) = initial {
                             app.open(path, cx);
@@ -136,7 +138,7 @@ mod tests {
 
     #[test]
     fn only_macos_replaces_the_native_titlebar_background_and_title() {
-        let locale = locale::Locale::load();
+        let locale = locale::Locale::resolve(None);
         let macos = titlebar_options(locale, true);
         assert!(macos.appears_transparent);
         assert!(macos.traffic_light_position.is_some());

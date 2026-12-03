@@ -1,6 +1,6 @@
-use std::{fs, path::Path, time::Duration};
+use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use semver::Version;
 use serde::Deserialize;
 
@@ -127,25 +127,6 @@ fn newer_release(body: &[u8], current: &Version) -> Result<Option<Release>> {
     )
 }
 
-pub(crate) fn automatic() -> bool {
-    logseq_todo::paths::automatic_updates().is_none_or(|path| automatic_at(&path))
-}
-
-fn automatic_at(path: &Path) -> bool {
-    fs::read_to_string(path).ok().as_deref() != Some("off")
-}
-
-pub(crate) fn save_automatic(enabled: bool) -> Result<()> {
-    let path = logseq_todo::paths::automatic_updates().context("No configuration directory")?;
-    save_automatic_at(&path, enabled)
-}
-
-fn save_automatic_at(path: &Path, enabled: bool) -> Result<()> {
-    fs::create_dir_all(path.parent().context("No configuration directory")?)?;
-    fs::write(path, if enabled { "on" } else { "off" })?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,16 +210,5 @@ mod tests {
                 .unwrap();
             assert!(release.archive_for("aarch64").is_none());
         }
-    }
-
-    #[test]
-    fn automatic_checks_default_on_and_can_be_disabled_and_reenabled() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("config/automatic-updates");
-        assert!(automatic_at(&path));
-        save_automatic_at(&path, false).unwrap();
-        assert!(!automatic_at(&path));
-        save_automatic_at(&path, true).unwrap();
-        assert!(automatic_at(&path));
     }
 }

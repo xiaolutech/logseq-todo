@@ -26,7 +26,8 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
     let window = cx.add_empty_window();
     let view = window.update(|window, cx| {
         cx.new(|cx| {
-            let mut app = TodoApp::with_clock(Locale::load(), move || clock.get(), window, cx);
+            let mut app =
+                TodoApp::with_clock(Locale::resolve(None), move || clock.get(), window, cx);
             app.store = Some(store);
             app.root = Some(root);
             app.tasks = tasks;

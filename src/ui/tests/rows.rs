@@ -553,7 +553,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
     let root = graph_root(&_tmp);
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
-        let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
+        let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
         app.store = Some(store);
         app.root = Some(root);
         app.tasks = tasks;

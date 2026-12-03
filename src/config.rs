@@ -1,0 +1,356 @@
+//! The app's persisted settings.
+//!
+//! Every choice the settings window offers lives in one JSON file, so a new setting is a new field
+//! here rather than another file beside `language` and `theme`. The one-value-per-file settings the
+//! app used before this module existed are read once at load and then removed, so upgrading keeps
+//! the theme, density, language and update preference the user already had.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context as _, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::paths;
+
+/// How the window picks light or dark.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+    /// Follow the operating system, read again whenever the theme is applied.
+    System,
+}
+
+impl Theme {
+    /// Whether the window paints dark, given what the system reports.
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::Light => false,
+            Self::Dark => true,
+            Self::System => system_dark,
+        }
+    }
+}
+
+/// How much room each task row takes.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+/// The embedded MCP server's settings.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Mcp {
+    /// Whether the client listens at all.
+    pub enabled: bool,
+    /// The port to listen on; `None` asks the system for a free one.
+    pub port: Option<u16>,
+    /// The token a client must send before its first request; `None` mints one per launch.
+    pub token: Option<String>,
+}
+
+impl Default for Mcp {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: None,
+            token: None,
+        }
+    }
+}
+
+impl Mcp {
+    /// The configured port, treating `0` as "let the system choose".
+    pub fn port(&self) -> Option<u16> {
+        self.port.filter(|port| *port != 0)
+    }
+
+    /// The configured token, treating blank as "mint one".
+    pub fn token(&self) -> Option<&str> {
+        self.token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+    }
+}
+
+/// Everything the settings window writes.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Config {
+    pub theme: Theme,
+    pub density: Density,
+    /// The language code last chosen; `None` follows the system.
+    pub language: Option<String>,
+    pub automatic_updates: bool,
+    /// The graph to open at startup, ahead of the one opened last.
+    pub default_graph: Option<PathBuf>,
+    pub mcp: Mcp,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            density: Density::default(),
+            language: None,
+            automatic_updates: true,
+            default_graph: None,
+            mcp: Mcp::default(),
+        }
+    }
+}
+
+impl Config {
+    /// The settings as this computer last saved them.
+    ///
+    /// A first run has no file yet, so the older one-value-per-file settings are read and folded in
+    /// before the file is written; those files are then removed, leaving one home for each value.
+    pub fn load() -> Self {
+        let Some(file) = paths::settings() else {
+            return Self::default();
+        };
+        if file.exists() {
+            return Self::load_from(&file);
+        }
+        let legacy = Legacy::for_user();
+        let config = Self::from_legacy(&legacy);
+        if config.save_to(&file).is_ok() {
+            legacy.remove();
+        }
+        config
+    }
+
+    /// A missing or unreadable file is the defaults, never a failure: the app still opens.
+    pub fn load_from(file: &Path) -> Self {
+        fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let file = paths::settings().context("No configuration directory")?;
+        self.save_to(&file)
+    }
+
+    /// Write beside the target and rename over it, so an interrupted write cannot truncate settings.
+    pub fn save_to(&self, file: &Path) -> Result<()> {
+        let parent = file.parent().context("No configuration directory")?;
+        fs::create_dir_all(parent)?;
+        let text = serde_json::to_string_pretty(self)?;
+        let staging = file.with_extension("json.tmp");
+        fs::write(&staging, format!("{text}\n"))?;
+        fs::rename(&staging, file)?;
+        Ok(())
+    }
+
+    fn from_legacy(legacy: &Legacy) -> Self {
+        Self {
+            theme: match read(legacy.theme.as_deref()).as_deref() {
+                Some("dark") => Theme::Dark,
+                _ => Theme::Light,
+            },
+            density: match read(legacy.density.as_deref()).as_deref() {
+                Some("compact") => Density::Compact,
+                _ => Density::Comfortable,
+            },
+            language: read(legacy.language.as_deref()).filter(|code| !code.is_empty()),
+            automatic_updates: read(legacy.automatic_updates.as_deref()).as_deref() != Some("off"),
+            ..Self::default()
+        }
+    }
+}
+
+/// The one-value-per-file settings the app wrote before this module owned them.
+struct Legacy {
+    language: Option<PathBuf>,
+    theme: Option<PathBuf>,
+    density: Option<PathBuf>,
+    automatic_updates: Option<PathBuf>,
+}
+
+impl Legacy {
+    fn for_user() -> Self {
+        Self {
+            language: paths::language(),
+            theme: paths::theme(),
+            density: paths::density(),
+            automatic_updates: paths::automatic_updates(),
+        }
+    }
+
+    /// Remove the files whose values now live in `config.json`.
+    fn remove(self) {
+        for file in [
+            self.language,
+            self.theme,
+            self.density,
+            self.automatic_updates,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = fs::remove_file(file);
+        }
+    }
+}
+
+fn read(file: Option<&Path>) -> Option<String> {
+    let text = fs::read_to_string(file?).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_config_reads_back_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config.json");
+        let config = Config {
+            theme: Theme::System,
+            density: Density::Compact,
+            language: Some("zh-CN".to_owned()),
+            automatic_updates: false,
+            default_graph: Some(PathBuf::from("/graphs/work")),
+            mcp: Mcp {
+                enabled: false,
+                port: Some(41234),
+                token: Some("secret".to_owned()),
+            },
+        };
+
+        config.save_to(&file).unwrap();
+        assert_eq!(Config::load_from(&file), config);
+        assert!(
+            !file.with_extension("json.tmp").exists(),
+            "the staging file must not survive"
+        );
+    }
+
+    #[test]
+    fn a_first_run_keeps_the_settings_the_old_files_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = Legacy {
+            language: Some(tmp.path().join("language")),
+            theme: Some(tmp.path().join("theme")),
+            density: Some(tmp.path().join("density")),
+            automatic_updates: Some(tmp.path().join("automatic-updates")),
+        };
+        fs::write(legacy.language.as_ref().unwrap(), "zh-CN\n").unwrap();
+        fs::write(legacy.theme.as_ref().unwrap(), "dark").unwrap();
+        fs::write(legacy.density.as_ref().unwrap(), "compact").unwrap();
+        fs::write(legacy.automatic_updates.as_ref().unwrap(), "off").unwrap();
+
+        let config = Config::from_legacy(&legacy);
+
+        assert_eq!(config.theme, Theme::Dark);
+        assert_eq!(config.density, Density::Compact);
+        assert_eq!(config.language.as_deref(), Some("zh-CN"));
+        assert!(!config.automatic_updates);
+        assert_eq!(config.mcp, Mcp::default(), "MCP keeps its own defaults");
+    }
+
+    #[test]
+    fn absent_legacy_files_mean_the_old_defaults() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = Legacy {
+            language: Some(tmp.path().join("language")),
+            theme: Some(tmp.path().join("theme")),
+            density: Some(tmp.path().join("density")),
+            automatic_updates: Some(tmp.path().join("automatic-updates")),
+        };
+
+        let config = Config::from_legacy(&legacy);
+
+        assert_eq!(config.theme, Theme::Light);
+        assert_eq!(config.density, Density::Comfortable);
+        assert_eq!(config.language, None);
+        assert!(config.automatic_updates);
+    }
+
+    #[test]
+    fn migration_removes_the_files_it_folded_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let language = tmp.path().join("language");
+        let theme = tmp.path().join("theme");
+        fs::write(&language, "en").unwrap();
+        fs::write(&theme, "dark").unwrap();
+        let legacy = Legacy {
+            language: Some(language.clone()),
+            theme: Some(theme.clone()),
+            density: None,
+            automatic_updates: None,
+        };
+
+        legacy.remove();
+
+        assert!(!language.exists());
+        assert!(!theme.exists());
+    }
+
+    #[test]
+    fn a_corrupt_file_opens_with_the_defaults_instead_of_failing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config.json");
+        fs::write(&file, "{ not json").unwrap();
+
+        assert_eq!(Config::load_from(&file), Config::default());
+        assert_eq!(
+            Config::load_from(&tmp.path().join("missing.json")),
+            Config::default()
+        );
+    }
+
+    #[test]
+    fn a_partial_file_keeps_the_defaults_for_what_it_omits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config.json");
+        fs::write(&file, r#"{"theme":"dark"}"#).unwrap();
+
+        let config = Config::load_from(&file);
+
+        assert_eq!(config.theme, Theme::Dark);
+        assert!(config.automatic_updates, "update checks stay on");
+        assert_eq!(config.mcp, Mcp::default());
+    }
+
+    #[test]
+    fn blank_mcp_values_fall_back_to_a_chosen_port_and_token() {
+        let mcp = Mcp {
+            enabled: true,
+            port: Some(0),
+            token: Some("   ".to_owned()),
+        };
+        assert_eq!(mcp.port(), None, "zero asks the system for a free port");
+        assert_eq!(mcp.token(), None);
+
+        let mcp = Mcp {
+            enabled: true,
+            port: Some(41234),
+            token: Some(" secret ".to_owned()),
+        };
+        assert_eq!(mcp.port(), Some(41234));
+        assert_eq!(mcp.token(), Some("secret"));
+    }
+
+    #[test]
+    fn following_the_system_resolves_both_ways() {
+        assert!(Theme::System.is_dark(true));
+        assert!(!Theme::System.is_dark(false));
+        assert!(Theme::Dark.is_dark(false));
+        assert!(!Theme::Light.is_dark(true));
+    }
+}

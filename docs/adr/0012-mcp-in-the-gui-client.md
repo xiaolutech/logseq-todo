@@ -34,3 +34,15 @@ the app is closed the MCP endpoint does not exist. Appending a child is allowed 
 (amending ADR-0003); replacing text, creating tasks, deleting, moving and changing status or dates
 remain outside the MCP surface. Tool failures are reported with `isError` in the MCP result, not as
 protocol errors, so the assistant can correct itself.
+
+## Amendment (2026-12-03)
+
+`start_task` and `pause_task` join the surface. They are the two directions of the app's single
+start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and `LATER`↔`NOW`. An agent that
+begins work has to leave the task looking started to the user, and refusing to record that would
+push it to edit the Markdown itself.
+
+They write status and nothing else, through the same `Change::Status` path the `w` shortcut uses on
+the single queue, so conflict checks and undo invalidation are unchanged. Any marker the toggle
+cannot reach is refused with `wrong_status` instead of guessed at. Text, dates, priority,
+properties, task creation, deletion and movement remain outside the surface.

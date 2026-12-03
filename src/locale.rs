@@ -1,6 +1,5 @@
-use std::{collections::BTreeMap, fmt::Display, fs, path::PathBuf, sync::LazyLock};
+use std::{collections::BTreeMap, fmt::Display, sync::LazyLock};
 
-use anyhow::{Context as _, Result};
 use chrono::{Datelike, NaiveDate};
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use include_dir::{Dir, include_dir};
@@ -56,27 +55,15 @@ impl Locale {
         BUNDLES.keys().copied().map(Self)
     }
 
-    fn settings_path() -> Option<PathBuf> {
-        logseq_todo::paths::language()
-    }
-
-    pub fn load() -> Self {
+    /// The language the app runs in: the environment's override, then the one the settings saved,
+    /// then the system's, then the default.
+    pub fn resolve(chosen: Option<&str>) -> Self {
         std::env::var("LOGSEQ_TODO_LANGUAGE")
             .ok()
             .and_then(|value| Self::parse(&value))
-            .or_else(|| {
-                let saved = fs::read_to_string(Self::settings_path()?).ok()?;
-                Self::parse(&saved)
-            })
+            .or_else(|| chosen.and_then(Self::parse))
             .or_else(|| sys_locale::get_locale().as_deref().and_then(Self::parse))
             .unwrap_or(DEFAULT)
-    }
-
-    pub fn save(self) -> Result<()> {
-        let path = Self::settings_path().context("No configuration directory")?;
-        fs::create_dir_all(path.parent().context("No configuration directory")?)?;
-        fs::write(path, self.code())?;
-        Ok(())
     }
 
     pub fn code(self) -> &'static str {

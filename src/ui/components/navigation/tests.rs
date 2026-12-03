@@ -51,7 +51,7 @@ fn sidebar_reports_navigation_graph_choice_and_shortcut_disclosure(cx: &mut gpui
     let window = draw(cx, move |_, _| {
         Sidebar {
             compact_header: false,
-            locale: Locale::load(),
+            locale: Locale::resolve(None),
             palette: Palette::new(false),
             selected: View::Today,
             graph: None,
@@ -107,7 +107,7 @@ fn sidebar_brand_shows_the_crate_version(cx: &mut gpui::TestAppContext) {
     let window = draw(cx, move |_, _| {
         Sidebar {
             compact_header: false,
-            locale: Locale::load(),
+            locale: Locale::resolve(None),
             palette: Palette::new(false),
             selected: View::Today,
             graph: None,
@@ -144,7 +144,7 @@ fn filter_bar_clears_only_the_tag(cx: &mut gpui::TestAppContext) {
                 selected: Some(tag.clone()),
                 tags: vec![tag],
                 compact: true,
-                locale: Locale::load(),
+                locale: Locale::resolve(None),
                 palette: Palette::new(false),
                 on_tag: on_tag.clone(),
             }

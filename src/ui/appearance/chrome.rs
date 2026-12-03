@@ -9,101 +9,36 @@ use gpui_component::{
 use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
-use crate::locale::Locale;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::glyph;
 
 impl TodoApp {
-    pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.locale;
-        let dark = self.dark;
-        let compact = self.compact;
         let has_graph = self.graph_open();
-        let automatic_updates = self.updates.automatic;
         let can_check = self.updates.status.can_check();
-        let this = cx.weak_entity();
+        let open_app = cx.weak_entity();
+        let check_app = cx.weak_entity();
+        let refresh_app = cx.weak_entity();
         Button::new("settings")
             .small()
             .ghost()
             .icon(gpui_component::Icon::empty().path("icons/settings.svg"))
             .accessibility_label(lang.text("settings"))
             .tooltip(lang.text("settings"))
-            .dropdown_menu(move |menu, window, cx| {
-                let theme_app = this.clone();
-                let language_app = this.clone();
-                let density_app = this.clone();
-                let updates_app = this.clone();
-                let check_app = this.clone();
+            .dropdown_menu(move |menu, _window, _cx| {
+                let open_app = open_app.clone();
+                let check_app = check_app.clone();
+                let refresh_app = refresh_app.clone();
                 let menu = menu
-                    .submenu(lang.text("density"), window, cx, move |menu, _, _| {
-                        [(false, "comfortable"), (true, "compact")]
-                            .into_iter()
-                            .fold(menu, |menu, (value, label)| {
-                                let app = density_app.clone();
-                                menu.item(
-                                    PopupMenuItem::new(lang.text(label))
-                                        .checked(compact == value)
-                                        .on_click(move |_, _, cx| {
-                                            app.update(cx, |app, cx| {
-                                                if app.compact != value {
-                                                    app.toggle_density(cx);
-                                                }
-                                            })
-                                            .ok();
-                                        }),
-                                )
-                            })
-                    })
-                    .submenu(lang.text("language"), window, cx, move |menu, _, _| {
-                        Locale::available().fold(menu, |menu, locale| {
-                            let app = language_app.clone();
-                            menu.item(
-                                PopupMenuItem::new(locale.text("language-name"))
-                                    .checked(locale == lang)
-                                    .on_click(move |_, window, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.switch_language(locale, window, cx)
-                                        })
-                                        .ok();
-                                    }),
-                            )
-                        })
-                    })
-                    .submenu(
-                        lang.text("theme"),
-                        window,
-                        cx,
-                        move |menu: gpui_component::menu::PopupMenu, _, _| {
-                            [(false, "light"), (true, "dark")].into_iter().fold(
-                                menu,
-                                |menu, (value, label)| {
-                                    let app = theme_app.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(lang.text(label))
-                                            .checked(dark == value)
-                                            .on_click(move |_, window, cx| {
-                                                app.update(cx, |app, cx| {
-                                                    if app.dark != value {
-                                                        app.toggle_theme(window, cx);
-                                                    }
-                                                })
-                                                .ok();
-                                            }),
-                                    )
-                                },
-                            )
+                    .item(PopupMenuItem::new(lang.text("settings-open")).on_click(
+                        move |_, window, cx| {
+                            open_app
+                                .update(cx, |app, cx| app.open_settings(window, cx))
+                                .ok();
                         },
-                    )
+                    ))
                     .separator()
-                    .item(
-                        PopupMenuItem::new(lang.text("automatic-update-checks"))
-                            .checked(automatic_updates)
-                            .on_click(move |_, _, cx| {
-                                updates_app
-                                    .update(cx, TodoApp::toggle_automatic_updates)
-                                    .ok();
-                            }),
-                    )
                     .item(
                         PopupMenuItem::new(lang.text("check-for-updates"))
                             .disabled(!can_check)
@@ -114,11 +49,12 @@ impl TodoApp {
                             }),
                     );
                 if has_graph {
-                    let app = this.clone();
                     menu.separator()
                         .item(
                             PopupMenuItem::new(lang.text("refresh")).on_click(move |_, _, cx| {
-                                app.update(cx, |app, cx| app.update_graph(None, cx)).ok();
+                                refresh_app
+                                    .update(cx, |app, cx| app.update_graph(None, cx))
+                                    .ok();
                             }),
                         )
                 } else {

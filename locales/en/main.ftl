@@ -184,3 +184,36 @@ month-short-name = { $month ->
      [11] Nov
     *[12] Dec
     }
+
+# Settings window
+settings-open = Settings…
+settings-subtitle = Everything the app remembers between launches.
+settings-appearance = Appearance
+settings-theme = Theme
+settings-theme-light = Light
+settings-theme-dark = Dark
+settings-theme-system = Follow system
+settings-density = Density
+settings-language = Language
+settings-updates = Updates
+settings-updates-hint = Look at GitHub Releases when the app starts.
+settings-graph = Graph
+settings-graph-none = None chosen
+settings-graph-choose = Choose…
+settings-graph-clear = Clear
+settings-graph-hint = Opened at startup, ahead of the graph opened last.
+settings-mcp = MCP server
+settings-mcp-enabled = Enabled
+settings-mcp-hint = Bound to this computer, reached through the --mcp-stdio bridge.
+settings-mcp-port = Port
+settings-mcp-port-hint = Empty asks for a free port. Takes effect on the next launch.
+settings-mcp-token = Token
+settings-mcp-token-hint = Empty mints a token per launch. Takes effect on the next launch.
+settings-mcp-current = Currently listening on
+mcp-port-placeholder = Any free port
+mcp-token-placeholder = Generated each launch
+mcp-not-listening = Not listening
+settings-about = About
+settings-on = On
+settings-off = Off
+error-save-settings = Could not save settings: { $detail }
