@@ -756,7 +756,10 @@ impl TaskStore {
                 Err(BulletEditError::Ambiguous(pages).into())
             }
             BlockRefResolution::Found { page, block } => {
-                let text = block_editable_text(block.text());
+                let text = self
+                    .current_snapshot(&page, block.selector())?
+                    .map(|snapshot| snapshot.root().text().to_owned())
+                    .unwrap_or_else(|| block_editable_text(block.text()));
                 let multiline = text.contains('\n');
                 Ok(BulletInfo {
                     block_id: TaskId::durable(&id).to_string(),
@@ -814,7 +817,7 @@ impl TaskStore {
         &mut self,
         target: &BulletTarget,
         expected_version: &str,
-    ) -> Result<(RootedSnapshot, Vec<u32>, String)> {
+    ) -> Result<(RootedSnapshot, Vec<u32>)> {
         let current = self
             .graph
             .reads(Freshness::LastScan)
@@ -830,14 +833,10 @@ impl TaskStore {
         let snapshot = self
             .current_snapshot(&target.page, &target.selector)?
             .context(BulletEditError::Stale)?;
-        ensure!(
-            !is_indexed_task(snapshot.root().text()),
-            BulletEditError::IsTask
-        );
         let path = snapshot.root().child_path().to_vec();
         // The page's root block has no child path; unwrapping it would rewrite the page itself.
         ensure!(!path.is_empty(), BulletEditError::Stale);
-        Ok((snapshot, path, current.text().to_owned()))
+        Ok((snapshot, path))
     }
 
     /// Replace the text of an existing note bullet, keeping its properties and children.
@@ -852,11 +851,11 @@ impl TaskStore {
         let text = text.trim();
         ensure!(is_valid_note_line(text), BulletEditError::InvalidText);
         let target = self.bullet_target(block_id)?;
-        let (snapshot, path, current_text) = self.bullet_snapshot(&target, expected_version)?;
+        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
         // A note that spans lines has one version for the whole block but only its first line as
         // editable text, so an edit would drop the rest without saying so. Refuse it instead.
         ensure!(
-            !block_editable_text(&current_text).contains('\n'),
+            !snapshot.root().text().contains('\n'),
             BulletEditError::Multiline
         );
         // An edit keeps the block where it is, so its preorder is the address that survives the
@@ -894,7 +893,7 @@ impl TaskStore {
     /// Returns the name of the page that was modified.
     pub fn delete_bullet(&mut self, block_id: &str, expected_version: &str) -> Result<String> {
         let target = self.bullet_target(block_id)?;
-        let (snapshot, path, _) = self.bullet_snapshot(&target, expected_version)?;
+        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
         self.graph.commit_page(&PageCommit::new(
             snapshot.page(),
             snapshot.version().clone(),

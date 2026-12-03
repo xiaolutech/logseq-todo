@@ -2191,4 +2191,84 @@ mod tests {
         assert_eq!(missing["isError"], true, "{missing}");
         assert_eq!(missing["structuredContent"]["error"]["code"], "not_found");
     }
+
+    #[test]
+    fn get_bullet_preserves_continuation_indentation_and_property_first_notes_stay_writable() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Notes.md");
+        std::fs::write(
+            &file,
+            "-\n  id:: 55555555-5555-4555-8555-555555555555\n      let x = 1;\n- id:: 66666666-6666-4666-8666-666666666666\n  TODO keep as note\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let indented = call(
+            &mut store,
+            &tasks,
+            today,
+            "get_bullet",
+            json!({ "block_id": "id:55555555-5555-4555-8555-555555555555" }),
+        );
+        assert_eq!(indented["isError"], false, "{indented}");
+        assert_eq!(indented["structuredContent"]["text"], "    let x = 1;");
+
+        let prop_first = call(
+            &mut store,
+            &tasks,
+            today,
+            "get_bullet",
+            json!({ "block_id": "id:66666666-6666-4666-8666-666666666666" }),
+        );
+        assert_eq!(prop_first["isError"], false, "{prop_first}");
+        assert_eq!(prop_first["structuredContent"]["is_task"], false);
+        let version = prop_first["structuredContent"]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let edited = call(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            json!({
+                "block_id": "id:66666666-6666-4666-8666-666666666666",
+                "version": version,
+                "text": "Rewritten property-first note",
+            }),
+        );
+        assert_eq!(edited["isError"], false, "{edited}");
+        let next_version = edited["structuredContent"]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let deleted = call(
+            &mut store,
+            &tasks,
+            today,
+            "delete_bullet",
+            json!({
+                "block_id": "id:66666666-6666-4666-8666-666666666666",
+                "version": next_version,
+            }),
+        );
+        assert_eq!(deleted["isError"], false, "{deleted}");
+    }
 }
