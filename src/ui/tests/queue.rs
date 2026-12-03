@@ -3,6 +3,38 @@
 use super::*;
 
 #[gpui::test]
+fn folding_dismisses_status_undo_before_changing_its_page_version(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (graph, view, window) = open_graph(cx, "- DOING Parent\n  - Note\n    - Leaf\n");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            assert!(app.undo.is_some());
+            let parent = &app.tasks[0];
+            let fold = parent.outline()[0].fold().clone();
+            app.queue_edit(parent.id().clone(), Change::FoldBlock(fold, true), cx);
+            assert!(app.undo.is_none());
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.undo.is_none());
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- TODO Parent\n  - Note\n    collapsed:: true\n    - Leaf\n"
+    );
+}
+
+#[gpui::test]
 fn jump_shortcut_opens_the_selected_blocks_logseq_url(cx: &mut gpui::TestAppContext) {
     let (_graph, _view, window) = open_graph(cx, &durable_page("alpha"));
     window.simulate_keystrokes("j");

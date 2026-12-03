@@ -319,6 +319,7 @@ impl TodoApp {
         let today = (self.clock)().date_naive();
         let before = target.clone();
         let saving_title = matches!(change, Change::Title(_));
+        self.undo = None;
         let operation = cx.background_executor().spawn(async move {
             let (edited, error) = match store.edit(&target, change) {
                 Ok(undo) => (Some((target, undo)), None),
