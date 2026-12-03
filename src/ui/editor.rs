@@ -1,4 +1,4 @@
-//! The inline task editor: a title input plus the two planning date pickers.
+//! The task zoom's draft and planning inputs.
 
 use gpui::{Context, Entity, Focusable, KeyDownEvent, Subscription, Window, prelude::*};
 use gpui_component::{
@@ -43,7 +43,7 @@ impl TodoApp {
         let title = task.editable_text();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .rows(4)
+                .auto_grow(1, 8)
                 .soft_wrap(true)
                 .default_value(title)
         });
