@@ -184,8 +184,9 @@ fn serve(
         };
         let credential = credential.clone();
         let queue = queue.clone();
+        let stop = stop.clone();
         let _ = std::thread::Builder::new().spawn(move || {
-            serve_one(&stream, &credential, queue, limits);
+            serve_one(&stream, &credential, queue, limits, &stop);
             drop(slot);
         });
     }
@@ -239,16 +240,17 @@ fn read_frame(reader: &mut impl BufRead, limit: u64) -> Option<String> {
 
 fn serve_one(
     mut stream: &TcpStream,
-    token: &str,
+    credential: &str,
     queue: async_channel::Sender<Envelope>,
     limits: Limits,
+    stop: &AtomicBool,
 ) {
     let mut reader = BufReader::new(Timed {
         stream,
         deadline: Some(Instant::now() + limits.greeting),
     });
-    let greeting = read_frame(&mut reader, token.len() as u64 + 2);
-    if greeting.as_deref().map(str::trim) != Some(token) {
+    let greeting = read_frame(&mut reader, credential.len() as u64 + 2);
+    if greeting.as_deref().map(str::trim) != Some(credential) {
         return;
     }
     reader.get_mut().deadline = None;
@@ -256,6 +258,11 @@ fn serve_one(
         return;
     }
     while let Some(line) = read_frame(&mut reader, limits.frame) {
+        // A connection admitted before the server was switched off keeps its socket, so the check
+        // has to happen per request or the change would not take effect until the client left.
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
         let value = match serde_json::from_str::<serde_json::Value>(line.trim()) {
             Ok(value) => value,
             Err(_) => return,
