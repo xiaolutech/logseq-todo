@@ -180,6 +180,14 @@ fn tool_definitions() -> Value {
                     "task_id": { "type": "string" }
                 }, "required": ["task_id"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+            },
+            {
+                "name": "complete_task",
+                "description": "Mark a task DONE. Tasks already done, and canceled tasks, are left as they are.",
+                "inputSchema": { "type": "object", "properties": {
+                    "task_id": { "type": "string" }
+                }, "required": ["task_id"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
             }
         ]
     })
@@ -209,7 +217,7 @@ mod tests {
     fn direct_results_carry_the_protocol_result_type() {
         let result = direct_result(RequestKind::ListTools);
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(result["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(result["tools"].as_array().unwrap().len(), 9);
     }
 
     #[test]

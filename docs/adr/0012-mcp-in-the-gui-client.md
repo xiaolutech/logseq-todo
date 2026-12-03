@@ -37,8 +37,11 @@ protocol errors, so the assistant can correct itself.
 
 ## Amendment (2026-12-03)
 
-`start_task` and `pause_task` join the surface. They are the two directions of the app's single
-start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and `LATER`↔`NOW`. An agent that
+`start_task`, `pause_task` and `complete_task` join the surface. The first two are the two
+directions of the app's single start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and
+`LATER`↔`NOW`; the third marks a task `DONE` through the same `Change::Complete` the `x` shortcut
+uses. Because that `Change` toggles, `complete_task` answers `changed: false` for a done task
+rather than reopening it, and refuses a canceled one instead of reviving it. An agent that
 begins work has to leave the task looking started to the user, and refusing to record that would
 push it to edit the Markdown itself.
 

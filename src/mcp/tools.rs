@@ -402,6 +402,41 @@ fn execute_tool(
                 Err(error) => tool_error("write", error),
             }
         }
+        "complete_task" => {
+            let id = match required_string(args, "task_id") {
+                Ok(id) => id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let resolved = store.resolve_id(&id);
+            let Some((_, task)) = find_task(tasks, &resolved) else {
+                return tool_error("not_found", format!("No task with id {id}"));
+            };
+            // `Change::Complete` is the shortcut's toggle: on DONE it reopens, and on CANCELED it
+            // revives. Both would be the opposite of what this tool promises, so neither is written.
+            let group = status_group(task.status);
+            if group == TaskMarker::Done {
+                return ok(json!({
+                    "id": task.reference_id(),
+                    "status": task.status.as_str(),
+                    "changed": false,
+                }));
+            }
+            if group == TaskMarker::Canceled {
+                return tool_error(
+                    "wrong_status",
+                    format!("{} is canceled, not completable", task.status.as_str()),
+                );
+            }
+            match store.edit(task, Change::Complete) {
+                Ok(_) => ok(json!({
+                    "id": task.reference_id(),
+                    "status": TaskMarker::Done.as_str(),
+                    "previous_status": task.status.as_str(),
+                    "changed": true,
+                })),
+                Err(error) => tool_error("write", error),
+            }
+        }
         other => tool_error("unknown_tool", format!("Unknown tool: {other}")),
     }
 }
@@ -580,6 +615,67 @@ mod tests {
         assert_eq!(
             refused["structuredContent"]["error"]["code"],
             "wrong_status"
+        );
+    }
+
+    #[test]
+    fn complete_marks_a_task_done_without_reopening_or_reviving() {
+        fn call(store: &mut TaskStore, today: NaiveDate, name: &str, id: &str) -> Value {
+            let tasks = store.list(today, false).unwrap();
+            let out = execute(store, &tasks, today, name, &json!({ "task_id": id }));
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- DOING Ship MCP\n  id:: 22222222-2222-4222-8222-222222222222\n\
+             - CANCELED Dropped work\n  id:: 33333333-3333-4333-8333-333333333333\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let id = "id:22222222-2222-4222-8222-222222222222";
+
+        let done = call(&mut store, today, "complete_task", id);
+        assert_eq!(done["isError"], false);
+        assert_eq!(done["structuredContent"]["status"], "DONE");
+        assert_eq!(done["structuredContent"]["previous_status"], "DOING");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("DONE Ship MCP")
+        );
+
+        let again = call(&mut store, today, "complete_task", id);
+        assert_eq!(again["isError"], false);
+        assert_eq!(again["structuredContent"]["changed"], false);
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("DONE Ship MCP"),
+            "completing a done task must not reopen it"
+        );
+
+        let canceled = call(
+            &mut store,
+            today,
+            "complete_task",
+            "id:33333333-3333-4333-8333-333333333333",
+        );
+        assert_eq!(canceled["isError"], true);
+        assert_eq!(
+            canceled["structuredContent"]["error"]["code"],
+            "wrong_status"
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("CANCELED Dropped work"),
+            "a canceled task must not be revived"
         );
     }
 
