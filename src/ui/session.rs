@@ -109,6 +109,7 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) {
         let id = request.id.clone();
+        let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let operation = cx.background_executor().spawn(async move {
             let mut remap = None;
             let response = match request.kind {
@@ -137,15 +138,27 @@ impl TodoApp {
             // The watcher cannot see an index update from our own write as a file change, so the
             // list has to be refreshed here or tool calls would keep answering stale ids.
             let refreshed = store.list(today, false).unwrap_or(tasks);
-            (store, response, refreshed, remap)
+            let undo_current = pending_undo
+                .as_ref()
+                .is_none_or(|undo| store.status_undo_is_current(undo));
+            (store, response, refreshed, remap, undo_current)
         });
         cx.spawn(async move |this, cx| {
-            let (store, response, refreshed, remap) = operation.await;
+            let (store, response, refreshed, remap, undo_current) = operation.await;
             let _ = reply.send(response).await;
             this.update(cx, |app, cx| {
                 app.in_flight = false;
                 app.store = Some(store);
+                if !undo_current {
+                    app.undo = None;
+                }
                 if let Some((old, new)) = remap {
+                    if let Some(before) = app.tasks.iter().find(|task| task.id().as_ref() == old)
+                        && let Some(after) = refreshed.iter().find(|task| task.id().as_ref() == new)
+                        && let Err(error) = app.activity.record(before, after)
+                    {
+                        app.error = Some(app.locale.error("error-record-activity", error));
+                    }
                     app.remap_task_id(&old, &new);
                 }
                 app.tasks = refreshed;
@@ -165,6 +178,9 @@ impl TodoApp {
         let new = TaskId::from_stored(new);
         if self.selected.as_ref() == Some(&old) {
             self.selected = Some(new.clone());
+        }
+        if let Some(expanded) = self.list_expansion.remove(&old) {
+            self.list_expansion.insert(new.clone(), expanded);
         }
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.task == old) {
             editor.task = new.clone();

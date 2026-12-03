@@ -2,6 +2,149 @@
 
 use super::*;
 
+fn call_mcp(
+    view: &Entity<TodoApp>,
+    window: &mut gpui::VisualTestContext,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let (reply, response) = async_channel::bounded(1);
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.enqueue(
+                Command::Mcp {
+                    request: mcp::Request {
+                        id: serde_json::json!(1),
+                        kind: mcp::RequestKind::Call {
+                            name: name.to_owned(),
+                            arguments,
+                        },
+                    },
+                    reply,
+                },
+                cx,
+            );
+        });
+    });
+    window.run_until_parked();
+    let response: serde_json::Value = serde_json::from_str(&response.try_recv().unwrap()).unwrap();
+    assert!(response.get("error").is_none(), "{response}");
+    response["result"].clone()
+}
+
+#[gpui::test]
+fn mcp_writes_dismiss_only_same_page_status_undo(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+    use serde_json::json;
+
+    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    std::fs::write(graph_root(&graph).join("pages/Other.md"), "- DOING beta\n").unwrap();
+    window.update(|_, cx| view.update(cx, |app, cx| app.update_graph(None, cx)));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let index = app
+                .tasks
+                .iter()
+                .position(|task| task.title == "alpha")
+                .unwrap();
+            app.update_graph(Some((index, Change::Status(TaskMarker::Todo))), cx);
+        });
+    });
+    window.run_until_parked();
+    let (alpha, beta) = window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.undo.is_some());
+        let id = |title| {
+            app.tasks
+                .iter()
+                .find(|task| task.title == title)
+                .unwrap()
+                .id()
+                .to_string()
+        };
+        (id("alpha"), id("beta"))
+    });
+    for (name, arguments, is_error, keep_undo) in [
+        ("list_current_tasks", json!({}), false, true),
+        (
+            "append_progress",
+            json!({"task_id": alpha, "text": ""}),
+            true,
+            true,
+        ),
+        (
+            "append_progress",
+            json!({"task_id": beta, "text": "Other page"}),
+            false,
+            true,
+        ),
+        (
+            "append_progress",
+            json!({"task_id": alpha, "text": "Same page"}),
+            false,
+            false,
+        ),
+    ] {
+        let response = call_mcp(&view, window, name, arguments);
+        assert_eq!(response["isError"], json!(is_error), "{response}");
+        window.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).undo.is_some(),
+                keep_undo,
+                "{name}: {response}"
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn mcp_id_assignment_keeps_zoom_disclosure_and_completion_history(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+    use serde_json::json;
+
+    let (_graph, view, window) = open_graph(cx, "- DOING Parent\n  - Note\n    - Leaf\n");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.update_graph(Some((0, Change::Status(TaskMarker::Done))), cx);
+        });
+    });
+    window.run_until_parked();
+    let (old, completed_at) = window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let task = &app.tasks[0];
+            let old = task.id().clone();
+            let completed_at = app.activity.time(task).unwrap();
+            app.selected = Some(old.clone());
+            app.list_expansion.insert(old.clone(), true);
+            app.show_editor(0, window, cx);
+            app.editor.as_ref().unwrap().input.update(cx, |input, cx| {
+                input.set_value("Unsaved draft", window, cx);
+            });
+            (old, completed_at)
+        })
+    });
+    let response = call_mcp(
+        &view,
+        window,
+        "append_progress",
+        json!({"task_id": old.as_ref(), "text": "Agent progress"}),
+    );
+    assert_eq!(response["isError"], json!(false), "{response}");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let task = &app.tasks[0];
+        assert_ne!(task.id(), &old);
+        assert_eq!(app.selected.as_ref(), Some(task.id()));
+        let editor = app.editor.as_ref().unwrap();
+        assert_eq!(&editor.task, task.id());
+        assert_eq!(editor.input.read(cx).value().as_str(), "Unsaved draft");
+        assert_eq!(app.list_expansion.get(task.id()), Some(&true));
+        assert_eq!(app.activity.time(task), Some(completed_at));
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
 #[gpui::test]
 fn folding_dismisses_status_undo_when_its_page_version_changes(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
