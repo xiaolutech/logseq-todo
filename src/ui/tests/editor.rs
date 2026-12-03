@@ -3,6 +3,41 @@
 use super::*;
 
 #[gpui::test]
+fn narrow_zoom_scrolls_the_entire_outline(cx: &mut gpui::TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, TouchPhase, point, size};
+
+    let source = format!(
+        "- DOING {}\n{}",
+        "Review onboarding copy 中文检查 with accessibility notes ".repeat(4),
+        (0..24)
+            .map(|i| format!("  - Note {i}\n"))
+            .collect::<String>()
+    );
+    let (_graph, _view, window) = open_rooted_graph(cx, &source);
+    window.simulate_resize(size(px(860.), px(550.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let zoom = window.debug_bounds("task-zoom").unwrap();
+    let before = window.debug_bounds("task-outline").unwrap();
+    assert!(
+        before.bottom() > zoom.bottom(),
+        "the outline must exceed the viewport"
+    );
+    window.simulate_event(ScrollEvent {
+        position: point(zoom.right() - px(50.), zoom.bottom() - px(30.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-400.))),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    window.run_until_parked();
+    let after = window.debug_bounds("task-outline").unwrap();
+    assert!(
+        after.top() < before.top(),
+        "wheel input must scroll zoom content: {before:?} -> {after:?}"
+    );
+}
+
+#[gpui::test]
 fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
     let source = format!(
         "- DOING {}\n",

@@ -100,6 +100,7 @@ impl RenderOnce for TaskDetails {
                     .min_h_0()
                     .overflow_y_scroll()
                     .flex()
+                    .items_start()
                     .justify_center()
                     .child(body),
             )
