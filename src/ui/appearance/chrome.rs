@@ -223,14 +223,12 @@ impl TodoApp {
         p: Palette,
     ) -> Div {
         let tone = match section {
-            Group::Overdue => p.red,
             Group::Working => p.blue,
             _ => p.muted,
         };
         let (label, icon) = match section {
             Group::Working => (self.locale.text("working-group"), "icons/pin.svg"),
             Group::Today => (self.locale.text("today-group"), "icons/file-text.svg"),
-            Group::Overdue => (self.locale.text("overdue"), "icons/circle-alert.svg"),
             Group::Date(date) => (self.locale.full_date(date), "icons/calendar.svg"),
             Group::Month(date) => (self.locale.month(date), "icons/archive.svg"),
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),

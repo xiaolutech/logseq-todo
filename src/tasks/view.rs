@@ -90,10 +90,9 @@ impl View {
     ) -> bool {
         let days = effective_date.map(|date| (date - today).num_days());
         match self {
-            Self::Today => {
-                days.is_some_and(|days| days <= 0)
-                    || deadline.is_some_and(|day| deadline_soon(day, today))
-            }
+            // Today holds the day's own work: something due today still counts, while anything
+            // older is overdue and belongs to that view instead.
+            Self::Today => days == Some(0) || deadline == Some(today),
             Self::Overdue => days.is_some_and(|days| days < 0),
             Self::Upcoming => days.is_some_and(|days| (1..=14).contains(&days)),
             Self::Someday => days.is_some_and(|days| days > 14),
@@ -126,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn planning_views_apply_early_deadline_and_fourteen_day_boundaries() {
+    fn planning_views_apply_the_today_deadline_and_fourteen_day_boundaries() {
         let today = date(10);
         let views = |scheduled: Option<NaiveDate>, deadline| {
             let effective_date = scheduled.into_iter().chain(deadline).min();
@@ -137,17 +136,18 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
+        // Anything older than today is overdue, even with a deadline still ahead.
+        assert_eq!(views(Some(date(9)), Some(date(24))), [View::Overdue]);
+        // A task due today stays in Today however long it has been in the list.
         assert_eq!(
-            views(Some(date(9)), Some(date(24))),
+            views(Some(date(9)), Some(date(10))),
             [View::Today, View::Overdue]
         );
         assert_eq!(views(Some(date(10)), None), [View::Today]);
         assert_eq!(views(None, Some(date(10))), [View::Today]);
         assert_eq!(views(Some(date(13)), None), [View::Upcoming]);
-        assert_eq!(
-            views(Some(date(25)), Some(date(13))),
-            [View::Today, View::Upcoming]
-        );
+        // A deadline three days out is upcoming, not today.
+        assert_eq!(views(Some(date(25)), Some(date(13))), [View::Upcoming]);
         assert_eq!(views(None, Some(date(14))), [View::Upcoming]);
         assert_eq!(views(Some(date(24)), Some(date(25))), [View::Upcoming]);
         assert_eq!(views(None, Some(date(25))), [View::Someday]);

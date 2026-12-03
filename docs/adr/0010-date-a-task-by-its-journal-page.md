@@ -23,6 +23,9 @@ The calendar shows each of those days as its own entry: the deadline with a flag
 plain title, and the journal day dimmed with a pencil. Two kinds on one day collapse into the
 stronger one — deadline over plan over journal day — so a day never lists the same task twice.
 
+Today lists the day's own work: a task in progress, or one dated to that day (a deadline on that day
+counts). Anything older belongs to Overdue, so Today no longer grows with every past journal task.
+
 ## Consequences
 
 A task written in today's journal is in Today and on today's calendar cell, whatever its deadline.
