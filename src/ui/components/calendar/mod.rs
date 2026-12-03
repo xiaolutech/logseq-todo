@@ -14,8 +14,11 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use chrono::NaiveDate;
 use gpui::{AnyElement, App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*};
-use logseq_graph::domain::{PlanningKind, TaskMarker};
-use logseq_todo::{presentation::CalendarMode, tasks::TaskId};
+use logseq_graph::domain::TaskMarker;
+use logseq_todo::{
+    presentation::CalendarMode,
+    tasks::{DateKind, TaskId},
+};
 
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
@@ -35,7 +38,7 @@ pub(in crate::ui) enum CalendarEvent {
     CompleteTask(TaskId),
 }
 
-/// One task on one day: a task scheduled and due on different days has an entry on each.
+/// One task on one day: a task planned, written or due on different days has an entry on each.
 #[derive(Clone)]
 pub(in crate::ui) struct CalendarEntry {
     /// Element key, unique among the tasks on screen.
@@ -44,7 +47,7 @@ pub(in crate::ui) struct CalendarEntry {
     pub title: SharedString,
     pub untitled: bool,
     pub status: TaskMarker,
-    pub kind: PlanningKind,
+    pub kind: DateKind,
 }
 
 pub(in crate::ui) type CalendarDays = Arc<BTreeMap<NaiveDate, Vec<CalendarEntry>>>;

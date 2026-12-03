@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     sync::{Arc, OnceLock},
 };
 
@@ -113,6 +113,28 @@ impl TaskSearch {
     }
 }
 
+/// Which of a task's days a calendar entry stands for.
+///
+/// The variants are in the order the calendar stacks them inside one day: the deadline it is due
+/// by, the day it is planned for, then the journal day it was written on.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum DateKind {
+    Deadline,
+    Scheduled,
+    Written,
+}
+
+impl DateKind {
+    /// How strongly this kind claims a day when two of them fall on the same one.
+    fn precedence(self) -> u8 {
+        match self {
+            Self::Written => 0,
+            Self::Scheduled => 1,
+            Self::Deadline => 2,
+        }
+    }
+}
+
 impl Task {
     pub fn is_active(&self) -> bool {
         active(self.status)
@@ -213,30 +235,38 @@ impl Task {
         NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)
     }
 
-    /// The earliest explicit planning day, or the journal day when neither is set.
+    /// The earliest day the task asks for attention: the day it is planned for — an explicit
+    /// SCHEDULED date, or the journal day it was written on — pulled forward by an earlier deadline.
     pub fn effective_date(&self) -> Option<NaiveDate> {
         self.date(PlanningKind::Scheduled)
+            .or(self.journal_date())
             .into_iter()
             .chain(self.date(PlanningKind::Deadline))
             .min()
-            .or(self.journal_date())
     }
 
-    pub fn calendar_dates(&self) -> impl Iterator<Item = (NaiveDate, PlanningKind)> {
-        let deadline = self.date(PlanningKind::Deadline);
-        let planned = if deadline.is_none() {
-            self.effective_date()
-        } else {
-            self.date(PlanningKind::Scheduled)
-        };
-        [
-            planned
-                .filter(|&day| Some(day) != deadline)
-                .map(|day| (day, PlanningKind::Scheduled)),
-            deadline.map(|day| (day, PlanningKind::Deadline)),
-        ]
-        .into_iter()
-        .flatten()
+    /// Every day the calendar shows the task on, at most one entry per day.
+    ///
+    /// The journal day survives an explicit plan or deadline, because the calendar answers both
+    /// "when did this enter the list" and "when is it planned or due". Two kinds on one day
+    /// collapse into the stronger one: a deadline over a plan over the journal day.
+    pub fn calendar_dates(&self) -> impl Iterator<Item = (NaiveDate, DateKind)> {
+        let mut days = BTreeMap::<NaiveDate, DateKind>::new();
+        for (day, kind) in [
+            (self.journal_date(), DateKind::Written),
+            (self.date(PlanningKind::Scheduled), DateKind::Scheduled),
+            (self.date(PlanningKind::Deadline), DateKind::Deadline),
+        ] {
+            let Some(day) = day else { continue };
+            days.entry(day)
+                .and_modify(|shown| {
+                    if kind.precedence() > shown.precedence() {
+                        *shown = kind;
+                    }
+                })
+                .or_insert(kind);
+        }
+        days.into_iter()
     }
 
     pub(super) fn from_block(block: QueryBlock) -> Option<Self> {

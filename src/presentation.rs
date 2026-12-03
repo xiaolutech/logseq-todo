@@ -7,9 +7,9 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
-use logseq_graph::domain::{PlanningKind, TaskMarker};
+use logseq_graph::domain::TaskMarker;
 
-use crate::tasks::{Task, View};
+use crate::tasks::{DateKind, Task, View};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum CalendarMode {
@@ -83,7 +83,7 @@ pub fn calendar_shows(task: &Task) -> bool {
 
 pub fn calendar_buckets<'a>(
     tasks: impl Iterator<Item = (usize, &'a Task)>,
-) -> BTreeMap<NaiveDate, Vec<(usize, PlanningKind)>> {
+) -> BTreeMap<NaiveDate, Vec<(usize, DateKind)>> {
     let mut days = BTreeMap::<_, Vec<_>>::new();
     for (index, task) in tasks.filter(|(_, task)| calendar_shows(task)) {
         for (day, kind) in task.calendar_dates() {
@@ -91,7 +91,7 @@ pub fn calendar_buckets<'a>(
         }
     }
     for tasks in days.values_mut() {
-        tasks.sort_by_key(|&(_, kind)| kind != PlanningKind::Deadline);
+        tasks.sort_by_key(|&(_, kind)| kind);
     }
     days
 }
@@ -186,6 +186,7 @@ pub fn terminal_view(view: View) -> bool {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone as _;
+    use logseq_graph::domain::PlanningKind;
 
     use super::*;
     use crate::tasks::TaskStore;
@@ -306,16 +307,16 @@ mod tests {
         assert_eq!(
             entries(today()),
             [
-                ("separate dates", PlanningKind::Deadline),
-                ("journal day", PlanningKind::Scheduled),
+                ("separate dates", DateKind::Deadline),
+                ("journal day", DateKind::Written),
             ]
         );
         assert_eq!(
             entries(seventh),
             [
-                ("same day", PlanningKind::Deadline),
-                ("completed", PlanningKind::Deadline),
-                ("separate dates", PlanningKind::Scheduled),
+                ("same day", DateKind::Deadline),
+                ("completed", DateKind::Deadline),
+                ("separate dates", DateKind::Scheduled),
             ]
         );
     }
@@ -344,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn journal_day_is_used_only_without_explicit_planning() {
+    fn journal_day_plans_a_task_until_it_is_scheduled() {
         let (_graph, tasks) = load_pages(&[
             ("pages/Tasks.md", "- TODO undated page task\n"),
             (
@@ -376,15 +377,21 @@ mod tests {
         assert_eq!(views("working ahead"), [View::Today, View::Upcoming]);
         assert_eq!(views("someday"), [View::Someday]);
         assert_eq!(views("rescheduled"), [View::Upcoming]);
-        assert_eq!(views("deadline only"), [View::Today, View::Upcoming]);
+        // A deadline no longer overrides the journal day: the task belongs to where it was written.
+        assert_eq!(views("deadline only"), [View::Today, View::Overdue]);
         assert!(views("finished").is_empty());
 
         let todays_task = task(&tasks, "today");
         assert_eq!(todays_task.date(PlanningKind::Scheduled), None);
         assert_eq!(todays_task.date(PlanningKind::Deadline), None);
+        assert_eq!(
+            task(&tasks, "deadline only").effective_date(),
+            Some(day(2026, 11, 30))
+        );
         for (view, title, group) in [
             (View::Today, "yesterday", Group::Overdue),
             (View::Today, "today", Group::Today),
+            (View::Today, "deadline only", Group::Overdue),
             (View::Today, "working ahead", Group::Working),
             (View::Upcoming, "upcoming", Group::Date(day(2026, 12, 3))),
             (View::Upcoming, "rescheduled", Group::Date(day(2026, 12, 5))),
@@ -392,6 +399,57 @@ mod tests {
         ] {
             assert_eq!(task_group(view, task(&tasks, title), today()), group);
         }
+    }
+
+    #[test]
+    fn calendar_keeps_the_journal_day_of_a_task_it_was_written_on() {
+        let (_graph, tasks) = load_pages(&[(
+            "journals/2026_12_01.md",
+            "- TODO pay the invoice\n  DEADLINE: <2026-12-10 Thu>\n",
+        )]);
+        let invoice = task(&tasks, "pay the invoice");
+        assert!(View::Today.includes(invoice, today()));
+        assert!(!View::Upcoming.includes(invoice, today()));
+
+        let buckets = calendar_buckets(tasks.iter().enumerate());
+        assert_eq!(buckets[&today()], [(0, DateKind::Written)]);
+        assert_eq!(buckets[&day(2026, 12, 10)], [(0, DateKind::Deadline)]);
+    }
+
+    #[test]
+    fn calendar_keeps_the_journal_day_after_a_task_is_rescheduled() {
+        let (_graph, tasks) = load_pages(&[(
+            "journals/2026_11_30.md",
+            "- TODO rescheduled\n  SCHEDULED: <2026-12-05 Sat>\n",
+        )]);
+        let rescheduled = task(&tasks, "rescheduled");
+        assert!(!View::Today.includes(rescheduled, today()));
+
+        let buckets = calendar_buckets(tasks.iter().enumerate());
+        assert_eq!(buckets[&day(2026, 11, 30)], [(0, DateKind::Written)]);
+        assert_eq!(buckets[&day(2026, 12, 5)], [(0, DateKind::Scheduled)]);
+    }
+
+    #[test]
+    fn calendar_counts_one_entry_when_the_journal_day_is_also_a_plan_or_deadline() {
+        let (_graph, tasks) = load_pages(&[
+            (
+                "journals/2026_12_01.md",
+                concat!(
+                    "- TODO written and due\n",
+                    "  DEADLINE: <2026-12-01 Tue>\n",
+                    "- TODO written and planned\n",
+                    "  SCHEDULED: <2026-12-01 Tue>\n",
+                ),
+            ),
+            ("journals/2026_12_07.md", "- TODO written only\n"),
+        ]);
+        let buckets = calendar_buckets(tasks.iter().enumerate());
+        assert_eq!(
+            buckets[&today()],
+            [(0, DateKind::Deadline), (1, DateKind::Scheduled)]
+        );
+        assert_eq!(buckets[&day(2026, 12, 7)], [(2, DateKind::Written)]);
     }
 
     #[test]

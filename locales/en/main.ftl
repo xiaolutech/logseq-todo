@@ -71,6 +71,7 @@ status = Status
 priority = Priority
 scheduled = Scheduled
 deadline = Deadline
+written = Written here
 no-date = No date
 source = Logseq source
 open-in-logseq = Open in Logseq

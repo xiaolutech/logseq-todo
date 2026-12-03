@@ -71,6 +71,7 @@ status = 状态
 priority = 优先级
 scheduled = 计划日期
 deadline = 截止日期
+written = 写于日记
 no-date = 无日期
 source = LOGSEQ 来源
 open-in-logseq = 在 Logseq 中打开
