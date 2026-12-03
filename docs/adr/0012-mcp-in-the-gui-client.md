@@ -37,7 +37,16 @@ protocol errors, so the assistant can correct itself.
 
 ## Amendment (2026-12-03)
 
-`start_task`, `pause_task` and `complete_task` join the surface. The first two are the two
+`create_task`, `start_task`, `pause_task` and `complete_task` join the surface.
+
+`create_task` is the one that widens the app rather than the MCP: it creates a block, on a page, on
+a journal day, or under an existing task. It goes through `Graph::create_page`, `create_journal`
+and `append_block`, so the journal file name still comes from the graph's own format and the single
+writer stays the only writer. The block carries `id::`, `source:: agent` and an optional `op::`, so a
+retried call answers with the block it already made. This amends ADR-0003, which reserved task and
+subtask creation to Logseq.
+
+ The first two are the two
 directions of the app's single start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and
 `LATER`↔`NOW`; the third marks a task `DONE` through the same `Change::Complete` the `x` shortcut
 uses. Because that `Change` toggles, `complete_task` answers `changed: false` for a done task
