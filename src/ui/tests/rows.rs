@@ -7,6 +7,59 @@ use gpui::IntoElement as _;
 use super::*;
 
 #[gpui::test]
+fn returning_from_a_hidden_subtask_keeps_the_list_selection(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    use logseq_graph::domain::TaskMarker;
+
+    let (_graph, view, window) =
+        open_rooted_graph(cx, "- DOING Unrelated\n- DOING Parent\n  - DOING Child\n");
+    let toggle = window.debug_bounds("toggle-subtasks").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    let open = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"open-task".into())
+            .last()
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(open.center(), Modifiers::default());
+    window.run_until_parked();
+    let open = window.debug_bounds("open-task").unwrap();
+    window.simulate_click(open.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.tasks[app.task_index(&app.editor.as_ref().unwrap().task).unwrap()].title,
+            "Child"
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let selected = app.task_index(app.selected.as_ref().unwrap()).unwrap();
+        assert_eq!(app.tasks[selected].title, "Parent");
+        assert!(app.collapsed_tasks.contains(app.tasks[selected].id()));
+    });
+    window.simulate_keystrokes("x");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        for task in &app.tasks {
+            assert_eq!(
+                task.status,
+                if task.title == "Parent" {
+                    TaskMarker::Done
+                } else {
+                    TaskMarker::Doing
+                }
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn subtasks_collapse_without_opening_zoom_and_search_reveals_matches(
     cx: &mut gpui::TestAppContext,
 ) {

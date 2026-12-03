@@ -88,7 +88,8 @@ impl TodoApp {
             ViewAction::SelectTask(id) => {
                 if let Some(index) = self.task_index(&id) {
                     self.calendar_popup = None;
-                    if self.view != View::Calendar {
+                    // Nested Zoom navigation must not retarget the list's selection.
+                    if self.view != View::Calendar && self.editor.is_none() {
                         self.selected = Some(id);
                     }
                     self.show_editor(index, window, cx);
