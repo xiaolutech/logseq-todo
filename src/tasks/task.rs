@@ -118,6 +118,7 @@ pub struct OutlineEntry {
     pub(super) task: Option<TaskId>,
     pub(super) block_id: Option<String>,
     pub(super) version: String,
+    pub(super) multiline: bool,
     pub(super) fold: BlockFold,
 }
 
@@ -140,6 +141,10 @@ impl OutlineEntry {
 
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    pub fn is_multiline(&self) -> bool {
+        self.multiline
     }
 }
 

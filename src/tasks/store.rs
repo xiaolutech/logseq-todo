@@ -333,6 +333,7 @@ impl TaskStore {
                         task: identities.get(&block.preorder()).cloned(),
                         block_id: block_reference(block.durable_id(), block.ephemeral_id()),
                         version: bullet_version(block.text()),
+                        multiline: block_editable_text(block.text()).contains('\n'),
                     });
                 }
                 if positions.contains(&block.preorder()) {
@@ -610,6 +611,17 @@ pub struct AppendResult {
     pub version: String,
 }
 
+/// Full editable content and write version of a bullet addressed by durable id.
+#[derive(Clone, Debug)]
+pub struct BulletInfo {
+    pub block_id: String,
+    pub page: String,
+    pub text: String,
+    pub version: String,
+    pub is_task: bool,
+    pub multiline: bool,
+}
+
 /// One note bullet resolved from the id its block states.
 struct BulletTarget {
     page: String,
@@ -725,15 +737,37 @@ impl TaskStore {
             !text.contains(['\n', '\r']) && !text.trim().is_empty(),
             "Progress must be one nonempty line"
         );
-        let facts = editable_facts(text);
         ensure!(
-            facts.blocks().len() == 1
-                && facts.blocks()[0].task_marker().is_none()
-                && !facts.blocks()[0].editable_text().trim().is_empty(),
+            is_valid_note_line(text.trim()),
             "Progress must be a note, not a task or property"
         );
         let resolved = self.resolve_id(task_id);
         self.insert_under_task(&resolved, text, today)
+    }
+
+    /// Read one bullet's full editable text and content version by its durable id.
+    pub fn get_bullet(&mut self, block_id: &str) -> Result<BulletInfo> {
+        let raw = block_id.strip_prefix("id:").unwrap_or(block_id);
+        let id = BlockId::parse(raw).context(BulletEditError::NotFound)?;
+        let _ = self.graph.reads(Freshness::CheckNow).pages()?;
+        match self.graph.resolve_block_ref(&id)?.into_value() {
+            BlockRefResolution::Missing => Err(BulletEditError::NotFound.into()),
+            BlockRefResolution::Ambiguous { pages } => {
+                Err(BulletEditError::Ambiguous(pages).into())
+            }
+            BlockRefResolution::Found { page, block } => {
+                let text = block_editable_text(block.text());
+                let multiline = text.contains('\n');
+                Ok(BulletInfo {
+                    block_id: TaskId::durable(&id).to_string(),
+                    page,
+                    text,
+                    version: bullet_version(block.text()),
+                    is_task: is_indexed_task(block.text()),
+                    multiline,
+                })
+            }
+        }
     }
 
     /// Resolve the bullet a note tool addresses, refusing dead ids and tasks.
@@ -780,7 +814,7 @@ impl TaskStore {
         &mut self,
         target: &BulletTarget,
         expected_version: &str,
-    ) -> Result<(RootedSnapshot, Vec<u32>)> {
+    ) -> Result<(RootedSnapshot, Vec<u32>, String)> {
         let current = self
             .graph
             .reads(Freshness::LastScan)
@@ -803,7 +837,7 @@ impl TaskStore {
         let path = snapshot.root().child_path().to_vec();
         // The page's root block has no child path; unwrapping it would rewrite the page itself.
         ensure!(!path.is_empty(), BulletEditError::Stale);
-        Ok((snapshot, path))
+        Ok((snapshot, path, current.text().to_owned()))
     }
 
     /// Replace the text of an existing note bullet, keeping its properties and children.
@@ -818,10 +852,16 @@ impl TaskStore {
         let text = text.trim();
         ensure!(is_valid_note_line(text), BulletEditError::InvalidText);
         let target = self.bullet_target(block_id)?;
-        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
+        let (snapshot, path, current_text) = self.bullet_snapshot(&target, expected_version)?;
+        // A note that spans lines has one version for the whole block but only its first line as
+        // editable text, so an edit would drop the rest without saying so. Refuse it instead.
+        ensure!(
+            !block_editable_text(&current_text).contains('\n'),
+            BulletEditError::Multiline
+        );
         // An edit keeps the block where it is, so its preorder is the address that survives the
-        // write. A durable selector would survive too; an ephemeral one does not, because replacing
-        // the page's bytes mints new ones for the whole page.
+        // write. A durable selector would survive too; an ephemeral one does not, because the edit
+        // changes the block's own text.
         let preorder = snapshot.root().preorder();
         let page = snapshot.page().to_owned();
         self.graph.commit_page(&PageCommit::new(
@@ -854,7 +894,7 @@ impl TaskStore {
     /// Returns the name of the page that was modified.
     pub fn delete_bullet(&mut self, block_id: &str, expected_version: &str) -> Result<String> {
         let target = self.bullet_target(block_id)?;
-        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
+        let (snapshot, path, _) = self.bullet_snapshot(&target, expected_version)?;
         self.graph.commit_page(&PageCommit::new(
             snapshot.page(),
             snapshot.version().clone(),
@@ -1051,6 +1091,15 @@ impl TaskStore {
             version: bullet_version(block.text()),
         })
     }
+}
+
+/// The editable text of a raw block (without Logseq property lines).
+fn block_editable_text(text: &str) -> String {
+    editable_facts(text)
+        .blocks()
+        .first()
+        .map(|block| block.editable_text())
+        .unwrap_or_default()
 }
 
 /// Whether `logseq-graph` indexes this raw block text as a task.
