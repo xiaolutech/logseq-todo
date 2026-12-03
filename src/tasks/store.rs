@@ -730,7 +730,6 @@ impl TaskStore {
         &mut self,
         task_id: &str,
         text: &str,
-        op_id: Option<&str>,
         today: NaiveDate,
     ) -> Result<AppendResult> {
         ensure!(
@@ -744,13 +743,8 @@ impl TaskStore {
                 && !facts.blocks()[0].editable_text().trim().is_empty(),
             "Progress must be a note, not a task or property"
         );
-        let op_id = op_id.map(str::trim);
-        ensure!(
-            op_id.is_none_or(|op| !op.is_empty() && !op.contains(['\n', '\r'])),
-            "Operation key must be one nonempty line"
-        );
         let resolved = self.resolve_id(task_id);
-        self.insert_under_task(&resolved, text, op_id, today, false)
+        self.insert_under_task(&resolved, text, today)
     }
 
     /// Resolve the bullet a note tool addresses, refusing dead ids and tasks.
@@ -855,15 +849,13 @@ impl TaskStore {
     /// Create one task on a page, on a journal day, or under an existing task.
     ///
     /// The page is created when the graph has no such page yet, and a journal day gets the graph's
-    /// own journal file name rather than a guessed one. The new block always carries `id::` and
-    /// `source:: agent`, plus `op::` when the caller supplies a key, so a retried call can be
-    /// recognised instead of duplicated.
+    /// own journal file name rather than a guessed one. The new block carries `id::` and nothing
+    /// else: the graph holds the task, not a record of who wrote it.
     pub fn create_task(
         &mut self,
         parent: NewTaskParent<'_>,
         title: &str,
         marker: TaskMarker,
-        op_id: Option<&str>,
         today: NaiveDate,
     ) -> Result<CreateResult> {
         let title = title.trim();
@@ -879,14 +871,9 @@ impl TaskStore {
                 && !facts.blocks()[0].editable_text().trim().is_empty(),
             "The title must not begin with a task marker"
         );
-        let op_id = op_id.map(str::trim);
-        ensure!(
-            op_id.is_none_or(|op| !op.is_empty() && !op.contains(['\n', '\r'])),
-            "Operation key must be one nonempty line"
-        );
         if let NewTaskParent::Task(id) = parent {
             let resolved = self.resolve_id(id);
-            let insert = self.insert_under_task(&resolved, &text, op_id, today, true)?;
+            let insert = self.insert_under_task(&resolved, &text, today)?;
             let page = self
                 .list(today, false)
                 .unwrap_or_default()
@@ -904,15 +891,6 @@ impl TaskStore {
             NewTaskParent::Journal(date) => self.ensure_page(None, Some(date))?,
             NewTaskParent::Task(_) => unreachable!("handled above"),
         };
-        if let Some(op) = op_id
-            && let Some(id) = self.page_block_with_op(&page, op)?
-        {
-            return Ok(CreateResult {
-                id,
-                page,
-                parent_id: None,
-            });
-        }
         self.graph.append_block(&page, &text)?;
         // The block exists from here on. A later failure must not read as "nothing happened", or a
         // retry adds the task a second time.
@@ -929,13 +907,6 @@ impl TaskStore {
                 .find(|block| block.parent_preorder().is_none())
                 .context("The new task is not on its page after the write")?;
             let ensured = store.graph.ensure_block_id(last.selector())?.into_value();
-            let durable = ensured.block.selector().clone();
-            store
-                .graph
-                .upsert_block_property(&durable, "source", "agent")?;
-            if let Some(op) = op_id {
-                store.graph.upsert_block_property(&durable, "op", op)?;
-            }
             Ok(TaskId::durable(&ensured.id).to_string())
         };
         match finish(self) {
@@ -1019,49 +990,12 @@ impl TaskStore {
         Ok(id)
     }
 
-    /// The block on `page` that already carries `op:: op`, if the caller retried a create.
-    fn page_block_with_op(&mut self, page: &str, op: &str) -> Result<Option<String>> {
-        let blocks = self
-            .graph
-            .reads(Freshness::LastScan)
-            .page_blocks(page)?
-            .into_value()
-            .unwrap_or_default();
-        let marker = format!("op:: {op}");
-        for block in &blocks {
-            // A progress note can carry the same key; only a task the caller asked for counts.
-            if block.parent_preorder().is_some()
-                || !is_task_content(block.text())
-                || !block.text().lines().any(|line| line.trim() == marker)
-            {
-                continue;
-            }
-            let id = match block.durable_id() {
-                Some(id) => id.clone(),
-                None => {
-                    self.graph
-                        .ensure_block_id(block.selector())?
-                        .into_value()
-                        .id
-                }
-            };
-            return Ok(Some(TaskId::durable(&id).to_string()));
-        }
-        Ok(None)
-    }
-
     /// Append one child block under a task.
-    ///
-    /// `only_tasks` decides what an `op::` match is allowed to be: a task created here, or a note
-    /// appended by the progress tool. Without it, a note with the same key would answer a request
-    /// to create a task and no task would be written.
     fn insert_under_task(
         &mut self,
         task_id: &str,
         text: &str,
-        op_id: Option<&str>,
         today: NaiveDate,
-        only_tasks: bool,
     ) -> Result<AppendResult> {
         let tasks = self.list(today, false)?;
         let task = tasks
@@ -1080,67 +1014,15 @@ impl TaskStore {
                 (ensured.block.selector().clone(), parent_id)
             }
         };
-        if let Some(op) = op_id {
-            let snapshot = self
-                .graph
-                .block_snapshot(&selector)?
-                .into_value()
-                .context("Task block is missing")?;
-            let parent = snapshot.root().preorder();
-            let blocks = self
-                .graph
-                .reads(Freshness::LastScan)
-                .page_blocks(task.page())?
-                .into_value()
-                .unwrap_or_default();
-            for block in blocks
-                .iter()
-                .filter(|block| block.parent_preorder() == Some(parent))
-            {
-                if is_task_content(block.text()) != only_tasks {
-                    continue;
-                }
-                let marker = format!("op:: {op}");
-                if block.text().lines().any(|line| line.trim() == marker) {
-                    let (id, text) = match block.durable_id() {
-                        Some(id) => (id.clone(), block.text().to_owned()),
-                        None => {
-                            let ensured =
-                                self.graph.ensure_block_id(block.selector())?.into_value();
-                            (ensured.id, ensured.block.text().to_owned())
-                        }
-                    };
-                    return Ok(AppendResult {
-                        id: TaskId::durable(&id).to_string(),
-                        parent_id,
-                        version: bullet_version(&text),
-                    });
-                }
-            }
-        }
         let inserted = self
             .graph
             .insert_block(MoveTarget::LastChildOf(selector), text)?
             .into_value();
         let ensured = self.graph.ensure_block_id(&inserted)?.into_value();
-        // The insert's ephemeral selector names bytes from before `id::` was added; the durable
-        // selector from the identity write names the block after it.
-        let durable = ensured.block.selector().clone();
-        self.graph
-            .upsert_block_property(&durable, "source", "agent")?;
-        if let Some(op) = op_id {
-            self.graph.upsert_block_property(&durable, "op", op)?;
-        }
-        let stored = self
-            .graph
-            .reads(Freshness::LastScan)
-            .block(&durable)?
-            .into_value()
-            .context("Appended block is missing")?;
         Ok(AppendResult {
             id: TaskId::durable(&ensured.id).to_string(),
             parent_id,
-            version: bullet_version(stored.text()),
+            version: bullet_version(ensured.block.text()),
         })
     }
 }
@@ -1167,22 +1049,6 @@ fn is_valid_note_line(text: &str) -> bool {
         && !plain.blocks()[0].editable_text().trim().is_empty()
         && with_id.blocks().len() == 1
         && with_id.blocks()[0].task_marker().is_none()
-}
-
-/// Whether a stored block is a task, judged on its content alone.
-///
-/// The `id::`, `source::` and `op::` lines the app adds after a write are not content: read with
-/// them, a marker-only note such as `DONE` would look like a task.
-fn is_task_content(text: &str) -> bool {
-    let facts = editable_facts(text);
-    let Some(block) = facts.blocks().first() else {
-        return false;
-    };
-    let content = block.editable_text();
-    editable_facts(&content)
-        .blocks()
-        .first()
-        .is_some_and(|block| block.task_marker().is_some())
 }
 
 #[cfg(test)]

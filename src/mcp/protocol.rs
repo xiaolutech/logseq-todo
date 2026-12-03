@@ -160,8 +160,7 @@ fn tool_definitions() -> Value {
                 "description": "Append one stage-completion bullet under an existing task.",
                 "inputSchema": { "type": "object", "properties": {
                     "task_id": { "type": "string" },
-                    "text": { "type": "string", "description": "One line of progress." },
-                    "op_id": { "type": "string", "description": "Optional idempotency key; without it every call appends a new bullet." }
+                    "text": { "type": "string", "description": "One line of progress." }
                 }, "required": ["task_id", "text"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             },
@@ -207,10 +206,9 @@ fn tool_definitions() -> Value {
                     "title": { "type": "string", "description": "One line, without a task marker." },
                     "page": { "type": "string", "description": "Page name, or an ISO journal date such as 2026-12-03." },
                     "parent_task_id": { "type": "string", "description": "Nest under this task instead of naming a page." },
-                    "status": { "type": "string", "description": "TODO (default), DOING, LATER, NOW or WAITING." },
-                    "op_id": { "type": "string", "description": "Optional idempotency key." }
+                    "status": { "type": "string", "description": "TODO (default), DOING, LATER, NOW or WAITING." }
                 }, "required": ["title"] },
-                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             },
             {
                 "name": "complete_task",
@@ -263,20 +261,31 @@ mod tests {
     }
 
     #[test]
-    fn append_progress_does_not_promise_idempotence_without_op_id() {
+    fn the_writes_take_no_idempotency_key() {
         let tools = direct_result(RequestKind::ListTools);
-        let append = tools["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|tool| tool["name"] == "append_progress")
-            .unwrap();
-        assert_eq!(append["annotations"]["idempotentHint"], false);
-        assert!(
-            !append["inputSchema"]["required"]
+        for name in ["append_progress", "create_task"] {
+            let tool = tools["tools"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("op_id"))
-        );
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap();
+            assert!(
+                !tool["inputSchema"]["properties"]
+                    .as_object()
+                    .unwrap()
+                    .contains_key("op_id"),
+                "{name} must not take an op_id"
+            );
+        }
+        for name in ["append_progress", "create_task"] {
+            let tool = tools["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap();
+            assert_eq!(tool["annotations"]["idempotentHint"], false, "{name}");
+        }
     }
 }

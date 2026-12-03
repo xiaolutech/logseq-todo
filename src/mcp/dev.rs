@@ -136,7 +136,7 @@ mod tests {
         let created = call(
             &mut store,
             "create_task",
-            json!({ "title": "Headless", "page": "Studio", "op_id": "headless" }),
+            json!({ "title": "Headless", "page": "Studio" }),
         );
 
         assert_eq!(created["isError"], false, "{created}");

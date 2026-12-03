@@ -20,8 +20,7 @@ Every MCP request becomes a `Command::Mcp` on the single queue from ADR-0005, so
 writer and the assistant never edits Markdown directly. The tool surface is deliberately narrow:
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context` and
 `append_progress`. Reads come from the app's loaded task model and the embedded library's fact
-reads; the only write appends one child bullet under an existing task, with `id::`, `source:: agent`
-and an optional `op::` idempotency key.
+reads; the only write appends one child bullet under an existing task, with `id::` and nothing else.
 
 Keywords are `string[]` with AND matching. Richer keyword syntax, page-property matching,
 link-heavy context and `create_task` are deferred until a test shows they are needed; enrichment
@@ -42,9 +41,8 @@ protocol errors, so the assistant can correct itself.
 `create_task` is the one that widens the app rather than the MCP: it creates a block, on a page, on
 a journal day, or under an existing task. It goes through `Graph::create_page`, `create_journal`
 and `append_block`, so the journal file name still comes from the graph's own format and the single
-writer stays the only writer. The block carries `id::`, `source:: agent` and an optional `op::`, so a
-retried call answers with the block it already made. This amends ADR-0003, which reserved task and
-subtask creation to Logseq.
+writer stays the only writer. The block carries `id::` and nothing else. This amends ADR-0003, which
+reserved task and subtask creation to Logseq.
 
  The first two are the two
 directions of the app's single start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and
@@ -75,3 +73,19 @@ overwriting.
 
 This narrows the sentence above that text replacement stays outside the surface: it now applies to
 task text only. Moving blocks, changing dates, priority and arbitrary properties remain outside.
+
+## Amendment (2026-12-03, no bookkeeping in the graph)
+
+The provenance and idempotency properties are withdrawn: `append_progress` and `create_task` write
+`id::` and nothing else, and neither tool takes an `op_id`.
+
+The graph is the user's notes. `source:: agent` put a claim about the writer into every block an
+agent created, unconditionally and with no setting to turn it off, and `source::` already means a
+source URL elsewhere in the user's graph. `op::` stored a retry key the app itself never needed to
+keep: it protects one retried call, then stays in the file forever, visible in every outline and
+context read.
+
+The cost is that a retried call is no longer idempotent: a second `append_progress` writes a second
+note, and a second `create_task` creates a second task. Both are the caller's text under the
+caller's control, and an agent that lost an answer can read the page before writing again. Nothing
+the app does behind the user's back is worth a property the user did not write.
