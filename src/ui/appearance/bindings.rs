@@ -1,11 +1,8 @@
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::Arc,
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 use logseq_todo::{
-    presentation::{TaskHierarchy, calendar_buckets, task_hierarchy},
+    presentation::{TaskHierarchy, calendar_buckets, task_hierarchy, task_lookup},
     tasks::{Task, TaskId, View},
 };
 
@@ -245,7 +242,7 @@ impl TodoApp {
 }
 
 fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
-    let tasks: HashMap<_, _> = tasks.iter().map(|task| (task.id(), task)).collect();
+    let tasks = task_lookup(tasks);
     let mut pending = task
         .outline()
         .iter()
