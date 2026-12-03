@@ -202,6 +202,96 @@ fn mcp_append_rebinds_shifted_drafts_and_queued_edits_without_aliasing(
 }
 
 #[gpui::test]
+fn mcp_delete_bullet_preserves_completion_history_for_shifted_identical_tasks(
+    cx: &mut gpui::TestAppContext,
+) {
+    use logseq_graph::domain::TaskMarker;
+    use serde_json::json;
+
+    let (graph, view, window) = open_graph(
+        cx,
+        "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n  - Note to remove\n    id:: 22222222-2222-4222-8222-222222222222\n- DOING Same\n- DOING Same\n",
+    );
+    let activity_log = graph.path().join("activity.tsv");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.activity = Activity::at(activity_log.clone()).unwrap();
+            let first = app
+                .tasks
+                .iter()
+                .position(|task| task.title == "Same")
+                .unwrap();
+            app.update_graph(Some((first, Change::Status(TaskMarker::Done))), cx);
+        });
+    });
+    window.run_until_parked();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let second = app
+                .tasks
+                .iter()
+                .rposition(|task| task.title == "Same")
+                .unwrap();
+            app.update_graph(Some((second, Change::Status(TaskMarker::Done))), cx);
+        });
+    });
+    window.run_until_parked();
+
+    let (first_time, second_time) = window.update(|_, cx| {
+        let app = view.read(cx);
+        let mut same: Vec<_> = app
+            .tasks
+            .iter()
+            .filter(|task| task.title == "Same")
+            .collect();
+        same.sort_by_key(|task| task.block_position());
+        let first = app.activity.time(same[0]).unwrap();
+        let second = app.activity.time(same[1]).unwrap();
+        assert_ne!(first, second);
+        (first, second)
+    });
+
+    let context = call_mcp(
+        &view,
+        window,
+        "get_task_context",
+        json!({"task_id": "id:11111111-1111-4111-8111-111111111111"}),
+    );
+    let version = context["structuredContent"]["outline"][0]["version"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let deleted = call_mcp(
+        &view,
+        window,
+        "delete_bullet",
+        json!({
+            "block_id": "id:22222222-2222-4222-8222-222222222222",
+            "version": version,
+        }),
+    );
+    assert_eq!(deleted["isError"], json!(false), "{deleted}");
+
+    let reloaded = Activity::at(activity_log).unwrap();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let mut same: Vec<_> = app
+            .tasks
+            .iter()
+            .filter(|task| task.title == "Same")
+            .collect();
+        same.sort_by_key(|task| task.block_position());
+        assert_eq!(same.len(), 2);
+        assert_eq!(app.activity.time(same[0]), Some(first_time));
+        assert_eq!(app.activity.time(same[1]), Some(second_time));
+        assert_eq!(reloaded.time(same[0]), Some(first_time));
+        assert_eq!(reloaded.time(same[1]), Some(second_time));
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
+#[gpui::test]
 fn folding_dismisses_status_undo_when_its_page_version_changes(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 

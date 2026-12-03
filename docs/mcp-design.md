@@ -207,7 +207,8 @@ Output: fields from `list_current_tasks`, plus:
 
 - `ancestors` — parent titles from `Task::ancestors()`;
 - `outline` — the source-ordered child blocks from `Task::outline()`, each with its text, nesting
-  level and, for nested tasks, its `task_id` and status;
+  level, its `block_id` and `version` token when the block carries a durable `id::`, and, for
+  nested tasks, its `task_id` and status;
 - `tags` from `Task::tags()`;
 - when `include_references` is true: `[[page]]` refs and `((uuid))` block refs from the task text
   and its outline bullets via `content_links()`, each block ref resolved with
@@ -261,27 +262,32 @@ bullets; there is deliberately no `set_status`, `set_property`, `set_title` or `
 
 ### `edit_bullet` / `delete_bullet` — write (existing bullet)
 
-Input: `block_id` (required), plus `text` (required, one line) for `edit_bullet`.
+Input: `block_id` (required) and `version` (required), plus `text` (required, one line) for
+`edit_bullet`.
 
-`block_id` is the `id:` a bullet states — the id `append_progress` or `create_task` returned, or any
-other durable id. The `id:` prefix is optional. It is resolved against a forced scan
-(`Freshness::CheckNow`), so a stale id cannot address whatever moved into its place: a missing id
-answers `not_found`, an id stated on several pages answers `ambiguous`, and a bullet whose text
-opens with a task marker answers `wrong_target` because task text belongs to the task tools.
+`block_id` is the `id:` a bullet states — the id `append_progress`, `get_task_context`, or
+`create_task` returned, or any other durable id. The `id:` prefix is optional. `version` is the
+content token returned alongside the bullet by `get_task_context`, `append_progress`, or a
+previous `edit_bullet`. The id is resolved against a forced scan (`Freshness::CheckNow`), so a
+stale id cannot address whatever moved into its place: a missing id answers `not_found`, an id
+stated on several pages answers `ambiguous`, and a bullet that the graph indexes as a task answers
+`wrong_target` because task text belongs to the task tools.
 
 `edit_bullet` replaces the block's editable text only, through `PageCommit` and
 `PageOperation::EditText` — the same call `edit_title` makes for a task. Property lines (`id::`,
-`source::`, `op::`) and children are untouched. The new text must parse as one plain-text block; a
-task marker or a property line in it answers `invalid_arguments`.
+`source::`, `op::`) and children are untouched. The new text must parse as one plain-text block
+that still is not indexed as a task once `id::` is preserved below it; a task marker or a property
+line in it answers `invalid_arguments`.
 
 `delete_bullet` commits `PageOperation::UnwrapBlock`: the block goes and its children move up into
 its place, the same shape as Logseq's own delete. Neither tool moves a block, edits a task, or
 writes a property.
 
-Both read the page version and the block's own bytes before committing, and answer `stale` on a
-mismatch instead of overwriting, so a concurrent Logseq edit is reported rather than lost. The task
-marker is re-checked on the bytes being committed, so a bullet that became a task between the two
-reads is refused.
+Both compare the caller's `version` token against the fresh snapshot's raw block bytes and commit
+against the snapshot's page version, answering `stale` on a mismatch instead of overwriting, so
+changes made in Logseq after the caller last read the note — as well as concurrent writes during
+the commit — are reported rather than lost. The task marker is re-checked on the bytes being
+committed, so a bullet that became a task between the two reads is refused.
 
 ### `create_task` — write (new block)
 
@@ -331,8 +337,8 @@ blindly in that case — the next call would complete the following occurrence.
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
 all `readOnlyHint: true`. `append_progress`:
 `destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. `edit_bullet`:
-`destructiveHint: false`, `idempotentHint: true`. `delete_bullet`: `destructiveHint: true`,
-`idempotentHint: true`. `start_task`, `pause_task`, `complete_task`: `readOnlyHint: false`,
+`destructiveHint: false`, `idempotentHint: false`. `delete_bullet`: `destructiveHint: true`,
+`idempotentHint: false`. `start_task`, `pause_task`, `complete_task`: `readOnlyHint: false`,
 `destructiveHint: false`, `idempotentHint: true`;
 `create_task` is the same but `idempotentHint: true` only with `op_id`. Tool failures
 are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
