@@ -11,7 +11,7 @@ Task lists need a compact overview, while a single-task page is a focused view o
 
 Task lists initially reveal only one child-bullet level. Further expansion and collapse belong to the current list view, ignore the graph's fold state, and never write to Logseq.
 
-Folding on a single-task page belongs to the graph. Both task blocks and ordinary bullet blocks read and write Logseq's `collapsed::` state, which survives refresh and reopening. Folding an ancestor hides descendants without changing their own fold states.
+Folding on a single-task page belongs to the graph. Both task blocks and ordinary bullet blocks use Logseq's persisted fold state: collapsing writes `collapsed:: true`, and expanding removes the property. The state survives refresh and reopening. Folding an ancestor hides descendants without changing their own fold states.
 
 The task store uses logseq-graph's fold operations through the serialized command queue. Presentation components emit fold intents; they do not parse or write graph properties. Conflicting writes are reported without overwriting external edits.
 

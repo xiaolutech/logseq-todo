@@ -35,21 +35,51 @@ fn folding_a_multiline_task_keeps_its_title_editable() {
         "- DOING Parent\n  DEADLINE: <2026-12-01 Tue>\n  - Note\n",
     )
     .unwrap();
-    for collapsed in [true, false] {
+    for (collapsed, title, expected) in [
+        (
+            true,
+            "Folded",
+            "- DOING Folded\n  DEADLINE: <2026-12-01 Tue>\n  collapsed:: true\n  - Note\n",
+        ),
+        (
+            false,
+            "Unfolded",
+            "- DOING Unfolded\n  DEADLINE: <2026-12-01 Tue>\n  - Note\n",
+        ),
+    ] {
         let tasks = store.list(date(1), true).unwrap();
         let parent = &tasks[0];
         store
             .edit(parent, Change::FoldBlock(parent.fold().clone(), collapsed))
             .unwrap();
         let tasks = store.list(date(1), false).unwrap();
-        store
-            .edit(&tasks[0], Change::Title(format!("Parent {collapsed}")))
-            .unwrap();
+        store.edit(&tasks[0], Change::Title(title.into())).unwrap();
         let tasks = store.list(date(1), false).unwrap();
-        assert_eq!(tasks[0].title, format!("Parent {collapsed}"));
+        assert_eq!(tasks[0].title, title);
         assert_eq!(tasks[0].date(PlanningKind::Deadline), Some(date(1)));
         assert_eq!(tasks[0].fold().collapsed(), collapsed);
-        assert!(fs::read_to_string(&file).unwrap().ends_with("  - Note\n"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+    }
+}
+
+#[test]
+fn expanding_cleans_legacy_fold_properties_without_adding_one_on_repeat() {
+    let (_tmp, mut store, file) = fixture();
+    let expected = "- DOING Parent\n  - Note\n";
+    for source in [
+        expected,
+        "- DOING Parent\n  collapsed:: false\n  - Note\n",
+        "- DOING Parent\n  collapsed:: true\n  - Note\n",
+    ] {
+        fs::write(&file, source).unwrap();
+        for _ in 0..2 {
+            let tasks = store.list(date(1), true).unwrap();
+            store
+                .edit(&tasks[0], Change::FoldBlock(tasks[0].fold().clone(), false))
+                .unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+            assert!(!store.list(date(1), false).unwrap()[0].fold().collapsed());
+        }
     }
 }
 
@@ -90,10 +120,9 @@ fn folds_plain_bullets_and_tasks_through_logseq_graph_and_reloads_them() {
     let tasks = store.list(date(1), false).unwrap();
     let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
     assert!(!parent.fold().collapsed());
-    assert!(
-        fs::read_to_string(&file)
-            .unwrap()
-            .starts_with("- DOING Parent\n  collapsed:: false\n")
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        source.replace("  - Notes\n", "  - Notes\n    collapsed:: true\n")
     );
     // A stale ephemeral fold target must never land on a newly inserted neighbour.
     let external = format!(
