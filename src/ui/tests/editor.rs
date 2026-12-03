@@ -1,6 +1,35 @@
 //! The editor: staying bound to its task and keeping an unsaved draft across a refresh.
 
 use super::*;
+
+#[gpui::test]
+fn blank_outline_branches_keep_their_own_fold_controls(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let source = "- DOING Parent\n  - Previous note\n  -\n    - Child note\n  - Last note\n";
+    let (graph, view, window) = open_rooted_graph(cx, source);
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let toggle = window.debug_bounds("toggle-outline").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let parent = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Parent")
+            .unwrap();
+        assert_eq!(parent.outline()[1].bullet().text(), "");
+        assert!(!parent.outline()[0].fold().collapsed());
+        assert!(parent.outline()[1].fold().collapsed());
+    });
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace("  -\n", "  -\n   collapsed:: true\n")
+    );
+}
 use gpui::Modifiers;
 
 #[gpui::test]

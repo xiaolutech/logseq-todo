@@ -324,13 +324,11 @@ impl TaskStore {
                     }
                 }
                 stack.truncate(depth as usize);
-                if let Some(task) = open.last_mut()
-                    && let Some(text) = preview_text(block.text())
-                {
+                if let Some(task) = open.last_mut() {
                     task.outline.push(OutlineEntry {
                         fold: BlockFold::new(block.selector().clone(), folds[&block.preorder()]),
                         bullet: ChildBullet {
-                            text,
+                            text: preview_text(block.text()).unwrap_or_default(),
                             level: depth - task.depth,
                         },
                         task: identities.get(&block.preorder()).cloned(),
