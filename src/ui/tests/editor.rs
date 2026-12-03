@@ -3,6 +3,59 @@
 use super::*;
 
 #[gpui::test]
+fn zoom_replaces_the_list_and_escape_saves_before_returning(cx: &mut gpui::TestAppContext) {
+    let (graph, view, window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - Note before\n  - TODO Child\n    - Nested note\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let zoom = window
+        .debug_bounds("task-zoom")
+        .expect("full-width zoom is painted");
+    let width = window.update(|window, _| window.viewport_size().width);
+    assert!(zoom.size.width > width - px(260.), "{zoom:?}");
+    assert!(window.debug_bounds("task-outline").is_some());
+    window.update(|window, cx| {
+        let input = view.read(cx).editor.as_ref().unwrap().input.clone();
+        input.update(cx, |input, cx| {
+            input.set_value("Renamed parent", window, cx)
+        });
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
+    assert!(window.debug_bounds("task-zoom").is_none());
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("DOING Renamed parent"), "{page}");
+    assert!(page.contains("    - Nested note"), "{page}");
+}
+
+#[gpui::test]
+fn switching_views_from_zoom_saves_the_draft(cx: &mut gpui::TestAppContext) {
+    let (graph, view, window) = open_rooted_graph(cx, "- DOING Parent\n");
+    window.simulate_keystrokes("j e");
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.editor.as_ref().unwrap().input.update(cx, |input, cx| {
+                input.set_value("Saved before switching", window, cx)
+            });
+            app.switch_view(View::Anytime, window, cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).view, View::Anytime);
+        assert!(view.read(cx).editor.is_none());
+    });
+    assert!(
+        std::fs::read_to_string(page_path(&graph))
+            .unwrap()
+            .contains("Saved before switching")
+    );
+}
+
+#[gpui::test]
 fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppContext) {
     use super::super::components::task::{TaskAction, TaskRowEvent, task_menu_item};
     use gpui_component::menu::PopupMenuItem;

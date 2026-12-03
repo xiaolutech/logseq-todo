@@ -4,12 +4,61 @@
 //! statuses are terminal. They are policy over the task model, not rendering: nothing here needs a
 //! GPUI window, so the rules can be verified with plain unit tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
 use logseq_graph::domain::TaskMarker;
 
 use crate::tasks::{DateKind, Task, View};
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub struct TaskHierarchy {
+    pub depth: usize,
+    pub progress: Option<(usize, usize)>,
+}
+
+/// Resolve visible task ancestry and direct-child progress once per list, not per row.
+pub fn task_hierarchy(tasks: &[Task], visible: &[usize]) -> HashMap<usize, TaskHierarchy> {
+    let identities: HashMap<_, _> = tasks.iter().map(|task| (task.id(), task)).collect();
+    let visible_ids: HashSet<_> = visible.iter().map(|&index| tasks[index].id()).collect();
+    let parents: HashMap<_, _> = tasks
+        .iter()
+        .flat_map(|task| {
+            task.outline()
+                .iter()
+                .filter_map(move |entry| entry.task().map(|id| (id, task.id())))
+        })
+        .collect();
+    visible
+        .iter()
+        .map(|&index| {
+            let task = &tasks[index];
+            let mut depth = 0;
+            let mut parent = parents.get(task.id()).copied();
+            while let Some(id) = parent {
+                depth += usize::from(visible_ids.contains(id));
+                parent = parents.get(id).copied();
+            }
+            let (done, total) = task
+                .outline()
+                .iter()
+                .filter_map(|entry| identities.get(entry.task()?))
+                .fold((0, 0), |(done, total), child| {
+                    (
+                        done + usize::from(child.status == TaskMarker::Done),
+                        total + 1,
+                    )
+                });
+            (
+                index,
+                TaskHierarchy {
+                    depth,
+                    progress: (total > 0).then_some((done, total)),
+                },
+            )
+        })
+        .collect()
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum CalendarMode {
@@ -226,6 +275,31 @@ mod tests {
             .earliest()
             .unwrap()
             .timestamp_micros()
+    }
+
+    #[test]
+    fn hierarchy_keeps_filtered_children_at_root_and_counts_direct_progress() {
+        let (_tmp, tasks) = load(concat!(
+            "- TODO Parent\n",
+            "  - Note\n",
+            "    - TODO Child\n",
+            "      - DONE Grandchild\n",
+            "  - DONE Sibling\n",
+            "  - CANCELED Dropped\n",
+        ));
+        let indices: HashMap<_, _> = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, task)| (task.title.as_str(), i))
+            .collect();
+        let all = task_hierarchy(&tasks, &(0..tasks.len()).collect::<Vec<_>>());
+        assert_eq!(all[&indices["Parent"]].progress, Some((1, 3)));
+        assert_eq!(all[&indices["Child"]].progress, Some((1, 1)));
+        assert_eq!(all[&indices["Grandchild"]].depth, 2);
+        let filtered = task_hierarchy(&tasks, &[indices["Child"], indices["Grandchild"]]);
+        assert_eq!(filtered[&indices["Child"]].depth, 0);
+        assert_eq!(filtered[&indices["Grandchild"]].depth, 1);
+        assert_eq!(filtered[&indices["Grandchild"]].progress, None);
     }
 
     #[test]

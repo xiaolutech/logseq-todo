@@ -1,8 +1,8 @@
 use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 use logseq_graph::domain::TaskMarker;
-use logseq_todo::tasks::Task;
+use logseq_todo::tasks::{Task, TaskId};
 
-use super::details::TaskDetailsEvent;
+use super::TaskAction;
 use super::marker::{StatusCircle, StatusPill};
 use super::title::rich_text;
 use crate::ui::events::EventHandler;
@@ -20,7 +20,8 @@ pub(super) struct TaskOutline {
     pub rows: Vec<OutlineRow>,
     pub busy: bool,
     pub palette: Palette,
-    pub on_event: EventHandler<TaskDetailsEvent>,
+    pub on_select: EventHandler<TaskId>,
+    pub on_change: EventHandler<(TaskId, TaskAction)>,
 }
 
 impl RenderOnce for TaskOutline {
@@ -47,9 +48,7 @@ impl RenderOnce for TaskOutline {
                     });
                 if let Some(task) = row.task {
                     let id = task.id().clone();
-                    let on_change = self
-                        .on_event
-                        .map(move |action| TaskDetailsEvent::EditSubtask(id.clone(), action));
+                    let on_change = self.on_change.map(move |action| (id.clone(), action));
                     line = line
                         .child(StatusCircle {
                             status: task.status,
@@ -74,10 +73,7 @@ impl RenderOnce for TaskOutline {
                                 .cursor_pointer()
                                 .when(!task.is_active(), |el| el.text_color(rgb(p.muted)))
                                 .when(task.status == TaskMarker::Done, |el| el.line_through())
-                                .on_click(
-                                    self.on_event
-                                        .listener(TaskDetailsEvent::Select(task.id().clone())),
-                                )
+                                .on_click(self.on_select.listener(task.id().clone()))
                                 .child(rich_text(task.title.clone(), p)),
                         );
                 } else {
