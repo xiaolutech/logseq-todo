@@ -3,6 +3,7 @@ name = "logseq-todo"
 version = "0.4.0"
 edition = "2024"
 publish = false
+default-run = "logseq-todo"
 
 [dependencies]
 anyhow = "1.0.104"

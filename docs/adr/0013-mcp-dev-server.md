@@ -18,7 +18,9 @@ settings, binds the same port with the same token, and writes the same endpoint 
 configuration changes. Requests are answered by `mcp::execute` directly against a store the process
 owns, listing fresh before every call because nothing is watching the graph.
 
-It refuses to start while the app is serving: one index, one graph, one writer. It is not in a
+It and the app never run together: one index, one graph, one writer. App processes hold a lock
+file shared and the dev server holds it exclusively, for the life of each process, so whichever
+starts second refuses. It is not in a
 release bundle — `script/bundle-*` ships the app only.
 
 ## Consequences

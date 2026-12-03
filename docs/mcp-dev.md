@@ -30,9 +30,11 @@ and then serves until the process is stopped.
 
 ## Quit the app first
 
-One index, one graph, one writer. `mcp-dev` refuses to start when the configured port is taken, or
-when the endpoint the app left behind still answers, because a second process would fight the app's
-cache and its scans. For the same reason it is not in a release bundle: `script/bundle-*` ships
+One index, one graph, one writer. Every app process holds `mcp.lock` in the config directory shared
+and `mcp-dev` holds it exclusively, each until the process ends, so neither starts while the other
+runs: a second process would fight the first one's cache and its scans, and would republish the
+endpoint under a client still connected to the first. `mcp-dev` also refuses when the configured
+port is taken, or when the endpoint an older app left behind still answers. For the same reason it is not in a release bundle: `script/bundle-*` ships
 `logseq-todo` only.
 
 ## What it does not cover

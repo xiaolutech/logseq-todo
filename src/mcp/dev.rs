@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use chrono::Local;
 
+use super::tools::tool_error;
 use crate::config::Config;
 use crate::mcp::{self, Request, RequestKind};
 use crate::tasks::TaskStore;
@@ -27,9 +28,14 @@ pub fn answer(store: &mut TaskStore, request: &Request) -> String {
     match &request.kind {
         RequestKind::Call { name, arguments } => {
             let today = Local::now().date_naive();
-            let tasks = store.list(today, true).unwrap_or_default();
-            let result = mcp::execute(store, &tasks, today, name, arguments);
-            let result: serde_json::Value = serde_json::from_str(&result).unwrap_or_default();
+            let result = match store.list(today, true) {
+                Ok(tasks) => {
+                    serde_json::from_str(&mcp::execute(store, &tasks, today, name, arguments))
+                        .unwrap_or_default()
+                }
+                // An empty list would read as a graph with no tasks.
+                Err(error) => tool_error("graph", format!("{error:#}")),
+            };
             serde_json::to_string(&mcp::success(&request.id, result)).unwrap_or_default()
         }
         _ => mcp::direct_response(request),
@@ -43,7 +49,13 @@ pub fn run(graph: &Path) -> Result<()> {
         config.mcp.enabled,
         "MCP is switched off in the settings; switch it on in the app first"
     );
-    // One index, one writer: a second process would fight the app's cache and its scans.
+    // One index, one writer: a second process would fight the app's cache and its scans. The claim
+    // is held until the process ends, and the app refuses to start while it is.
+    let Some(_claim) = mcp::claim(true)? else {
+        anyhow::bail!(
+            "Logseq Todo or another dev server is running — quit it before starting the dev server"
+        );
+    };
     refuse_when_the_app_is_running(&config)?;
     let mut store =
         TaskStore::open(graph).with_context(|| format!("Cannot open {}", graph.display()))?;
@@ -70,7 +82,8 @@ pub fn run(graph: &Path) -> Result<()> {
     }
 }
 
-/// Refuse to run beside the app: the configured port, and the endpoint the app left behind.
+/// Refuse to run beside an app that predates the claim: the configured port, and the endpoint the
+/// app left behind.
 fn refuse_when_the_app_is_running(config: &Config) -> Result<()> {
     if let Some(port) = config.mcp.port.filter(|port| *port != 0) {
         let free = std::net::TcpListener::bind(("127.0.0.1", port)).is_ok();
@@ -132,6 +145,21 @@ mod tests {
                 .unwrap()
                 .contains("TODO Headless")
         );
+    }
+
+    #[test]
+    fn a_graph_that_cannot_be_read_is_an_error_not_an_empty_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::write(root.join("pages/Studio.md"), "- TODO Existing\n").unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let listed = call(&mut store, "list_page_tasks", json!({ "page": "Studio" }));
+
+        assert_eq!(listed["isError"], true, "{listed}");
+        assert_eq!(listed["structuredContent"]["error"]["code"], "graph");
     }
 
     #[test]
