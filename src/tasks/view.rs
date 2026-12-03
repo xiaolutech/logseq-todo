@@ -113,7 +113,10 @@ pub(super) fn active(status: TaskMarker) -> bool {
 }
 
 pub(super) fn working(status: TaskMarker) -> bool {
-    matches!(status, TaskMarker::Doing | TaskMarker::Now)
+    matches!(
+        status,
+        TaskMarker::Doing | TaskMarker::Now | TaskMarker::InProgress
+    )
 }
 
 #[cfg(test)]
@@ -160,9 +163,10 @@ mod tests {
     #[test]
     fn working_tasks_are_always_today_and_undated_todos_are_anytime() {
         let today = date(10);
-        for marker in [TaskMarker::Doing, TaskMarker::Now] {
+        for marker in [TaskMarker::Doing, TaskMarker::Now, TaskMarker::InProgress] {
             assert!(View::Today.includes_planning(marker, None, None, today));
             assert!(View::Today.includes_planning(marker, Some(date(25)), None, today));
+            assert!(View::Today.includes_planning(marker, Some(date(9)), None, today));
             assert!(!View::Anytime.includes_planning(marker, None, None, today));
         }
         for marker in [TaskMarker::Todo, TaskMarker::Later] {
