@@ -102,6 +102,29 @@ fn sidebar_reports_navigation_graph_choice_and_shortcut_disclosure(cx: &mut gpui
 }
 
 #[gpui::test]
+fn sidebar_brand_shows_the_crate_version(cx: &mut gpui::TestAppContext) {
+    let (_, on_event) = recorder();
+    let window = draw(cx, move |_, _| {
+        Sidebar {
+            compact_header: false,
+            locale: Locale::load(),
+            palette: Palette::new(false),
+            selected: View::Today,
+            graph: None,
+            views: Vec::new(),
+            statuses: Vec::new(),
+            shortcuts: Vec::new(),
+            show_shortcuts: false,
+            settings: div().into_any_element(),
+            on_event: on_event.clone(),
+        }
+        .into_any_element()
+    });
+    let bounds = window.debug_bounds("app-version").expect("version label");
+    assert!(bounds.size.height > px(0.));
+}
+
+#[gpui::test]
 fn filter_bar_clears_only_the_tag(cx: &mut gpui::TestAppContext) {
     let (events, on_tag) = recorder::<Option<Tag>>();
     let input = Rc::new(RefCell::new(None));

@@ -84,7 +84,7 @@ pub fn direct_response(request: &Request) -> String {
         RequestKind::Discover => cacheable(json!({
             "supportedVersions": [PROTOCOL_VERSION],
             "capabilities": { "tools": {} },
-            "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "logseq-todo", "version": env!("CARGO_PKG_VERSION") } },
+            "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "logseq-todo", "version": crate::VERSION } },
         })),
         RequestKind::ListTools => cacheable(tool_definitions()),
         RequestKind::Call { .. } => json!({}),
