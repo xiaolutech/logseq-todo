@@ -906,7 +906,7 @@ impl TaskStore {
         for block in &blocks {
             // A progress note can carry the same key; only a task the caller asked for counts.
             if block.parent_preorder().is_some()
-                || TaskMarker::leading(block.text()).is_none()
+                || !is_task_content(block.text())
                 || !block.text().lines().any(|line| line.trim() == marker)
             {
                 continue;
@@ -972,7 +972,7 @@ impl TaskStore {
                 .iter()
                 .filter(|block| block.parent_preorder() == Some(parent))
             {
-                if TaskMarker::leading(block.text()).is_some() != only_tasks {
+                if is_task_content(block.text()) != only_tasks {
                     continue;
                 }
                 let marker = format!("op:: {op}");
@@ -1011,6 +1011,22 @@ impl TaskStore {
             parent_id,
         })
     }
+}
+
+/// Whether a stored block is a task, judged on its content alone.
+///
+/// The `id::`, `source::` and `op::` lines the app adds after a write are not content: read with
+/// them, a marker-only note such as `DONE` would look like a task.
+fn is_task_content(text: &str) -> bool {
+    let facts = editable_facts(text);
+    let Some(block) = facts.blocks().first() else {
+        return false;
+    };
+    let content = block.editable_text();
+    editable_facts(&content)
+        .blocks()
+        .first()
+        .is_some_and(|block| block.task_marker().is_some())
 }
 
 #[cfg(test)]

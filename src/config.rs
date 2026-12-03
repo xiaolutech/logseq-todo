@@ -7,6 +7,7 @@
 
 use std::{
     fs,
+    io::Write as _,
     path::{Path, PathBuf},
 };
 
@@ -178,13 +179,20 @@ impl Config {
         fs::create_dir_all(parent)?;
         let text = serde_json::to_string_pretty(self)?;
         let staging = file.with_extension("json.tmp");
-        fs::write(&staging, format!("{text}\n"))?;
-        // The file can hold an MCP token, so it is the owner's alone to read.
+        // The file can hold an MCP token, so it is the owner's alone to read from the moment it
+        // exists. A mode only applies when a file is created, so a leftover staging file goes first.
+        let _ = fs::remove_file(&staging);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&staging, fs::Permissions::from_mode(0o600))?;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
         }
+        let mut staged = options.open(&staging)?;
+        staged.write_all(format!("{text}\n").as_bytes())?;
+        staged.sync_all()?;
+        drop(staged);
         fs::rename(&staging, file)?;
         Ok(())
     }
@@ -313,6 +321,24 @@ mod tests {
 
         let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "an MCP token must not be world-readable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_leftover_world_readable_staging_file_does_not_carry_its_mode_over() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config.json");
+        let staging = file.with_extension("json.tmp");
+        fs::write(&staging, "{}").unwrap();
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o644)).unwrap();
+
+        Config::default().save_to(&file).unwrap();
+
+        let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "an MCP token must not be world-readable");
+        assert!(!staging.exists());
     }
 
     #[test]
