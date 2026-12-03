@@ -1,7 +1,7 @@
 use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 use gpui_component::tooltip::Tooltip;
-use logseq_graph::domain::{PlanningKind, TaskMarker};
-use logseq_todo::tasks::TaskId;
+use logseq_graph::domain::TaskMarker;
+use logseq_todo::tasks::{DateKind, TaskId};
 
 use super::{CalendarEntry, CalendarEvent};
 use crate::locale::Locale;
@@ -51,7 +51,8 @@ impl RenderOnce for TaskChip {
         let (lang, p, task) = (self.locale, self.palette, self.entry);
         let index = task.index;
         let done = task.status == TaskMarker::Done;
-        let deadline = task.kind == PlanningKind::Deadline;
+        let written = task.kind == DateKind::Written;
+        let deadline = task.kind == DateKind::Deadline;
         let title = if task.untitled {
             lang.text("untitled-task").into()
         } else {
@@ -59,6 +60,8 @@ impl RenderOnce for TaskChip {
         };
         let label = if deadline {
             format!("{}: {title}", lang.text("deadline")).into()
+        } else if written {
+            format!("{}: {title}", lang.text("written")).into()
         } else {
             title.clone()
         };
@@ -66,10 +69,12 @@ impl RenderOnce for TaskChip {
             p.muted
         } else if deadline {
             p.warning_ink
+        } else if written {
+            p.faint
         } else {
             p.blue_ink
         };
-        let bg = if done {
+        let bg = if done || written {
             p.hover
         } else if deadline {
             mixed_color(p.panel, p.amber, 0.17)
@@ -119,6 +124,7 @@ impl RenderOnce for TaskChip {
                     }),
             )
             .when(deadline, |el| el.child(glyph("icons/flag.svg", 9., color)))
+            .when(written, |el| el.child(glyph("icons/pencil.svg", 9., color)))
             .child(
                 div()
                     .min_w_0()
