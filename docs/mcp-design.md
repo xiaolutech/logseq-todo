@@ -237,7 +237,9 @@ Input:
 ```
 
 `text` is one line. There is no idempotency key: a repeated call is a repeated note, and the caller
-is expected to read the outline before retrying.
+is expected to read the outline before retrying. A call that still passes the retired `op_id` is
+refused with `invalid_arguments`, as is the same key on `create_task`, so an old client is not
+silently given a duplicate.
 
 Behaviour:
 
