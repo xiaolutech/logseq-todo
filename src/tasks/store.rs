@@ -514,8 +514,25 @@ impl TaskStore {
         page: &str,
         selector: &BlockSelector,
     ) -> Result<Option<RootedSnapshot>> {
-        let versions = self.graph.page_versions(page)?.into_value();
-        let snapshot = self.graph.block_snapshot(selector)?.into_value();
+        self.current_snapshot_at(page, selector, None)
+    }
+
+    fn current_snapshot_at(
+        &mut self,
+        page: &str,
+        selector: &BlockSelector,
+        revision: Option<u64>,
+    ) -> Result<Option<RootedSnapshot>> {
+        let versions = self.graph.page_versions(page)?;
+        if revision.is_some_and(|expected| expected != versions.meta().revision()) {
+            return Ok(None);
+        }
+        let versions = versions.into_value();
+        let snapshot = self.graph.block_snapshot(selector)?;
+        if revision.is_some_and(|expected| expected != snapshot.meta().revision()) {
+            return Ok(None);
+        }
+        let snapshot = snapshot.into_value();
         Ok(match (versions, snapshot) {
             (Some(versions), Some(snapshot)) if snapshot.version() == versions.index() => {
                 Some(snapshot)
@@ -750,14 +767,16 @@ impl TaskStore {
         let raw = block_id.strip_prefix("id:").unwrap_or(block_id);
         let id = BlockId::parse(raw).context(BulletEditError::NotFound)?;
         let _ = self.graph.reads(Freshness::CheckNow).pages()?;
-        match self.graph.resolve_block_ref(&id)?.into_value() {
+        let resolved = self.graph.resolve_block_ref(&id)?;
+        let revision = resolved.meta().revision();
+        match resolved.into_value() {
             BlockRefResolution::Missing => Err(BulletEditError::NotFound.into()),
             BlockRefResolution::Ambiguous { pages } => {
                 Err(BulletEditError::Ambiguous(pages).into())
             }
             BlockRefResolution::Found { page, block } => {
                 let text = self
-                    .current_snapshot(&page, block.selector())?
+                    .current_snapshot_at(&page, block.selector(), Some(revision))?
                     .map(|snapshot| snapshot.root().text().to_owned())
                     .unwrap_or_else(|| block_editable_text(block.text()));
                 let multiline = text.contains('\n');
@@ -821,17 +840,18 @@ impl TaskStore {
         let current = self
             .graph
             .reads(Freshness::LastScan)
-            .block(&target.selector)?
-            .into_value()
-            .context(BulletEditError::Stale)?;
-        // Re-check on the indexed block and verify the file still matches the index revision.
+            .block(&target.selector)?;
+        let revision = current.meta().revision();
+        let current = current.into_value().context(BulletEditError::Stale)?;
+        // Check the raw indexed block, then pin the snapshot to that same index revision so a
+        // concurrent index update from another instance cannot slip a newer file under this token.
         ensure!(!is_indexed_task(current.text()), BulletEditError::IsTask);
         ensure!(
             bullet_version(current.text()) == expected_version.trim(),
             BulletEditError::Stale
         );
         let snapshot = self
-            .current_snapshot(&target.page, &target.selector)?
+            .current_snapshot_at(&target.page, &target.selector, Some(revision))?
             .context(BulletEditError::Stale)?;
         let path = snapshot.root().child_path().to_vec();
         // The page's root block has no child path; unwrapping it would rewrite the page itself.
