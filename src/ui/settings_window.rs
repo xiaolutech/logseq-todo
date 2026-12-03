@@ -111,14 +111,18 @@ impl SettingsView {
 
     fn set_port(&mut self, value: &str, cx: &mut Context<Self>) {
         let trimmed = value.trim();
+        // Blank asks for any free port. Text that is not a port keeps the saved one: dropping a
+        // working setting because a field is mid-edit is worse than ignoring the keystroke.
         let port = if trimmed.is_empty() {
-            None
+            Some(None)
         } else {
-            trimmed.parse::<u16>().ok()
+            trimmed.parse::<u16>().ok().map(Some)
+        };
+        let Some(port) = port else {
+            return;
         };
         self.change(cx, move |app, cx| {
-            app.config.mcp.port = port;
-            app.save_config("error-save-settings");
+            app.save_config(|config| config.mcp.port = port, "error-save-settings");
             cx.notify();
         });
     }
@@ -127,8 +131,10 @@ impl SettingsView {
         let trimmed = value.trim();
         let token = (!trimmed.is_empty()).then(|| trimmed.to_owned());
         self.change(cx, move |app, cx| {
-            app.config.mcp.token = token;
-            app.save_config("error-save-settings");
+            app.save_config(
+                |config| config.mcp.token = token.clone(),
+                "error-save-settings",
+            );
             cx.notify();
         });
     }
@@ -451,12 +457,11 @@ impl SettingsView {
                 this.update(cx, |_, cx| cx.notify()).ok();
             });
 
+        // The file's first line is the address; what follows is a per-launch credential, which
+        // says nothing a reader of this window needs.
         let endpoint = mcp::endpoint_path()
             .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| {
-                let mut lines = text.lines();
-                Some(format!("{} · {}", lines.next()?, lines.next()?))
-            })
+            .and_then(|text| text.lines().next().map(str::to_owned))
             .unwrap_or_else(|| locale.text("mcp-not-listening"));
 
         div()
@@ -581,9 +586,12 @@ impl Render for SettingsView {
 }
 
 impl TodoApp {
-    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
-        open(&cx.entity().downgrade(), self.locale, cx);
+    pub(super) fn open_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // The menu runs this inside this view's own update, which leases the entity. A window built
+        // here would read it again from `SettingsView::new` and panic, so opening waits one turn.
+        let app = cx.weak_entity();
+        let locale = self.locale;
+        cx.defer(move |cx| open(&app, locale, cx));
     }
 
     /// The graph opened at startup, ahead of the one opened last.
@@ -599,8 +607,11 @@ impl TodoApp {
                 && let Some(path) = paths.first()
             {
                 this.update(cx, |app, cx| {
-                    app.config.default_graph = Some(path.clone());
-                    app.save_config("error-save-settings");
+                    let picked = path.clone();
+                    app.save_config(
+                        |config| config.default_graph = Some(picked.clone()),
+                        "error-save-settings",
+                    );
                     cx.notify();
                 })
                 .ok();
@@ -610,15 +621,17 @@ impl TodoApp {
     }
 
     pub(super) fn clear_default_graph(&mut self, cx: &mut Context<Self>) {
-        self.config.default_graph = None;
-        self.save_config("error-save-settings");
+        self.save_config(|config| config.default_graph = None, "error-save-settings");
         cx.notify();
     }
 
     /// Switching the server off takes effect on the next launch; the listen socket is opened once.
     pub(super) fn toggle_mcp(&mut self, cx: &mut Context<Self>) {
-        self.config.mcp.enabled = !self.config.mcp.enabled;
-        self.save_config("error-save-settings");
+        let enabled = !self.config.mcp.enabled;
+        self.save_config(
+            move |config| config.mcp.enabled = enabled,
+            "error-save-settings",
+        );
         cx.notify();
     }
 }

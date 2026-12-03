@@ -120,6 +120,9 @@ impl Config {
             return Self::default();
         };
         if file.exists() {
+            // A file written before the token could be set is world-readable; the next save fixes
+            // it, and so does opening the app.
+            restrict(&file);
             return Self::load_from(&file);
         }
         let legacy = Legacy::for_user();
@@ -150,6 +153,12 @@ impl Config {
         let text = serde_json::to_string_pretty(self)?;
         let staging = file.with_extension("json.tmp");
         fs::write(&staging, format!("{text}\n"))?;
+        // The file can hold an MCP token, so it is the owner's alone to read.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&staging, fs::Permissions::from_mode(0o600))?;
+        }
         fs::rename(&staging, file)?;
         Ok(())
     }
@@ -205,6 +214,17 @@ impl Legacy {
     }
 }
 
+/// Keep the settings file to its owner, where the platform has permissions to set.
+fn restrict(file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(file, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+}
+
 fn read(file: Option<&Path>) -> Option<String> {
     let text = fs::read_to_string(file?).ok()?;
     let trimmed = text.trim();
@@ -238,6 +258,35 @@ mod tests {
             !file.with_extension("json.tmp").exists(),
             "the staging file must not survive"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_world_readable_settings_file_is_tightened() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config.json");
+        fs::write(&file, "{}").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+
+        restrict(&file);
+
+        let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_file_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config.json");
+        Config::default().save_to(&file).unwrap();
+
+        let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "an MCP token must not be world-readable");
     }
 
     #[test]

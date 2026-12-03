@@ -65,8 +65,10 @@ impl TodoApp {
 
     pub(super) fn set_automatic_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.updates.automatic = enabled;
-        self.config.automatic_updates = enabled;
-        self.save_config("error-save-updates");
+        self.save_config(
+            |config| config.automatic_updates = enabled,
+            "error-save-updates",
+        );
         cx.notify();
     }
 
