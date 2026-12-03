@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use super::change::{Change, SourceAssignment, StatusUndo, TaskEditError};
 use super::task::{
-    ChildBullet, Task, TaskId, editable_facts, editable_parts, parent_title, preview_text,
+    ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts, parent_title,
+    preview_text,
 };
 use super::view::status_group;
 
@@ -75,6 +76,7 @@ struct PageCache {
     revision: u64,
     titles: HashMap<u32, Arc<[String]>>,
     children: HashMap<u32, Arc<[ChildBullet]>>,
+    outlines: HashMap<u32, Arc<[OutlineEntry]>>,
 }
 
 impl PageCache {
@@ -103,6 +105,7 @@ struct OpenTask {
     preorder: u32,
     depth: u32,
     lines: Vec<ChildBullet>,
+    outline: Vec<OutlineEntry>,
 }
 
 impl TaskStore {
@@ -264,6 +267,7 @@ impl TaskStore {
                     let preorder = task.block.preorder();
                     task.ancestors = cached.titles.get(&preorder).cloned().unwrap_or_default();
                     task.children = cached.children.get(&preorder).cloned().unwrap_or_default();
+                    task.outline = cached.outlines.get(&preorder).cloned().unwrap_or_default();
                 }
                 continue;
             }
@@ -275,9 +279,14 @@ impl TaskStore {
                 .iter()
                 .map(|&index| tasks[index].block.preorder())
                 .collect();
+            let identities: HashMap<_, _> = indices
+                .iter()
+                .map(|&index| (tasks[index].block.preorder(), tasks[index].id().clone()))
+                .collect();
             let blocks = reads.page_blocks(&page)?.into_value().unwrap_or_default();
             let mut titles = HashMap::<u32, Arc<[String]>>::new();
             let mut children = HashMap::<u32, Arc<[ChildBullet]>>::new();
+            let mut outlines = HashMap::<u32, Arc<[OutlineEntry]>>::new();
             let mut stack: Vec<(&str, u32)> = Vec::new();
             // Task blocks still open, innermost last: a block belongs to the nearest one, and a
             // nested task starts its own list instead of extending its ancestors'.
@@ -287,9 +296,21 @@ impl TaskStore {
                 while open.last().is_some_and(|task| task.depth >= depth) {
                     if let Some(task) = open.pop() {
                         children.insert(task.preorder, Arc::from(task.lines));
+                        outlines.insert(task.preorder, Arc::from(task.outline));
                     }
                 }
                 stack.truncate(depth as usize);
+                if let Some(task) = open.last_mut()
+                    && let Some(text) = preview_text(block.text())
+                {
+                    task.outline.push(OutlineEntry {
+                        bullet: ChildBullet {
+                            text,
+                            level: depth - task.depth,
+                        },
+                        task: identities.get(&block.preorder()).cloned(),
+                    });
+                }
                 if positions.contains(&block.preorder()) {
                     if depth > 0 {
                         titles.insert(
@@ -304,6 +325,7 @@ impl TaskStore {
                         preorder: block.preorder(),
                         depth,
                         lines: Vec::new(),
+                        outline: Vec::new(),
                     });
                 } else if let Some(task) = open.last_mut()
                     && let Some(text) = preview_text(block.text())
@@ -317,12 +339,14 @@ impl TaskStore {
             }
             while let Some(task) = open.pop() {
                 children.insert(task.preorder, Arc::from(task.lines));
+                outlines.insert(task.preorder, Arc::from(task.outline));
             }
             for index in indices {
                 let task = &mut tasks[index];
                 let preorder = task.block.preorder();
                 task.ancestors = titles.get(&preorder).cloned().unwrap_or_default();
                 task.children = children.get(&preorder).cloned().unwrap_or_default();
+                task.outline = outlines.get(&preorder).cloned().unwrap_or_default();
             }
             self.pages.insert(
                 key,
@@ -331,6 +355,7 @@ impl TaskStore {
                     revision,
                     titles,
                     children,
+                    outlines,
                 },
             );
         }

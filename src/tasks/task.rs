@@ -57,6 +57,7 @@ pub struct Task {
     pub(super) journal_date: Option<NaiveDate>,
     pub(super) ancestors: Arc<[String]>,
     pub(super) children: Arc<[ChildBullet]>,
+    pub(super) outline: Arc<[OutlineEntry]>,
     logbook_time: Option<i64>,
     tags: OnceLock<Vec<Tag>>,
     pub title: String,
@@ -80,6 +81,23 @@ impl ChildBullet {
 
     pub fn level(&self) -> u32 {
         self.level
+    }
+}
+
+/// A source-ordered child block. Nested tasks keep their identity and own their own children.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutlineEntry {
+    pub(super) bullet: ChildBullet,
+    pub(super) task: Option<TaskId>,
+}
+
+impl OutlineEntry {
+    pub fn bullet(&self) -> &ChildBullet {
+        &self.bullet
+    }
+
+    pub fn task(&self) -> Option<&TaskId> {
+        self.task.as_ref()
     }
 }
 
@@ -197,6 +215,10 @@ impl Task {
         &self.children
     }
 
+    pub fn outline(&self) -> &[OutlineEntry] {
+        &self.outline
+    }
+
     pub fn block_position(&self) -> u64 {
         u64::from(self.block.preorder()) + 1
     }
@@ -292,6 +314,7 @@ impl Task {
             journal_date: None,
             ancestors: Arc::default(),
             children: Arc::default(),
+            outline: Arc::default(),
             logbook_time,
             tags: OnceLock::new(),
             title,
