@@ -1,6 +1,6 @@
 //! The graph session: the store, its watcher and the single work queue that edits it.
 
-use std::{path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use async_channel::Sender;
 use chrono::NaiveDate;
@@ -111,40 +111,25 @@ impl TodoApp {
         let id = request.id.clone();
         let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let operation = cx.background_executor().spawn(async move {
-            let mut remap = None;
             let response = match request.kind {
                 mcp::RequestKind::Call { name, arguments } => {
                     let result = mcp::execute(&mut store, &tasks, today, &name, &arguments);
                     let result: serde_json::Value =
                         serde_json::from_str(&result).unwrap_or_default();
-                    if name == "append_progress"
-                        && result.get("isError") == Some(&serde_json::json!(false))
-                    {
-                        let old = arguments
-                            .get("task_id")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_owned);
-                        let new = result
-                            .get("structuredContent")
-                            .and_then(|value| value.get("parent_id"))
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_owned);
-                        remap = old.zip(new);
-                    }
                     serde_json::to_string(&mcp::success(&id, result)).unwrap_or_default()
                 }
                 _ => mcp::direct_response(&request),
             };
             // The watcher cannot see an index update from our own write as a file change, so the
             // list has to be refreshed here or tool calls would keep answering stale ids.
-            let refreshed = store.list(today, false).unwrap_or(tasks);
+            let refreshed = store.list(today, false);
             let undo_current = pending_undo
                 .as_ref()
                 .is_none_or(|undo| store.status_undo_is_current(undo));
-            (store, response, refreshed, remap, undo_current)
+            (store, response, refreshed, undo_current)
         });
         cx.spawn(async move |this, cx| {
-            let (store, response, refreshed, remap, undo_current) = operation.await;
+            let (store, response, refreshed, undo_current) = operation.await;
             let _ = reply.send(response).await;
             this.update(cx, |app, cx| {
                 app.in_flight = false;
@@ -152,17 +137,10 @@ impl TodoApp {
                 if !undo_current {
                     app.undo = None;
                 }
-                if let Some((old, new)) = remap {
-                    if let Some(before) = app.tasks.iter().find(|task| task.id().as_ref() == old)
-                        && let Some(after) = refreshed.iter().find(|task| task.id().as_ref() == new)
-                        && let Err(error) = app.activity.record(before, after)
-                    {
-                        app.error = Some(app.locale.error("error-record-activity", error));
-                    }
-                    app.remap_task_id(&old, &new);
+                match refreshed {
+                    Ok(tasks) => app.apply_mcp_tasks(tasks, cx),
+                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
-                app.tasks = refreshed;
-                app.sync_dates = true;
                 app.pump(cx);
                 app.refresh_day(cx);
                 cx.notify();
@@ -172,33 +150,77 @@ impl TodoApp {
         .detach();
     }
 
-    /// An MCP write may turn a hash `TaskId` into a durable one; move held ids and queued work.
-    fn remap_task_id(&mut self, old: &str, new: &str) {
-        let old = TaskId::from_stored(old);
-        let new = TaskId::from_stored(new);
-        if self.selected.as_ref() == Some(&old) {
-            self.selected = Some(new.clone());
+    /// Progress notes preserve task order, but can shift every later positional identity.
+    fn apply_mcp_tasks(&mut self, tasks: Vec<Task>, cx: &mut Context<Self>) {
+        let mut before: Vec<_> = self.tasks.iter().collect();
+        let mut after: Vec<_> = tasks.iter().collect();
+        for ordered in [&mut before, &mut after] {
+            ordered.sort_unstable_by(|a, b| {
+                a.page()
+                    .cmp(b.page())
+                    .then(a.block_position().cmp(&b.block_position()))
+            });
         }
-        if let Some(expanded) = self.list_expansion.remove(&old) {
-            self.list_expansion.insert(new.clone(), expanded);
+        if before.len() != after.len()
+            || before.iter().zip(&after).any(|(before, after)| {
+                before.page() != after.page()
+                    || before.block_position() > after.block_position()
+                    || before.status != after.status
+                    || before.editable_text() != after.editable_text()
+            })
+        {
+            self.apply_external(tasks, cx);
+            return;
         }
-        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.task == old) {
-            editor.task = new.clone();
-        }
-        for command in &mut self.pending {
-            match command {
-                Command::Edit { id, .. } | Command::Jump(id) if *id == old => *id = new.clone(),
-                Command::Mcp { request, .. } => {
-                    if let mcp::RequestKind::Call { arguments, .. } = &mut request.kind
-                        && arguments.get("task_id").and_then(serde_json::Value::as_str)
-                            == Some(old.as_ref())
-                    {
-                        arguments["task_id"] = serde_json::json!(new.as_ref());
-                    }
-                }
-                _ => {}
+        let changes: Vec<_> = before
+            .into_iter()
+            .zip(after)
+            .filter(|(before, after)| before.id() != after.id())
+            .map(|(before, after)| (before.clone(), after.clone()))
+            .collect();
+        // Later tasks move first so an old positional activity key is not overwritten early.
+        for (before, after) in changes.iter().rev() {
+            if let Err(error) = self.activity.record(before, after) {
+                self.error = Some(self.locale.error("error-record-activity", error));
             }
         }
+        let remap: HashMap<_, _> = changes
+            .iter()
+            .map(|(before, after)| (before.id(), after))
+            .collect();
+        let remap_id = |id: &mut TaskId| {
+            if let Some(after) = remap.get(id) {
+                *id = after.id().clone();
+            }
+        };
+        if let Some(id) = &mut self.selected {
+            remap_id(id);
+        }
+        if let Some(editor) = &mut self.editor {
+            remap_id(&mut editor.task);
+        }
+        self.list_expansion = std::mem::take(&mut self.list_expansion)
+            .into_iter()
+            .map(|(mut id, expanded)| {
+                remap_id(&mut id);
+                (id, expanded)
+            })
+            .collect();
+        for (_, task) in &mut self.completed {
+            if let Some(after) = remap.get(task.id()) {
+                *task = (*after).clone();
+            }
+        }
+        if !changes.is_empty() {
+            self.motion = None;
+        }
+        for command in &mut self.pending {
+            if let Command::Edit { id, .. } | Command::Jump(id) = command {
+                remap_id(id);
+            }
+        }
+        self.tasks = tasks;
+        self.sync_dates = true;
     }
 
     fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {

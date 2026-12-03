@@ -60,8 +60,7 @@ fn mcp_writes_dismiss_only_same_page_status_undo(cx: &mut gpui::TestAppContext) 
                 .iter()
                 .find(|task| task.title == title)
                 .unwrap()
-                .id()
-                .to_string()
+                .reference_id()
         };
         (id("alpha"), id("beta"))
     });
@@ -110,10 +109,11 @@ fn mcp_id_assignment_keeps_zoom_disclosure_and_completion_history(cx: &mut gpui:
         });
     });
     window.run_until_parked();
-    let (old, completed_at) = window.update(|window, cx| {
+    let (old, reference, completed_at) = window.update(|window, cx| {
         view.update(cx, |app, cx| {
             let task = &app.tasks[0];
             let old = task.id().clone();
+            let reference = task.reference_id();
             let completed_at = app.activity.time(task).unwrap();
             app.selected = Some(old.clone());
             app.list_expansion.insert(old.clone(), true);
@@ -121,14 +121,14 @@ fn mcp_id_assignment_keeps_zoom_disclosure_and_completion_history(cx: &mut gpui:
             app.editor.as_ref().unwrap().input.update(cx, |input, cx| {
                 input.set_value("Unsaved draft", window, cx);
             });
-            (old, completed_at)
+            (old, reference, completed_at)
         })
     });
     let response = call_mcp(
         &view,
         window,
         "append_progress",
-        json!({"task_id": old.as_ref(), "text": "Agent progress"}),
+        json!({"task_id": reference, "text": "Agent progress"}),
     );
     assert_eq!(response["isError"], json!(false), "{response}");
     window.update(|_, cx| {
@@ -141,6 +141,62 @@ fn mcp_id_assignment_keeps_zoom_disclosure_and_completion_history(cx: &mut gpui:
         assert_eq!(editor.input.read(cx).value().as_str(), "Unsaved draft");
         assert_eq!(app.list_expansion.get(task.id()), Some(&true));
         assert_eq!(app.activity.time(task), Some(completed_at));
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
+#[gpui::test]
+fn mcp_append_rebinds_shifted_drafts_and_queued_edits_without_aliasing(
+    cx: &mut gpui::TestAppContext,
+) {
+    use logseq_graph::domain::TaskMarker;
+    use serde_json::json;
+
+    let (_graph, view, window) = open_graph(cx, "- DOING Same\n- DOING Same\n- DOING Same\n");
+    let (reply, response) = async_channel::bounded(1);
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let parent = app.tasks[0].reference_id();
+            let second = app.tasks[1].id().clone();
+            let third = app.tasks[2].id().clone();
+            app.selected = Some(third.clone());
+            app.list_expansion.insert(second.clone(), false);
+            app.list_expansion.insert(third, true);
+            app.show_editor(2, window, cx);
+            app.editor.as_ref().unwrap().input.update(cx, |input, cx| {
+                input.set_value("Unsaved third task", window, cx);
+            });
+            app.enqueue(
+                Command::Mcp {
+                    request: mcp::Request {
+                        id: json!(1),
+                        kind: mcp::RequestKind::Call {
+                            name: "append_progress".into(),
+                            arguments: json!({"task_id": parent, "text": "Parent progress"}),
+                        },
+                    },
+                    reply,
+                },
+                cx,
+            );
+            app.queue_edit(second, Change::Status(TaskMarker::Todo), cx);
+        });
+    });
+    window.run_until_parked();
+    let response: serde_json::Value = serde_json::from_str(&response.try_recv().unwrap()).unwrap();
+    assert_eq!(response["result"]["isError"], json!(false), "{response}");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let mut tasks: Vec<_> = app.tasks.iter().collect();
+        tasks.sort_by_key(|task| task.block_position());
+        assert_eq!(tasks[1].status, TaskMarker::Todo);
+        assert_eq!(tasks[2].status, TaskMarker::Doing);
+        assert_eq!(app.selected.as_ref(), Some(tasks[2].id()));
+        let editor = app.editor.as_ref().unwrap();
+        assert_eq!(&editor.task, tasks[2].id());
+        assert_eq!(editor.input.read(cx).value().as_str(), "Unsaved third task");
+        assert_eq!(app.list_expansion.get(tasks[1].id()), Some(&false));
+        assert_eq!(app.list_expansion.get(tasks[2].id()), Some(&true));
         assert!(app.error.is_none(), "{:?}", app.error);
     });
 }
