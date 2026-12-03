@@ -6,6 +6,7 @@ mod highlight;
 mod marker;
 mod menu;
 mod meta;
+mod open;
 mod outline;
 mod priority;
 mod row;

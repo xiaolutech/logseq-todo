@@ -3,6 +3,10 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, IntoElement, Pixels, RenderOnce, Window, div,
     prelude::*, px, rgb,
 };
+use gpui_component::{
+    Icon, Sizable,
+    button::{Button, ButtonVariants},
+};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::Task;
 
@@ -10,6 +14,7 @@ use super::TaskAction;
 use super::children::ChildPreview;
 use super::marker::{StatusCircle, StatusPill};
 use super::meta::TaskMeta;
+use super::open::OpenTask;
 use super::priority::PriorityChip;
 use super::title::TaskTitle;
 use crate::locale::Locale;
@@ -30,6 +35,7 @@ pub(in crate::ui) struct RowMotion {
 pub(in crate::ui) enum TaskRowEvent {
     /// The row body was clicked to open the task's details.
     Select,
+    ToggleSubtasks,
     /// The circle or status pill was clicked; focus returns to the list.
     Activate(TaskAction),
     /// A row menu chose an edit.
@@ -48,6 +54,7 @@ pub(in crate::ui) struct TaskRow {
     pub compact: bool,
     pub depth: usize,
     pub progress: Option<(usize, usize)>,
+    pub expanded: Option<bool>,
     pub locale: Locale,
     pub today: NaiveDate,
     /// The page or journal label, when the view groups tasks by something else.
@@ -71,6 +78,7 @@ impl RenderOnce for TaskRow {
         };
         let children = task.children();
         let narrow = window.viewport_size().width < px(1040.);
+        let max_indent = if narrow { 3 } else { 8 };
         let meta = TaskMeta {
             progress: self.progress,
             page: self.page,
@@ -112,7 +120,16 @@ impl RenderOnce for TaskRow {
                         active: task.is_active(),
                         done: task.status == TaskMarker::Done,
                         palette: p,
-                    })),
+                    }))
+                    .when(self.depth > max_indent, |el| {
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(rgb(p.muted))
+                                .child(self.locale.count("task-level", self.depth + 1)),
+                        )
+                    }),
             )
             .when(!children.is_empty(), |el| {
                 el.child(ChildPreview {
@@ -122,7 +139,7 @@ impl RenderOnce for TaskRow {
                     palette: p,
                 })
             })
-            .when(!task.ancestors().is_empty(), |el| {
+            .when(self.depth == 0 && !task.ancestors().is_empty(), |el| {
                 el.child(
                     div()
                         .min_w_0()
@@ -135,11 +152,15 @@ impl RenderOnce for TaskRow {
             .when(narrow, |el| el.child(meta.take().unwrap()));
         let row = div()
             .id(("task", self.index))
+            .debug_selector(move || format!("task-row-{}", self.index))
             .relative()
-            .ml(px(self.depth.min(if narrow { 3 } else { 8 }) as f32 * 30.))
+            .ml(px(self.depth.min(max_indent) as f32 * 18.))
+            .when(self.depth > 0, |el| {
+                el.border_l_1().border_color(rgb(p.line))
+            })
             .flex()
             .items_start()
-            .gap(px(12.))
+            .gap(px(6.))
             .px(px(4.))
             .py(px(if self.compact { 6. } else { 9. }))
             .border_b_1()
@@ -147,6 +168,35 @@ impl RenderOnce for TaskRow {
             .rounded(px(8.))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
+            .child(
+                div()
+                    .w(px(24.))
+                    .flex_shrink_0()
+                    .when_some(self.expanded, |el, expanded| {
+                        let label = self.locale.text(if expanded {
+                            "collapse-subtasks"
+                        } else {
+                            "expand-subtasks"
+                        });
+                        el.child(
+                            Button::new("toggle-subtasks")
+                                .debug_selector(|| "toggle-subtasks".into())
+                                .ghost()
+                                .small()
+                                .icon(Icon::empty().path(if expanded {
+                                    "icons/chevron-down.svg"
+                                } else {
+                                    "icons/chevron-right.svg"
+                                }))
+                                .tooltip(label.clone())
+                                .accessibility_label(label)
+                                .on_click(
+                                    self.on_event
+                                        .stopping_listener(TaskRowEvent::ToggleSubtasks),
+                                ),
+                        )
+                    }),
+            )
             .child(StatusCircle {
                 status: task.status,
                 priority: task.priority(),
@@ -174,6 +224,11 @@ impl RenderOnce for TaskRow {
                         .on_click(self.on_event.listener(TaskRowEvent::Select))
                         .child(meta),
                 )
+            })
+            .child(OpenTask {
+                locale: self.locale,
+                palette: p,
+                on_open: self.on_event.map(|()| TaskRowEvent::Select),
             });
         collapse(row.into_any_element(), self.motion, self.compact)
     }

@@ -42,6 +42,7 @@ impl AssetSource for Icons {
             "icons/chevron-right.svg" => "m9 5 7 7-7 7",
             "icons/chevron-left.svg" => "m15 5-7 7 7 7",
             "icons/chevron-down.svg" => "m5 9 7 7 7-7",
+            "icons/maximize-2.svg" => "M15 3h6v6M21 3l-7 7M3 15v6h6M3 21l7-7",
             "icons/sun.svg" => {
                 "M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2m0-16-2 2M6 18l-2 2m8-13a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"
             }

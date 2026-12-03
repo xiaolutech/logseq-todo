@@ -7,6 +7,98 @@ use gpui::IntoElement as _;
 use super::*;
 
 #[gpui::test]
+fn subtasks_collapse_without_opening_zoom_and_search_reveals_matches(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Modifiers;
+
+    let (_graph, view, window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - DOING Child\n    - DOING Grandchild\n- DOING Other\n",
+    );
+    let titles = |app: &TodoApp| {
+        app.entries
+            .iter()
+            .filter_map(|entry| entry.task_index())
+            .map(|index| app.tasks[index].title.clone())
+            .collect::<Vec<_>>()
+    };
+    window.update(|_, cx| {
+        assert_eq!(
+            titles(view.read(cx)),
+            ["Parent", "Child", "Grandchild", "Other"]
+        )
+    });
+    let toggle = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"toggle-subtasks".into())[0].bounds()
+    });
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none(), "expanding is not a Zoom action");
+        assert_eq!(titles(app), ["Parent", "Other"]);
+    });
+    let toggle = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"toggle-subtasks".into())[0].bounds()
+    });
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            titles(view.read(cx)),
+            ["Parent", "Child", "Grandchild", "Other"]
+        )
+    });
+
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| view.update(cx, |app, cx| app.set_search("Child", cx)));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.collapsed_tasks.is_empty());
+        assert_eq!(titles(app), ["Child", "Grandchild"]);
+    });
+}
+
+#[gpui::test]
+fn hierarchical_rows_indent_and_enter_opens_the_selected_subtask(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    let (_graph, view, window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - DOING Child\n    - DOING Grandchild\n",
+    );
+    window.simulate_resize(size(px(860.), px(550.)));
+    window.run_until_parked();
+    let rows = ["task-row-0", "task-row-1", "task-row-2"];
+    let bounds = rows.map(|row| window.debug_bounds(row).unwrap());
+    assert!(bounds[0].left() < bounds[1].left());
+    assert!(bounds[1].left() < bounds[2].left());
+    window.simulate_keystrokes("j j enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let task = &app.editor.as_ref().unwrap().task;
+        assert_eq!(app.tasks[app.task_index(task).unwrap()].title, "Child");
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none());
+        assert_eq!(
+            app.entries
+                .iter()
+                .filter_map(|entry| entry.task_index())
+                .count(),
+            3
+        );
+    });
+}
+
+#[gpui::test]
 fn wide_row_metadata_opens_the_task(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 

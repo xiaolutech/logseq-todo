@@ -18,7 +18,10 @@ mod view_actions;
 mod watch;
 mod widgets;
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+};
 
 use chrono::{DateTime, Local, NaiveDate};
 use gpui::{
@@ -72,6 +75,7 @@ pub struct TodoApp {
     undo: Option<UndoStatus>,
     completed: Vec<(View, Task)>,
     show_completed: bool,
+    collapsed_tasks: HashSet<TaskId>,
     entries: Vec<appearance::Entry>,
     watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
@@ -148,6 +152,7 @@ impl TodoApp {
             undo: None,
             completed: Vec::new(),
             show_completed: false,
+            collapsed_tasks: HashSet::new(),
             entries: Vec::new(),
             watcher: None,
             external_anchor: None,
@@ -162,6 +167,7 @@ impl TodoApp {
         self.error = None;
         self.editor = None;
         self.selected = None;
+        self.collapsed_tasks.clear();
         // Show the graph and its page before the read finishes, so choosing a folder never looks
         // like a dead end; the worker fills the rows in when it is done.
         self.opening = Some(path.clone());
@@ -281,7 +287,9 @@ impl TodoApp {
                     self.switch_view(view, window, cx);
                 }
             }
-            key @ ("j" | "k" | "e" | "x" | "w" | "o") => {
+            key @ ("j" | "k" | "e" | "enter" | "x" | "w" | "o")
+                if key != "enter" || self.focus.is_focused(window) =>
+            {
                 let rows = self
                     .entries
                     .iter()
@@ -310,7 +318,7 @@ impl TodoApp {
                         self.list.scroll_to_reveal_item(rows[position].1);
                         cx.notify();
                     }
-                    "e" => self.show_editor(index, window, cx),
+                    "e" | "enter" => self.show_editor(index, window, cx),
                     "o" => self.jump_to_source(self.tasks[index].id().clone(), cx),
                     "x" => self.update_graph(Some((index, Change::Complete)), cx),
                     "w" => {

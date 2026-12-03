@@ -4,7 +4,7 @@
 //! statuses are terminal. They are policy over the task model, not rendering: nothing here needs a
 //! GPUI window, so the rules can be verified with plain unit tests.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
 use logseq_graph::domain::TaskMarker;
@@ -29,13 +29,18 @@ pub fn task_lookup(tasks: &[Task]) -> HashMap<&TaskId, &Task> {
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub struct TaskHierarchy {
     pub depth: usize,
+    pub parent: Option<usize>,
+    pub children: usize,
     pub progress: Option<(usize, usize)>,
 }
 
 /// Resolve visible task ancestry and direct-child progress once per list, not per row.
 pub fn task_hierarchy(tasks: &[Task], visible: &[usize]) -> HashMap<usize, TaskHierarchy> {
     let identities = task_lookup(tasks);
-    let visible_ids: HashSet<_> = visible.iter().map(|&index| tasks[index].id()).collect();
+    let visible_ids: HashMap<_, _> = visible
+        .iter()
+        .map(|&index| (tasks[index].id(), index))
+        .collect();
     let parents: HashMap<_, _> = identities
         .values()
         .flat_map(|task| {
@@ -46,14 +51,18 @@ pub fn task_hierarchy(tasks: &[Task], visible: &[usize]) -> HashMap<usize, TaskH
                 .map(move |id| (id, task.id()))
         })
         .collect();
-    visible
+    let mut hierarchy: HashMap<_, _> = visible
         .iter()
         .map(|&index| {
             let task = &tasks[index];
             let mut depth = 0;
             let mut parent = parents.get(task.id()).copied();
+            let mut visible_parent = None;
             while let Some(id) = parent {
-                depth += usize::from(visible_ids.contains(id));
+                if let Some(&index) = visible_ids.get(id) {
+                    visible_parent.get_or_insert(index);
+                    depth += 1;
+                }
                 parent = parents.get(id).copied();
             }
             let (done, total) = task
@@ -70,9 +79,53 @@ pub fn task_hierarchy(tasks: &[Task], visible: &[usize]) -> HashMap<usize, TaskH
                 index,
                 TaskHierarchy {
                     depth,
+                    parent: visible_parent,
+                    children: 0,
                     progress: (total > 0).then_some((done, total)),
                 },
             )
+        })
+        .collect();
+    for index in visible {
+        if let Some(parent) = hierarchy[index].parent {
+            hierarchy.get_mut(&parent).unwrap().children += 1;
+        }
+    }
+    hierarchy
+}
+
+/// Keep each visible subtree together, in source order, in its root task's section.
+pub fn nest_task_groups<G>(
+    tasks: &[Task],
+    groups: Vec<(G, Vec<usize>)>,
+    hierarchy: &HashMap<usize, TaskHierarchy>,
+) -> Vec<(G, Vec<usize>)> {
+    let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (&index, node) in hierarchy {
+        if let Some(parent) = node.parent {
+            children.entry(parent).or_default().push(index);
+        }
+    }
+    for children in children.values_mut() {
+        children.sort_by_key(|&index| tasks[index].block_position());
+    }
+    groups
+        .into_iter()
+        .filter_map(|(group, indices)| {
+            let mut nested = Vec::new();
+            for root in indices
+                .into_iter()
+                .filter(|index| hierarchy[index].parent.is_none())
+            {
+                let mut pending = vec![root];
+                while let Some(index) = pending.pop() {
+                    nested.push(index);
+                    if let Some(children) = children.get(&index) {
+                        pending.extend(children.iter().rev().copied());
+                    }
+                }
+            }
+            (!nested.is_empty()).then_some((group, nested))
         })
         .collect()
 }
@@ -331,6 +384,80 @@ mod tests {
         let hierarchy = task_hierarchy(&tasks, &[0, 1]);
         assert_eq!(hierarchy[&0], TaskHierarchy::default());
         assert_eq!(hierarchy[&1], TaskHierarchy::default());
+    }
+
+    #[test]
+    fn nested_groups_keep_subtrees_in_source_order_under_the_root_section() {
+        let (_tmp, tasks) = load(
+            "- TODO Parent\n  - TODO First\n    - DOING Grandchild\n  - DOING Second\n- DOING Other\n",
+        );
+        let indices: HashMap<_, _> = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, task)| (task.title.as_str(), i))
+            .collect();
+        let hierarchy = task_hierarchy(&tasks, &(0..tasks.len()).collect::<Vec<_>>());
+        let groups = nest_task_groups(
+            &tasks,
+            vec![
+                (
+                    Group::Working,
+                    vec![indices["Grandchild"], indices["Second"], indices["Other"]],
+                ),
+                (Group::Today, vec![indices["Parent"], indices["First"]]),
+            ],
+            &hierarchy,
+        );
+        let titles: Vec<_> = groups
+            .iter()
+            .map(|(group, indices)| {
+                (
+                    *group,
+                    indices
+                        .iter()
+                        .map(|&i| tasks[i].title.as_str())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                (Group::Working, vec!["Other"]),
+                (
+                    Group::Today,
+                    vec!["Parent", "First", "Grandchild", "Second"]
+                )
+            ]
+        );
+        assert_eq!(hierarchy[&indices["Parent"]].children, 2);
+        assert_eq!(
+            hierarchy[&indices["Grandchild"]].parent,
+            Some(indices["First"])
+        );
+        let filtered = task_hierarchy(&tasks, &[indices["Parent"], indices["Grandchild"]]);
+        assert_eq!(filtered[&indices["Grandchild"]].depth, 1);
+        assert_eq!(
+            filtered[&indices["Grandchild"]].parent,
+            Some(indices["Parent"])
+        );
+    }
+
+    #[test]
+    fn task_nesting_has_no_fixed_presentation_depth_limit() {
+        let source: String = (0..64)
+            .map(|level| format!("{}- TODO Level {level}\n", "  ".repeat(level)))
+            .collect();
+        let (_tmp, tasks) = load(&source);
+        assert_eq!(tasks.len(), 64);
+        let visible: Vec<_> = (0..tasks.len()).rev().collect();
+        let hierarchy = task_hierarchy(&tasks, &visible);
+        let groups = nest_task_groups(&tasks, vec![(Group::Page, visible)], &hierarchy);
+        let nested = &groups[0].1;
+        for (depth, &index) in nested.iter().enumerate() {
+            assert_eq!(hierarchy[&index].depth, depth);
+            assert_eq!(tasks[index].title, format!("Level {depth}"));
+        }
     }
 
     #[test]

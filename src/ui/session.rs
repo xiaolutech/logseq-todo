@@ -243,6 +243,9 @@ impl TodoApp {
             if self.selected.as_ref() == Some(old_id) {
                 self.selected = Some(id.clone());
             }
+            if self.collapsed_tasks.remove(old_id) {
+                self.collapsed_tasks.insert(id.clone());
+            }
             if let Some(editor) = self.editor.as_mut().filter(|editor| &editor.task == old_id) {
                 editor.task = id.clone();
             }
@@ -381,6 +384,9 @@ impl TodoApp {
         let after = tasks.iter().find(|task| target.same_position(task));
         let edited_id = after.map(|task| task.id().clone());
         if let Some(id) = edited_id.as_ref().filter(|id| *id != target.id()) {
+            if edit_ok && self.collapsed_tasks.remove(target.id()) {
+                self.collapsed_tasks.insert(id.clone());
+            }
             if edit_ok && self.selected.as_ref() == Some(target.id()) {
                 self.selected = Some(id.clone());
             }

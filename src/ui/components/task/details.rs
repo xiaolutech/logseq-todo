@@ -73,6 +73,7 @@ impl RenderOnce for TaskDetails {
             .child(div().ml(px(32.)).child(self.planning()))
             .child(
                 div().ml(px(32.)).mt_3().child(TaskOutline {
+                    locale: self.locale,
                     rows: std::mem::take(&mut self.outline),
                     busy: self.busy,
                     palette: p,

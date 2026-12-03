@@ -4,7 +4,9 @@ use logseq_todo::tasks::{Task, TaskId};
 
 use super::TaskAction;
 use super::marker::{StatusCircle, StatusPill};
+use super::open::OpenTask;
 use super::title::rich_text;
+use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
 
@@ -19,6 +21,7 @@ pub(in crate::ui) struct OutlineRow {
 pub(super) struct TaskOutline {
     pub rows: Vec<OutlineRow>,
     pub busy: bool,
+    pub locale: Locale,
     pub palette: Palette,
     pub on_select: EventHandler<TaskId>,
     pub on_change: EventHandler<(TaskId, TaskAction)>,
@@ -36,7 +39,7 @@ impl RenderOnce for TaskOutline {
                 let nested = row.level.saturating_sub(1);
                 let mut line = div()
                     .id(("outline-row", index))
-                    .ml(px(nested as f32 * 18.))
+                    .ml(px(nested.min(3) as f32 * 18.))
                     .py(px(5.))
                     .flex()
                     .items_start()
@@ -75,7 +78,12 @@ impl RenderOnce for TaskOutline {
                                 .when(task.status == TaskMarker::Done, |el| el.line_through())
                                 .on_click(self.on_select.listener(task.id().clone()))
                                 .child(rich_text(task.title.clone(), p)),
-                        );
+                        )
+                        .child(OpenTask {
+                            locale: self.locale,
+                            palette: p,
+                            on_open: self.on_select.map(move |()| task.id().clone()),
+                        });
                 } else {
                     line = line
                         .child(

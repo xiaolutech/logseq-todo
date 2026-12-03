@@ -1,4 +1,8 @@
 app-name = Logseq Todo
+open-task = Open task
+expand-subtasks = Expand subtasks
+collapse-subtasks = Collapse subtasks
+task-level = Level { $count }
 language-name = English
 today = Today
 overdue = Overdue

@@ -46,10 +46,12 @@ impl TodoApp {
             compact: self.compact,
             depth: hierarchy.depth,
             progress: hierarchy.progress,
+            expanded: (hierarchy.children > 0).then(|| !self.collapsed_tasks.contains(task.id())),
             locale: self.locale,
             today: self.today,
-            page: (self.terminal_view()
-                || matches!(self.view, View::Today | View::Upcoming | View::Someday))
+            page: (hierarchy.depth == 0
+                && (self.terminal_view()
+                    || matches!(self.view, View::Today | View::Upcoming | View::Someday)))
             .then(|| page_label(task, self.locale)),
             activity_time: self
                 .terminal_view()
@@ -70,6 +72,7 @@ impl TodoApp {
             TaskRowEvent::Select => ViewAction::SelectTask(id.clone()),
             TaskRowEvent::Activate(change) => ViewAction::ActivateTask(id.clone(), change),
             TaskRowEvent::Edit(change) => ViewAction::EditTask(id.clone(), change),
+            TaskRowEvent::ToggleSubtasks => ViewAction::ToggleSubtasks(id.clone()),
         })
     }
 

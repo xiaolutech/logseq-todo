@@ -17,6 +17,7 @@ pub(super) enum ViewAction {
     Navigate(View),
     ToggleShortcuts,
     SelectTask(TaskId),
+    ToggleSubtasks(TaskId),
     EditTask(TaskId, TaskAction),
     ActivateTask(TaskId, TaskAction),
     CloseDetails,
@@ -95,6 +96,14 @@ impl TodoApp {
                 }
             }
             ViewAction::EditTask(id, change) => self.queue_edit(id, change.into(), cx),
+            ViewAction::ToggleSubtasks(id) => {
+                if !self.collapsed_tasks.remove(&id) {
+                    self.collapsed_tasks.insert(id.clone());
+                }
+                self.selected = Some(id);
+                self.focus.focus(window, cx);
+                cx.notify();
+            }
             ViewAction::ActivateTask(id, change) => {
                 self.focus.focus(window, cx);
                 self.queue_edit(id, change.into(), cx);

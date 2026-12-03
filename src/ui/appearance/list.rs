@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use gpui::{
     AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Render, WeakEntity, Window,
     deferred, div, list, prelude::*, px, rgb,
@@ -9,7 +11,7 @@ use gpui_component::{
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{
-    presentation::{TaskHierarchy, task_hierarchy},
+    presentation::{TaskHierarchy, nest_task_groups, task_hierarchy},
     tasks::View,
 };
 
@@ -52,9 +54,26 @@ impl TodoApp {
         }
     }
 
-    fn prepare_entries(&mut self) -> (Vec<Entry>, usize, usize) {
+    fn prepare_entries(&mut self) -> (Vec<Entry>, usize, usize, HashMap<usize, TaskHierarchy>) {
         let mut entries = Vec::new();
-        for (group, (section, tasks)) in self.groups().into_iter().enumerate() {
+        let groups = self.groups();
+        let visible = groups
+            .iter()
+            .flat_map(|(_, tasks)| tasks.iter().copied())
+            .collect::<Vec<_>>();
+        let mut hierarchy = task_hierarchy(&self.tasks, &visible);
+        let mut total = visible.len();
+        let groups = if self.terminal_view() {
+            for node in hierarchy.values_mut() {
+                node.depth = 0;
+                node.parent = None;
+                node.children = 0;
+            }
+            groups
+        } else {
+            nest_task_groups(&self.tasks, groups, &hierarchy)
+        };
+        for (group, (section, tasks)) in groups.into_iter().enumerate() {
             entries.push(if section == Group::Activity {
                 Entry::Activity {
                     known: self.activity.time(&self.tasks[tasks[0]]).is_some(),
@@ -68,20 +87,32 @@ impl TodoApp {
                     gap: group != 0,
                 }
             });
-            entries.extend(tasks.into_iter().map(|index| Entry::Task { index }));
+            entries.extend(
+                tasks
+                    .into_iter()
+                    .filter(|index| self.subtask_visible(*index, &hierarchy))
+                    .map(|index| Entry::Task { index }),
+            );
         }
         let completed = self.completed_indices().collect::<Vec<_>>();
         let completed_count = completed.len();
         if !completed.is_empty() {
             entries.push(Entry::Completed(completed.len()));
             if self.show_completed {
-                entries.extend(completed.into_iter().map(|index| Entry::Task { index }));
+                total += completed_count;
+                let completed_hierarchy = task_hierarchy(&self.tasks, &completed);
+                let groups =
+                    nest_task_groups(&self.tasks, vec![((), completed)], &completed_hierarchy);
+                hierarchy.extend(completed_hierarchy);
+                entries.extend(
+                    groups
+                        .into_iter()
+                        .flat_map(|(_, tasks)| tasks)
+                        .filter(|index| self.subtask_visible(*index, &hierarchy))
+                        .map(|index| Entry::Task { index }),
+                );
             }
         }
-        let total = entries
-            .iter()
-            .filter(|entry| matches!(entry, Entry::Task { .. }))
-            .count();
         let len = entries.len() + 1;
         let old_len = self.entries.len() + 1;
         if let Some((mut offset, anchor)) = self.external_anchor.take() {
@@ -116,7 +147,18 @@ impl TodoApp {
                 .splice(prefix + 1..old_len - suffix, len - prefix - suffix - 1);
         }
         self.entries.clone_from(&entries);
-        (entries, total, completed_count)
+        (entries, total, completed_count, hierarchy)
+    }
+
+    fn subtask_visible(&self, index: usize, hierarchy: &HashMap<usize, TaskHierarchy>) -> bool {
+        let mut parent = hierarchy[&index].parent;
+        while let Some(index) = parent {
+            if self.collapsed_tasks.contains(self.tasks[index].id()) {
+                return false;
+            }
+            parent = hierarchy[&index].parent;
+        }
+        true
     }
 
     fn entry_row(
@@ -277,12 +319,7 @@ impl TodoApp {
             .on_double_click(|_, window, _| window.titlebar_double_click())
     }
     fn task_list(&mut self, p: Palette, cx: &Context<Self>) -> Div {
-        let (entries, total, completed_count) = self.prepare_entries();
-        let visible = entries
-            .iter()
-            .filter_map(|entry| entry.task_index())
-            .collect::<Vec<_>>();
-        let hierarchy = task_hierarchy(&self.tasks, &visible);
+        let (entries, total, completed_count, hierarchy) = self.prepare_entries();
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {

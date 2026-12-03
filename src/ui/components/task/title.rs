@@ -23,7 +23,7 @@ impl RenderOnce for TaskTitle {
         let p = self.palette;
         div()
             .min_w_0()
-            .truncate()
+            .line_clamp(2)
             .text_size(px(14.))
             .line_height(px(22.))
             .when(!self.active, |el| el.text_color(rgb(p.muted)))

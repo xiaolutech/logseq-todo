@@ -3,6 +3,41 @@
 use super::*;
 
 #[gpui::test]
+fn explicit_open_buttons_drill_through_nested_task_zoom(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let source: String = (0..12)
+        .map(|level| format!("{}- DOING Level {level}\n", "  ".repeat(level)))
+        .collect();
+    let (_graph, view, window) = open_rooted_graph(cx, &source);
+    for level in 0..12 {
+        let open = window.update(|window, _| {
+            gpui_base::test_support::find_all(window, &[], &"open-task".into())
+                .first()
+                .expect("each task has a distinct Zoom affordance")
+                .bounds()
+        });
+        window.simulate_click(open.center(), Modifiers::default());
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            let selected = &app.editor.as_ref().unwrap().task;
+            assert_eq!(
+                app.tasks[app.task_index(selected).unwrap()].title,
+                format!("Level {level}")
+            );
+        });
+    }
+    assert!(
+        window.debug_bounds("open-task").is_none(),
+        "leaf tasks have no further subtask Zoom"
+    );
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).editor.is_none()));
+}
+
+#[gpui::test]
 fn narrow_zoom_scrolls_the_entire_outline(cx: &mut gpui::TestAppContext) {
     use gpui::{ScrollDelta, ScrollEvent, TouchPhase, point, size};
 
