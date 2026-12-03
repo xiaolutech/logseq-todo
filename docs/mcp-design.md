@@ -27,7 +27,7 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
-| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `start_task`, `pause_task` only |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `start_task`, `pause_task`, `complete_task` only |
 | Provenance | `id::`, `source:: agent`, `op::` written as data on agent-created children; informational, not a UI feature |
 
 ### Non-goals
@@ -261,12 +261,21 @@ The write uses the same `Change::Status` path the keyboard shortcut uses, throug
 queue, so external edits still conflict-check and the undo stack is invalidated the way a UI status
 change does. Neither tool touches text, dates, priority or properties.
 
+### `complete_task` — write (status only)
+
+Input: `task_id` (required).
+
+Marks the task `DONE` through `Change::Complete`, the same path as the `x` shortcut. That
+`Change` is a toggle, so the tool guards both ends itself: a task already `DONE` answers
+`changed: false` instead of reopening, and a `CANCELED` task answers `wrong_status` instead of
+being revived. Only a task that is neither is written, which keeps a retried call safe.
+
 ### Tool annotations and errors
 
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
 all `readOnlyHint: true`. `append_progress`:
 `destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. `start_task` and
-`pause_task`: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`. Tool failures
+`pause_task`, `complete_task`: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`. Tool failures
 are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
 `no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
 and `structuredContent` as required by 2026-07-28. `server/discover` advertises only
@@ -292,7 +301,7 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
   amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
   `Command::Mcp`. No other ADR changes.
-- The eight tools are exposed over stdio through the bridge and answer `server/discover`,
+- The nine tools are exposed over stdio through the bridge and answer `server/discover`,
   `tools/list` and `tools/call` with 2026-07-28-shaped results.
 - Unit tests: tool input validation; "current" membership uses the app's view policy; context
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;
