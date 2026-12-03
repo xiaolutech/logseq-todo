@@ -59,6 +59,8 @@ pub struct TodoApp {
     _day_timer: gpui::Task<()>,
     _day_activation: gpui::Subscription,
     _mcp: gpui::Task<()>,
+    mcp_queue: async_channel::Sender<mcp::Envelope>,
+    mcp_server: Option<mcp::Server>,
     pending: VecDeque<Command>,
     in_flight: bool,
     error: Option<String>,
@@ -130,11 +132,17 @@ impl TodoApp {
         let (_day_timer, _day_activation) = day::observe(window, cx);
         let today = clock().date_naive();
         let (mcp_queue, mcp_incoming) = async_channel::unbounded::<mcp::Envelope>();
-        if !cfg!(test)
-            && let Err(error) = mcp::start_server(mcp_queue, &config.mcp)
-        {
-            eprintln!("MCP server could not start: {error}");
-        }
+        let mcp_server = if cfg!(test) {
+            None
+        } else {
+            match mcp::start(mcp_queue.clone(), &config.mcp) {
+                Ok(server) => server,
+                Err(error) => {
+                    eprintln!("MCP server could not start: {error}");
+                    None
+                }
+            }
+        };
         let _appearance = {
             let this = cx.entity().downgrade();
             window.observe_window_appearance(move |window, cx| {
@@ -174,6 +182,8 @@ impl TodoApp {
             _day_timer,
             _day_activation,
             _mcp,
+            mcp_queue,
+            mcp_server,
             pending: VecDeque::new(),
             in_flight: false,
             error: None,
@@ -315,6 +325,24 @@ impl TodoApp {
         if let Err(error) = on_disk.save_to(file) {
             self.error = Some(self.locale.error(error_key, error));
         }
+    }
+
+    /// Listen again with the settings that were just changed.
+    ///
+    /// The old socket is closed before the new one is opened, so a fixed port can move between
+    /// listeners in one process and no request is answered by a server nobody configured.
+    pub(super) fn restart_mcp(&mut self, cx: &mut Context<Self>) {
+        if let Some(server) = self.mcp_server.take() {
+            server.stop();
+        }
+        if cfg!(test) {
+            return;
+        }
+        match mcp::start(self.mcp_queue.clone(), &self.config.mcp) {
+            Ok(server) => self.mcp_server = server,
+            Err(error) => self.error = Some(self.locale.error("error-mcp-listen", error)),
+        }
+        cx.notify();
     }
 
     /// Follow the system's light or dark when the settings ask for it.

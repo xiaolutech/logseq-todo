@@ -56,7 +56,9 @@ GUI process: MCP server ──Command::Mcp──▶ one command queue ──▶ 
                                                     └── file watcher / Logseq / git / iCloud
 ```
 
-- The GUI client opens a loopback TCP socket at startup, on an ephemeral port. The address, a
+- The GUI client opens a loopback TCP socket at startup, on an ephemeral port unless the
+  settings name one. Changing the port or token closes that socket and opens the next one in the
+  same process, so a fixed endpoint needs no restart. The address, a
   per-launch salt and an HMAC-SHA256 proof of the token under that salt are written to
   `mcp-endpoint` in the app's config dir with `0600` permissions; the bridge sends the proof
   before any request. The token itself never reaches that file, so a credential captured from a
