@@ -8,7 +8,10 @@ use gpui_component::{
     calendar::Date,
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
-use logseq_todo::tasks::View;
+use logseq_todo::{
+    presentation::{TaskHierarchy, task_hierarchy},
+    tasks::View,
+};
 
 use super::super::day::to_civil;
 use super::super::{Group, TodoApp};
@@ -116,7 +119,13 @@ impl TodoApp {
         (entries, total, completed_count)
     }
 
-    fn entry_row(&self, entry: Entry, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn entry_row(
+        &self,
+        entry: Entry,
+        hierarchy: TaskHierarchy,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.locale;
         match entry {
             Entry::Section {
@@ -127,7 +136,7 @@ impl TodoApp {
             } => self
                 .section_header(section, &self.tasks[first], count, gap, p)
                 .into_any_element(),
-            Entry::Task { index } => self.task_row(index, p, cx),
+            Entry::Task { index } => self.task_row(index, hierarchy, p, cx),
             Entry::Completed(count) => div()
                 .id("completed")
                 .mt_6()
@@ -269,6 +278,11 @@ impl TodoApp {
     }
     fn task_list(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let (entries, total, completed_count) = self.prepare_entries();
+        let visible = entries
+            .iter()
+            .filter_map(|entry| entry.task_index())
+            .collect::<Vec<_>>();
+        let hierarchy = task_hierarchy(&self.tasks, &visible);
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
@@ -276,7 +290,13 @@ impl TodoApp {
                     app.heading_notices(total, completed_count, p, cx)
                         .into_any_element()
                 } else {
-                    app.entry_row(entries[i - 1], p, cx)
+                    let entry = entries[i - 1];
+                    let layout = entry
+                        .task_index()
+                        .and_then(|index| hierarchy.get(&index))
+                        .copied()
+                        .unwrap_or_default();
+                    app.entry_row(entry, layout, p, cx)
                 };
                 div()
                     .w_full()

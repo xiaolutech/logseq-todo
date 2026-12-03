@@ -5,7 +5,7 @@ use std::{
 
 use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 use logseq_todo::{
-    presentation::calendar_buckets,
+    presentation::{TaskHierarchy, calendar_buckets, task_hierarchy},
     tasks::{Task, TaskId, View},
 };
 
@@ -24,7 +24,13 @@ use crate::ui::theme::Palette;
 use crate::ui::view_actions::ViewAction;
 
 impl TodoApp {
-    pub(super) fn task_row(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn task_row(
+        &self,
+        index: usize,
+        hierarchy: TaskHierarchy,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let task = &self.tasks[index];
         TaskRow {
             index,
@@ -41,8 +47,8 @@ impl TodoApp {
             editable: !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving),
             selected: self.selected.as_ref() == Some(task.id()),
             compact: self.compact,
-            depth: 0,
-            progress: None,
+            depth: hierarchy.depth,
+            progress: hierarchy.progress,
             locale: self.locale,
             today: self.today,
             page: (self.terminal_view()
@@ -86,6 +92,7 @@ impl TodoApp {
             page: page_label(task, self.locale),
             view: self.locale.view(self.view),
             outline: outline_rows(task, &self.tasks),
+            progress: task_hierarchy(&self.tasks, &[index])[&index].progress,
             input: editor.input.clone(),
             dates: editor.dates.clone(),
             locale: self.locale,
@@ -237,7 +244,6 @@ impl TodoApp {
     }
 }
 
-/// The keys `TodoApp::key_down` binds, in legend order.
 fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
     let tasks: HashMap<_, _> = tasks.iter().map(|task| (task.id(), task)).collect();
     let mut pending = task
@@ -262,6 +268,7 @@ fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
     rows
 }
 
+/// The keys `TodoApp::key_down` binds, in legend order.
 fn shortcuts(lang: Locale) -> Vec<Shortcut> {
     [
         ("j / k", lang.text("shortcut-move")),

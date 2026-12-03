@@ -9,7 +9,6 @@ use gpui_component::{
     date_picker::{DatePicker, DatePickerState, DateRangePreset},
     input::{Textarea, TextareaState},
 };
-use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::Task;
 use logseq_todo::tasks::TaskId;
 
@@ -41,6 +40,7 @@ pub(in crate::ui) struct TaskDetails {
     pub page: String,
     pub view: String,
     pub outline: Vec<OutlineRow>,
+    pub progress: Option<(usize, usize)>,
     pub input: Entity<TextareaState>,
     /// SCHEDULED, then DEADLINE.
     pub dates: [Entity<DatePickerState>; 2],
@@ -71,12 +71,17 @@ impl RenderOnce for TaskDetails {
             .child(div().ml(px(32.)).mb_2().child(source))
             .child(self.text())
             .child(div().ml(px(32.)).child(self.planning()))
-            .child(div().ml(px(32.)).mt_3().child(TaskOutline {
-                rows: std::mem::take(&mut self.outline),
-                busy: self.busy,
-                palette: p,
-                on_event: self.on_event.clone(),
-            }));
+            .child(
+                div().ml(px(32.)).mt_3().child(TaskOutline {
+                    rows: std::mem::take(&mut self.outline),
+                    busy: self.busy,
+                    palette: p,
+                    on_select: self.on_event.map(TaskDetailsEvent::Select),
+                    on_change: self
+                        .on_event
+                        .map(|(id, action)| TaskDetailsEvent::EditSubtask(id, action)),
+                }),
+            );
         div()
             .id("task-details")
             .debug_selector(|| "task-zoom".into())
@@ -224,16 +229,6 @@ impl TaskDetails {
             .map(|(state, label)| {
                 field(label).child(div().min_w_0().flex_1().child(self.date_field(state)))
             });
-        let total = self.outline.iter().filter(|row| row.task.is_some()).count();
-        let completed = self
-            .outline
-            .iter()
-            .filter(|row| {
-                row.task
-                    .as_ref()
-                    .is_some_and(|task| task.status == TaskMarker::Done)
-            })
-            .count();
         div()
             .mt_3()
             .border_b_1()
@@ -255,7 +250,7 @@ impl TaskDetails {
                         .child(self.page.clone()),
                 ),
             )
-            .when(total > 0, |el| {
+            .when_some(self.progress, |el, (completed, total)| {
                 el.child(
                     field(lang.text("progress")).child(
                         div()
