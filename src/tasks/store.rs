@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 use super::change::{BulletEditError, Change, SourceAssignment, StatusUndo, TaskEditError};
 use super::task::{
-    BlockFold, ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts,
-    parent_title, preview_text,
+    BlockFold, ChildBullet, OutlineEntry, Task, TaskId, bullet_version, editable_facts,
+    editable_parts, parent_title, preview_text,
 };
 use super::view::status_group;
 
@@ -341,6 +341,8 @@ impl TaskStore {
                             level: depth - task.depth,
                         },
                         task: identities.get(&block.preorder()).cloned(),
+                        block_id: block.durable_id().map(|id| TaskId::durable(id).to_string()),
+                        version: bullet_version(block.text()),
                     });
                 }
                 if positions.contains(&block.preorder()) {
@@ -611,11 +613,12 @@ pub struct BacklinkInfo {
     pub text: String,
 }
 
-/// The id of a child appended by the MCP server.
+/// The id and content version of a child appended by the MCP server.
 #[derive(Clone, Debug)]
 pub struct AppendResult {
     pub id: String,
     pub parent_id: String,
+    pub version: String,
 }
 
 /// One note bullet resolved from the id its block states.
@@ -704,7 +707,12 @@ impl TaskStore {
                 json!({ "status": "ambiguous", "pages": pages })
             }
             logseq_graph::domain::BlockRefResolution::Found { page, block } => {
-                json!({ "status": "found", "page": page, "text": block.text() })
+                json!({
+                    "status": "found",
+                    "page": page,
+                    "text": block.text(),
+                    "version": bullet_version(block.text()),
+                })
             }
         })
     }
@@ -760,7 +768,7 @@ impl TaskStore {
                 Err(BulletEditError::Ambiguous(pages).into())
             }
             BlockRefResolution::Found { page, block } => {
-                ensure!(!is_task_content(block.text()), BulletEditError::IsTask);
+                ensure!(!is_indexed_task(block.text()), BulletEditError::IsTask);
                 Ok(BulletTarget {
                     page,
                     selector: block.selector().clone(),
@@ -770,14 +778,28 @@ impl TaskStore {
     }
 
     /// The snapshot a note write commits against, checked so a concurrent edit is refused.
-    fn bullet_snapshot(&mut self, target: &BulletTarget) -> Result<(RootedSnapshot, Vec<u32>)> {
+    fn bullet_snapshot(
+        &mut self,
+        target: &BulletTarget,
+        expected_version: &str,
+    ) -> Result<(RootedSnapshot, Vec<u32>)> {
+        let current = self
+            .graph
+            .reads(Freshness::LastScan)
+            .block(&target.selector)?
+            .into_value()
+            .context(BulletEditError::Stale)?;
+        // Re-check on the indexed block and verify the file still matches the index revision.
+        ensure!(!is_indexed_task(current.text()), BulletEditError::IsTask);
+        ensure!(
+            bullet_version(current.text()) == expected_version.trim(),
+            BulletEditError::Stale
+        );
         let snapshot = self
             .current_snapshot(&target.page, &target.selector)?
             .context(BulletEditError::Stale)?;
-        // Re-check on the bytes being committed, not on the earlier view: a task bullet never
-        // reaches a note write even when the id resolved to one a moment ago.
         ensure!(
-            !is_task_content(snapshot.root().text()),
+            !is_indexed_task(snapshot.root().text()),
             BulletEditError::IsTask
         );
         let path = snapshot.root().child_path().to_vec();
@@ -787,21 +809,18 @@ impl TaskStore {
     }
 
     /// Replace the text of an existing note bullet, keeping its properties and children.
-    pub fn edit_bullet(&mut self, block_id: &str, text: &str) -> Result<()> {
+    ///
+    /// Returns the bullet's new content version token.
+    pub fn edit_bullet(
+        &mut self,
+        block_id: &str,
+        expected_version: &str,
+        text: &str,
+    ) -> Result<String> {
         let text = text.trim();
-        ensure!(
-            !text.is_empty() && !text.contains(['\n', '\r']),
-            BulletEditError::InvalidText
-        );
-        let facts = editable_facts(text);
-        ensure!(
-            facts.blocks().len() == 1
-                && facts.blocks()[0].task_marker().is_none()
-                && !facts.blocks()[0].editable_text().trim().is_empty(),
-            BulletEditError::InvalidText
-        );
+        ensure!(is_valid_note_line(text), BulletEditError::InvalidText);
         let target = self.bullet_target(block_id)?;
-        let (snapshot, path) = self.bullet_snapshot(&target)?;
+        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
         self.graph.commit_page(&PageCommit::new(
             snapshot.page(),
             snapshot.version().clone(),
@@ -810,19 +829,27 @@ impl TaskStore {
                 text: text.to_owned(),
             }],
         ))?;
-        Ok(())
+        let updated = self
+            .graph
+            .reads(Freshness::LastScan)
+            .block(&target.selector)?
+            .into_value()
+            .context(BulletEditError::Stale)?;
+        Ok(bullet_version(updated.text()))
     }
 
     /// Delete a note bullet; its children move up into its place.
-    pub fn delete_bullet(&mut self, block_id: &str) -> Result<()> {
+    ///
+    /// Returns the name of the page that was modified.
+    pub fn delete_bullet(&mut self, block_id: &str, expected_version: &str) -> Result<String> {
         let target = self.bullet_target(block_id)?;
-        let (snapshot, path) = self.bullet_snapshot(&target)?;
+        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
         self.graph.commit_page(&PageCommit::new(
             snapshot.page(),
             snapshot.version().clone(),
             vec![PageOperation::UnwrapBlock { block: path }],
         ))?;
-        Ok(())
+        Ok(target.page)
     }
 
     /// Create one task on a page, on a journal day, or under an existing task.
@@ -1075,18 +1102,18 @@ impl TaskStore {
                 }
                 let marker = format!("op:: {op}");
                 if block.text().lines().any(|line| line.trim() == marker) {
-                    let id = match block.durable_id() {
-                        Some(id) => id.clone(),
+                    let (id, text) = match block.durable_id() {
+                        Some(id) => (id.clone(), block.text().to_owned()),
                         None => {
-                            self.graph
-                                .ensure_block_id(block.selector())?
-                                .into_value()
-                                .id
+                            let ensured =
+                                self.graph.ensure_block_id(block.selector())?.into_value();
+                            (ensured.id, ensured.block.text().to_owned())
                         }
                     };
                     return Ok(AppendResult {
                         id: TaskId::durable(&id).to_string(),
                         parent_id,
+                        version: bullet_version(&text),
                     });
                 }
             }
@@ -1104,11 +1131,42 @@ impl TaskStore {
         if let Some(op) = op_id {
             self.graph.upsert_block_property(&durable, "op", op)?;
         }
+        let stored = self
+            .graph
+            .reads(Freshness::LastScan)
+            .block(&durable)?
+            .into_value()
+            .context("Appended block is missing")?;
         Ok(AppendResult {
             id: TaskId::durable(&ensured.id).to_string(),
             parent_id,
+            version: bullet_version(stored.text()),
         })
     }
+}
+
+/// Whether `logseq-graph` indexes this raw block text as a task.
+fn is_indexed_task(text: &str) -> bool {
+    editable_facts(text)
+        .blocks()
+        .first()
+        .is_some_and(|block| block.task_marker().is_some())
+}
+
+/// Whether one line of note text stays a non-task bullet even after `id::` is preserved below it.
+fn is_valid_note_line(text: &str) -> bool {
+    if text.is_empty() || text.contains(['\n', '\r']) {
+        return false;
+    }
+    let plain = editable_facts(text);
+    let with_id = editable_facts(&format!(
+        "{text}\nid:: 00000000-0000-4000-8000-000000000000"
+    ));
+    plain.blocks().len() == 1
+        && plain.blocks()[0].task_marker().is_none()
+        && !plain.blocks()[0].editable_text().trim().is_empty()
+        && with_id.blocks().len() == 1
+        && with_id.blocks()[0].task_marker().is_none()
 }
 
 /// Whether a stored block is a task, judged on its content alone.

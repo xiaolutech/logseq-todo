@@ -111,11 +111,20 @@ impl TodoApp {
         let id = request.id.clone();
         let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let operation = cx.background_executor().spawn(async move {
+            let mut deleted_page = None;
             let response = match request.kind {
                 mcp::RequestKind::Call { name, arguments } => {
                     let result = mcp::execute(&mut store, &tasks, today, &name, &arguments);
                     let result: serde_json::Value =
                         serde_json::from_str(&result).unwrap_or_default();
+                    if name == "delete_bullet"
+                        && result.get("isError").and_then(serde_json::Value::as_bool) == Some(false)
+                    {
+                        deleted_page = result
+                            .pointer("/structuredContent/page")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                    }
                     serde_json::to_string(&mcp::success(&id, result)).unwrap_or_default()
                 }
                 _ => mcp::direct_response(&request),
@@ -126,10 +135,10 @@ impl TodoApp {
             let undo_current = pending_undo
                 .as_ref()
                 .is_none_or(|undo| store.status_undo_is_current(undo));
-            (store, response, refreshed, undo_current)
+            (store, response, refreshed, undo_current, deleted_page)
         });
         cx.spawn(async move |this, cx| {
-            let (store, response, refreshed, undo_current) = operation.await;
+            let (store, response, refreshed, undo_current, deleted_page) = operation.await;
             let _ = reply.send(response).await;
             this.update(cx, |app, cx| {
                 app.in_flight = false;
@@ -138,7 +147,7 @@ impl TodoApp {
                     app.undo = None;
                 }
                 match refreshed {
-                    Ok(tasks) => app.apply_mcp_tasks(tasks, cx),
+                    Ok(tasks) => app.apply_mcp_tasks(tasks, deleted_page.as_deref(), cx),
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
                 app.pump(cx);
@@ -150,8 +159,14 @@ impl TodoApp {
         .detach();
     }
 
-    /// Progress notes preserve task order, but can shift every later positional identity.
-    fn apply_mcp_tasks(&mut self, tasks: Vec<Task>, cx: &mut Context<Self>) {
+    /// Progress notes and deleted bullets preserve task order, but can shift later positional
+    /// identities on the affected page.
+    fn apply_mcp_tasks(
+        &mut self,
+        tasks: Vec<Task>,
+        deleted_page: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let mut before: Vec<_> = self.tasks.iter().collect();
         let mut after: Vec<_> = tasks.iter().collect();
         for ordered in [&mut before, &mut after] {
@@ -161,10 +176,18 @@ impl TodoApp {
                     .then(a.block_position().cmp(&b.block_position()))
             });
         }
+        let position_ok = |before: &Task, after: &Task| {
+            if deleted_page == Some(before.page()) {
+                before.block_position().saturating_sub(1) <= after.block_position()
+                    && after.block_position() <= before.block_position()
+            } else {
+                before.block_position() <= after.block_position()
+            }
+        };
         if before.len() != after.len()
             || before.iter().zip(&after).any(|(before, after)| {
                 before.page() != after.page()
-                    || before.block_position() > after.block_position()
+                    || !position_ok(before, after)
                     || before.status != after.status
                     || before.editable_text() != after.editable_text()
             })
@@ -178,11 +201,8 @@ impl TodoApp {
             .filter(|(before, after)| before.id() != after.id())
             .map(|(before, after)| (before.clone(), after.clone()))
             .collect();
-        // Later tasks move first so an old positional activity key is not overwritten early.
-        for (before, after) in changes.iter().rev() {
-            if let Err(error) = self.activity.record(before, after) {
-                self.error = Some(self.locale.error("error-record-activity", error));
-            }
+        if let Err(error) = self.activity.migrate(&changes) {
+            self.error = Some(self.locale.error("error-record-activity", error));
         }
         let remap: HashMap<_, _> = changes
             .iter()

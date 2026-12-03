@@ -116,6 +116,8 @@ impl ChildBullet {
 pub struct OutlineEntry {
     pub(super) bullet: ChildBullet,
     pub(super) task: Option<TaskId>,
+    pub(super) block_id: Option<String>,
+    pub(super) version: String,
     pub(super) fold: BlockFold,
 }
 
@@ -130,6 +132,14 @@ impl OutlineEntry {
 
     pub fn task(&self) -> Option<&TaskId> {
         self.task.as_ref()
+    }
+
+    pub fn block_id(&self) -> Option<&str> {
+        self.block_id.as_deref()
+    }
+
+    pub fn version(&self) -> &str {
+        &self.version
     }
 }
 
@@ -433,6 +443,14 @@ fn title_parts(text: &str, status: TaskMarker) -> (&str, &str, &str) {
         title.trim_end(),
         &text[end..],
     )
+}
+
+/// Content token for optimistic concurrency on a note bullet.
+///
+/// A durable `id::` identifies a block across edits, not one version of its text; hashing the
+/// raw block bytes lets note writes refuse edits made after the caller last read the bullet.
+pub(super) fn bullet_version(text: &str) -> String {
+    hex::encode(Sha256::digest(text.as_bytes()))
 }
 
 pub(super) fn editable_facts(text: &str) -> PageFacts {

@@ -335,7 +335,7 @@ fn execute_tool(
                 task.outline()
                     .iter()
                     .map(|entry| {
-                        json!({
+                        let mut item = json!({
                             "text": entry.bullet().text(),
                             "level": entry.bullet().level(),
                             "task_id": entry.task().and_then(|child| {
@@ -344,7 +344,12 @@ fn execute_tool(
                                     .find(|other| other.id() == child)
                                     .map(Task::reference_id)
                             }),
-                        })
+                        });
+                        if let Some(block_id) = entry.block_id() {
+                            item["block_id"] = json!(block_id);
+                            item["version"] = json!(entry.version());
+                        }
+                        item
                     })
                     .collect::<Vec<_>>()
             );
@@ -395,6 +400,7 @@ fn execute_tool(
             match store.append_child(&id, &text, op_id.as_deref(), today) {
                 Ok(append) => ok(json!({
                     "id": append.id,
+                    "version": append.version,
                     "parent_id": append.parent_id,
                     "task_id": id,
                 })),
@@ -416,12 +422,20 @@ fn execute_tool(
                 Ok(id) => id,
                 Err(error) => return tool_error("invalid_arguments", error),
             };
+            let version = match required_string(args, "version") {
+                Ok(version) => version,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
             let text = match required_string(args, "text") {
                 Ok(text) => text,
                 Err(error) => return tool_error("invalid_arguments", error),
             };
-            match store.edit_bullet(&id, &text) {
-                Ok(()) => ok(json!({ "block_id": id, "text": text.trim() })),
+            match store.edit_bullet(&id, &version, &text) {
+                Ok(version) => ok(json!({
+                    "block_id": id,
+                    "version": version,
+                    "text": text.trim(),
+                })),
                 Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
@@ -430,8 +444,12 @@ fn execute_tool(
                 Ok(id) => id,
                 Err(error) => return tool_error("invalid_arguments", error),
             };
-            match store.delete_bullet(&id) {
-                Ok(()) => ok(json!({ "block_id": id, "deleted": true })),
+            let version = match required_string(args, "version") {
+                Ok(version) => version,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            match store.delete_bullet(&id, &version) {
+                Ok(page) => ok(json!({ "block_id": id, "page": page, "deleted": true })),
                 Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
@@ -1365,6 +1383,17 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
         let tasks = store.list(today, true).unwrap();
 
+        let context = call(
+            &mut store,
+            &tasks,
+            today,
+            "get_task_context",
+            json!({ "task_id": "id:11111111-1111-4111-8111-111111111111" }),
+        );
+        let note = &context["structuredContent"]["outline"][0];
+        assert_eq!(note["block_id"], "id:22222222-2222-4222-8222-222222222222");
+        let version = note["version"].as_str().unwrap().to_owned();
+
         let edited = call(
             &mut store,
             &tasks,
@@ -1372,11 +1401,17 @@ mod tests {
             "edit_bullet",
             json!({
                 "block_id": "id:22222222-2222-4222-8222-222222222222",
+                "version": version,
                 "text": "new note",
             }),
         );
 
         assert_eq!(edited["isError"], false, "{edited}");
+        assert_ne!(
+            edited["structuredContent"]["version"].as_str(),
+            Some(version.as_str()),
+            "editing advances the version token"
+        );
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("new note"), "{text}");
         assert!(!text.contains("old note"), "{text}");
@@ -1416,15 +1451,31 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
         let tasks = store.list(today, true).unwrap();
 
+        let context = call(
+            &mut store,
+            &tasks,
+            today,
+            "get_task_context",
+            json!({ "task_id": "id:11111111-1111-4111-8111-111111111111" }),
+        );
+        let version = context["structuredContent"]["outline"][0]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
         let deleted = call(
             &mut store,
             &tasks,
             today,
             "delete_bullet",
-            json!({ "block_id": "id:22222222-2222-4222-8222-222222222222" }),
+            json!({
+                "block_id": "id:22222222-2222-4222-8222-222222222222",
+                "version": version,
+            }),
         );
 
         assert_eq!(deleted["isError"], false, "{deleted}");
+        assert_eq!(deleted["structuredContent"]["page"], "Studio");
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("old note"), "{text}");
         assert!(
@@ -1453,6 +1504,61 @@ mod tests {
         let file = root.join("pages/Studio.md");
         std::fs::write(
             &file,
+            "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n- TODO\n  id:: 33333333-3333-4333-8333-333333333333\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        for target in [
+            "id:11111111-1111-4111-8111-111111111111",
+            "id:33333333-3333-4333-8333-333333333333",
+        ] {
+            let refused = call(
+                &mut store,
+                &tasks,
+                today,
+                "edit_bullet",
+                json!({
+                    "block_id": target,
+                    "version": "any",
+                    "text": "renamed",
+                }),
+            );
+
+            assert_eq!(refused["isError"], true, "{target}: {refused}");
+            assert_eq!(
+                refused["structuredContent"]["error"]["code"], "wrong_target",
+                "a task is not a note: {target}"
+            );
+        }
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("TODO Parent")
+        );
+    }
+
+    #[test]
+    fn note_edit_and_delete_refuse_stale_versions_after_external_change() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
             "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n",
         )
         .unwrap();
@@ -1460,26 +1566,126 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
         let tasks = store.list(today, true).unwrap();
 
-        let refused = call(
+        let appended = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({
+                "task_id": "id:11111111-1111-4111-8111-111111111111",
+                "text": "Review passed",
+            }),
+        );
+        assert_eq!(appended["isError"], false, "{appended}");
+        let block_id = appended["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let old_version = appended["structuredContent"]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Simulate Logseq modifying the note after the caller last read it.
+        let edited_by_user = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("Review passed", "Review failed; keep the details");
+        std::fs::write(&file, edited_by_user).unwrap();
+
+        let stale_edit = call(
             &mut store,
             &tasks,
             today,
             "edit_bullet",
             json!({
-                "block_id": "id:11111111-1111-4111-8111-111111111111",
-                "text": "renamed",
+                "block_id": block_id,
+                "version": old_version,
+                "text": "Overwritten by assistant",
             }),
         );
+        assert_eq!(stale_edit["isError"], true, "{stale_edit}");
+        assert_eq!(stale_edit["structuredContent"]["error"]["code"], "stale");
 
-        assert_eq!(refused["isError"], true, "{refused}");
-        assert_eq!(
-            refused["structuredContent"]["error"]["code"], "wrong_target",
-            "a task is not a note"
+        let stale_delete = call(
+            &mut store,
+            &tasks,
+            today,
+            "delete_bullet",
+            json!({
+                "block_id": block_id,
+                "version": old_version,
+            }),
         );
+        assert_eq!(stale_delete["isError"], true, "{stale_delete}");
+        assert_eq!(stale_delete["structuredContent"]["error"]["code"], "stale");
+
+        let on_disk = std::fs::read_to_string(&file).unwrap();
         assert!(
-            std::fs::read_to_string(&file)
-                .unwrap()
-                .contains("TODO Parent")
+            on_disk.contains("Review failed; keep the details"),
+            "newer user edit must survive: {on_disk}"
         );
+    }
+
+    #[test]
+    fn marker_only_note_edit_is_refused_and_never_creates_an_untitled_task() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n  - old note\n    id:: 22222222-2222-4222-8222-222222222222\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let context = call(
+            &mut store,
+            &tasks,
+            today,
+            "get_task_context",
+            json!({ "task_id": "id:11111111-1111-4111-8111-111111111111" }),
+        );
+        let version = context["structuredContent"]["outline"][0]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        for marker in ["TODO", "DONE", "DOING"] {
+            let refused = call(
+                &mut store,
+                &tasks,
+                today,
+                "edit_bullet",
+                json!({
+                    "block_id": "id:22222222-2222-4222-8222-222222222222",
+                    "version": version,
+                    "text": marker,
+                }),
+            );
+            assert_eq!(refused["isError"], true, "{marker}: {refused}");
+            assert_eq!(
+                refused["structuredContent"]["error"]["code"], "invalid_arguments",
+                "{marker}: {refused}"
+            );
+        }
+
+        let listed = store.list(today, true).unwrap();
+        assert_eq!(listed.len(), 1, "no untitled task should be indexed");
+        assert_eq!(listed[0].title, "Parent");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("old note"));
     }
 }

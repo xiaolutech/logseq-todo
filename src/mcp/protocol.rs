@@ -170,17 +170,19 @@ fn tool_definitions() -> Value {
                 "description": "Replace the text of an existing bullet, keeping its properties and children. Task bullets are refused; use the task tools for them.",
                 "inputSchema": { "type": "object", "properties": {
                     "block_id": { "type": "string", "description": "The id: a bullet was created or returned with." },
+                    "version": { "type": "string", "description": "The version token returned by get_task_context, append_progress, or a previous edit_bullet." },
                     "text": { "type": "string", "description": "New text, one line." }
-                }, "required": ["block_id", "text"] },
-                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+                }, "required": ["block_id", "version", "text"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             },
             {
                 "name": "delete_bullet",
                 "description": "Delete a bullet; its children move up into its place. Task bullets are refused; use the task tools for them.",
                 "inputSchema": { "type": "object", "properties": {
-                    "block_id": { "type": "string", "description": "The id: a bullet was created or returned with." }
-                }, "required": ["block_id"] },
-                "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true }
+                    "block_id": { "type": "string", "description": "The id: a bullet was created or returned with." },
+                    "version": { "type": "string", "description": "The version token returned by get_task_context, append_progress, or a previous edit_bullet." }
+                }, "required": ["block_id", "version"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false }
             },
             {
                 "name": "start_task",

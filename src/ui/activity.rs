@@ -86,7 +86,7 @@ impl Activity {
         Self::at(path)
     }
 
-    fn at(path: PathBuf) -> io::Result<Self> {
+    pub(super) fn at(path: PathBuf) -> io::Result<Self> {
         let source = match fs::read_to_string(&path) {
             Ok(source) => source,
             Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
@@ -188,6 +188,50 @@ impl Activity {
         self.events
             .insert(new_key.clone(), (new.as_str().to_owned(), instant));
         batch.push_str(&format!("{new_key}\t{}\t{instant}\n", new.as_str()));
+        self.append_batch(&batch)
+    }
+
+    /// Move locally recorded terminal timestamps across a batch of task identity changes.
+    ///
+    /// Reading every old timestamp before writing any new key keeps a left-shift or swap of
+    /// identical idless tasks from overwriting a key another task is still moving out of.
+    pub(super) fn migrate(&mut self, changes: &[(Task, Task)]) -> io::Result<()> {
+        let mut moves = Vec::new();
+        for (before, after) in changes {
+            let old = status_group(before.status);
+            let new = status_group(after.status);
+            if old != new
+                || !matches!(new, TaskMarker::Done | TaskMarker::Canceled)
+                || before.activity_key() == after.activity_key()
+            {
+                continue;
+            }
+            if let Some(instant) = self.local_time(before) {
+                moves.push((
+                    before.activity_key(),
+                    old.as_str().to_owned(),
+                    after.activity_key(),
+                    new.as_str().to_owned(),
+                    instant,
+                ));
+            }
+        }
+        if moves.is_empty() {
+            return Ok(());
+        }
+        let mut batch = String::new();
+        for (old_key, old_marker, _, _, _) in &moves {
+            self.events.remove(old_key);
+            batch.push_str(&format!("{old_key}\t{old_marker}\t0\n"));
+        }
+        for (_, _, new_key, new_marker, instant) in moves {
+            batch.push_str(&format!("{new_key}\t{new_marker}\t{instant}\n"));
+            self.events.insert(new_key, (new_marker, instant));
+        }
+        self.append_batch(&batch)
+    }
+
+    fn append_batch(&mut self, batch: &str) -> io::Result<()> {
         let appended = batch.lines().count();
         let total = self.lines + appended;
         if self.compact_if(total)? {
