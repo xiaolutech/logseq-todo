@@ -396,8 +396,7 @@ fn execute_tool(
             if text.contains('\n') || text.contains('\r') {
                 return tool_error("invalid_text", "Progress text must be one line.");
             }
-            let op_id = args.get("op_id").and_then(Value::as_str).map(str::to_owned);
-            match store.append_child(&id, &text, op_id.as_deref(), today) {
+            match store.append_child(&id, &text, today) {
                 Ok(append) => ok(json!({
                     "id": append.id,
                     "version": append.version,
@@ -557,8 +556,7 @@ fn execute_tool(
                     }
                 },
             };
-            let op_id = args.get("op_id").and_then(Value::as_str);
-            match store.create_task(target, &title, marker, op_id, today) {
+            match store.create_task(target, &title, marker, today) {
                 Ok(created) => ok(json!({
                     "id": created.id,
                     "page": created.page,
@@ -711,7 +709,6 @@ mod tests {
         let args = json!({
             "task_id": id,
             "text": "halfway there",
-            "op_id": "step-1",
         });
         let first: Value = serde_json::from_str(&execute(
             &mut store,
@@ -730,15 +727,15 @@ mod tests {
             &args,
         ))
         .unwrap();
-        assert_eq!(
+        // A second call is a second note: the graph holds no key that would answer for the first.
+        assert_eq!(again["isError"], false);
+        assert_ne!(
             first["structuredContent"]["id"],
             again["structuredContent"]["id"]
         );
-        assert!(
-            std::fs::read_to_string(&file)
-                .unwrap()
-                .contains("source:: agent")
-        );
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(!written.contains("source::"), "{written}");
+        assert!(!written.contains("op::"), "{written}");
     }
 
     #[test]
@@ -835,7 +832,8 @@ mod tests {
         assert_eq!(created["structuredContent"]["parent_id"], Value::Null);
         let text = std::fs::read_to_string(&page).unwrap();
         assert!(text.contains("TODO New on the page"));
-        assert!(text.contains("source:: agent"));
+        assert!(!text.contains("source::"), "{text}");
+        assert!(!text.contains("op::"), "{text}");
 
         // The page name is the graph's own, and the file exists, once the day is written to.
         let journal = call(
@@ -1265,54 +1263,6 @@ mod tests {
         assert_eq!(created["structuredContent"]["page"], "Launch Plan");
         let text = std::fs::read_to_string(root.join("pages/Launch Plan.md")).unwrap();
         assert!(text.contains("TODO First step"));
-    }
-
-    #[test]
-    fn a_progress_note_does_not_answer_a_request_to_create_a_task() {
-        fn call(
-            store: &mut TaskStore,
-            tasks: &[Task],
-            today: NaiveDate,
-            name: &str,
-            args: Value,
-        ) -> Value {
-            let out = execute(store, tasks, today, name, &args);
-            serde_json::from_str(&out).unwrap()
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("graph");
-        std::fs::create_dir_all(root.join("pages")).unwrap();
-        let file = root.join("pages/Studio.md");
-        std::fs::write(&file, "- TODO Existing\n").unwrap();
-        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
-        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
-        let tasks = store.list(today, true).unwrap();
-        let parent = tasks[0].reference_id();
-
-        let note = call(
-            &mut store,
-            &tasks,
-            today,
-            "append_progress",
-            json!({ "task_id": parent, "text": "halfway", "op_id": "handoff" }),
-        );
-        assert_eq!(note["isError"], false);
-
-        let created = call(
-            &mut store,
-            &tasks,
-            today,
-            "create_task",
-            json!({ "title": "Real task", "page": "Studio", "op_id": "handoff" }),
-        );
-
-        assert_eq!(created["isError"], false, "{created}");
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(
-            text.contains("TODO Real task"),
-            "a task is written, not the note"
-        );
     }
 
     #[test]

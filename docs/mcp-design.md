@@ -28,7 +28,7 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
 | Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `edit_bullet`, `delete_bullet`, `start_task`, `pause_task`, `complete_task` only |
-| Provenance | `id::`, `source:: agent`, `op::` written as data on agent-created children; informational, not a UI feature |
+| Provenance | `id::` only. The graph holds the task, not a record of who wrote it: no `source::`, no `op::` |
 
 ### Non-goals
 
@@ -223,8 +223,7 @@ reference this block" as an inverse read. The design does not invent one; page b
 resolved outgoing refs are the available inverse context.
 
 Nested tasks keep their own ids, so the AI can drill down with another `get_task_context` call.
-Agent-written children are distinguishable by their `source:: agent` / `op::` metadata in this
-output.
+A child the app appended reads like any other bullet: nothing marks it as agent-written.
 
 ### `append_progress` — write (additive)
 
@@ -233,26 +232,24 @@ Input:
 ```json
 {
   "task_id": "id:…",
-  "text": "2026-12-03: review copy drafted, waiting on legal",
-  "op_id": "review-copy-2026-12-03"
+  "text": "2026-12-03: review copy drafted, waiting on legal"
 }
 ```
 
-`text` is one line; `op_id` is optional but recommended.
+`text` is one line. There is no idempotency key: a repeated call is a repeated note, and the caller
+is expected to read the outline before retrying.
 
 Behaviour:
 
 1. Resolve `task_id` against a freshly listed task set. A hash id for an idless block is resolved
    to its durable id with `Graph::ensure_block_id` before the append.
-2. If `op_id` is present and a child already carries the same `op::` property, return that
-   child's id and write nothing. This makes retried calls idempotent.
-3. Otherwise append one child with `Graph::insert_block(MoveTarget::LastChildOf(selector), text)`,
-   then set `id::` (`ensure_block_id`), `source:: agent` and `op::` on the new block with the
-   existing property-write API. These are version-checked writes inside one queue command, under
-   the app's normal single writer; no upstream `logseq-graph` change is required.
-4. On `WriteError::StaleVersion`, re-list once, re-resolve, and retry once; if it still conflicts,
-   return a conflict result with `isError: true`. Never silently drop or duplicate a write.
-5. Return the new child's id and the parent's current id. Granting an idless parent its `id::`
+2. Append one child with `Graph::insert_block(MoveTarget::LastChildOf(selector), text)`, then set
+   `id::` (`ensure_block_id`) on the new block. Both are version-checked writes inside one queue
+   command, under the app's normal single writer; no upstream `logseq-graph` change is required.
+   Nothing else is written: the block is the caller's text plus Logseq's own identity property.
+3. On `WriteError::StaleVersion`, re-list once, re-resolve, and retry once; if it still conflicts,
+   return a conflict result with `isError: true`. Never silently drop a write.
+4. Return the new child's id and the parent's current id. Granting an idless parent its `id::`
    changes its `TaskId` from a hash to a durable id, so the result carries the new `parent_id`;
    the store also keeps a process-local remap so a retry with the old hash id still resolves.
 
@@ -274,10 +271,10 @@ stated on several pages answers `ambiguous`, and a bullet that the graph indexes
 `wrong_target` because task text belongs to the task tools.
 
 `edit_bullet` replaces the block's editable text only, through `PageCommit` and
-`PageOperation::EditText` — the same call `edit_title` makes for a task. Property lines (`id::`,
-`source::`, `op::`) and children are untouched. The new text must parse as one plain-text block
-that still is not indexed as a task once `id::` is preserved below it; a task marker or a property
-line in it answers `invalid_arguments`.
+`PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line and
+its children are untouched. The new text must parse as one plain-text block that still is not indexed
+as a task once `id::` is preserved below it; a task marker or a property line in it answers
+`invalid_arguments`.
 
 `delete_bullet` commits `PageOperation::UnwrapBlock`: the block goes and its children move up into
 its place, the same shape as Logseq's own delete. Neither tool moves a block, edits a task, or
@@ -291,8 +288,7 @@ committed, so a bullet that became a task between the two reads is refused.
 
 ### `create_task` — write (new block)
 
-Input: `title` (required), then exactly one of `page` or `parent_task_id`, plus optional `status`
-and `op_id`.
+Input: `title` (required), then exactly one of `page` or `parent_task_id`, plus optional `status`.
 
 `page` accepts a page name or an ISO date. A date is resolved to the page the graph already keeps
 for that day, or the day's journal file is created through `Graph::create_journal`, so the file
@@ -302,8 +298,8 @@ last child of that task instead, through the same path `append_progress` uses.
 
 `status` is one of `TODO` (the default), `DOING`, `LATER`, `NOW`, `WAITING` or `WAIT`; `DONE` and
 `CANCELED` are refused, because a task created already finished is almost always a mistake. The new
-block carries `id::` and `source:: agent`, and `op::` when `op_id` is given, so a retried call
-answers with the block it already created instead of a duplicate.
+block carries `id::` and nothing else; a retried call creates a second task, so the caller reads the
+page before retrying.
 
 ### `start_task` / `pause_task` — write (status only)
 
@@ -336,11 +332,11 @@ blindly in that case — the next call would complete the following occurrence.
 
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
 all `readOnlyHint: true`. `append_progress`:
-`destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. `edit_bullet`:
+`destructiveHint: false`, `idempotentHint: false`. `edit_bullet`:
 `destructiveHint: false`, `idempotentHint: false`. `delete_bullet`: `destructiveHint: true`,
 `idempotentHint: false`. `start_task`, `pause_task`, `complete_task`: `readOnlyHint: false`,
 `destructiveHint: false`, `idempotentHint: true`;
-`create_task` is the same but `idempotentHint: true` only with `op_id`. Tool failures
+`create_task` is the same but `idempotentHint: false`. Tool failures
 are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
 `ambiguous`, `wrong_target`, `no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
 and `structuredContent` as required by 2026-07-28. `create_task` answers `partial` when the block was
@@ -373,15 +369,16 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;
   page-name folding and journal-date matching for `list_page_tasks`; keyword AND matching with
   separator folding for `search_tasks`/`search_pages`; link extraction, `((block))` resolution and
-  page backlinks behind the opt-in flags in `get_task_context`; `op_id` dedup; stale-version retry;
+  page backlinks behind the opt-in flags in `get_task_context`; no bookkeeping property in the graph;
+stale-version retry;
   `graph_changed` reply instead of a dropped request; forbidden operations absent from
   `tools/list`.
 - Integration test: two processes' worth of traffic against a fixture graph — a UI edit queued
   between an MCP read and an MCP append — verifying the append lands under the right task and no
   write is lost.
 - Smoke test: with the GUI running on a fixture graph, `logseq-todo --mcp-stdio` lists tasks,
-  reads one context and appends a progress bullet; the bullet appears in the graph file with
-  `id::`, `source:: agent` and `op::`.
+  reads one context and appends a progress bullet; the bullet appears in the graph file as the
+  caller's text plus `id::`, and with no other property.
 - `mise exec -- just check` passes (fmt, clippy, tests, build).
 - No changes to `src/ui/` rendering, locale files or `src/ui/tests/` expectations.
 

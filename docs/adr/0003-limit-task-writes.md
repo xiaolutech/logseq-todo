@@ -23,10 +23,10 @@ Scheduled and deadline fields can be cleared independently. Changing a date pres
 
 ADR-0012 permits the embedded MCP server to append one child bullet under an existing task, to
 create a new task on a page, on a journal day or under an existing task, and to start, pause or
-complete a task. Both writes are conflict-checked and carry provenance; the status one goes
-through the same `Change::Status` path the keyboard shortcut uses. Text replacement and arbitrary
-property writes remain outside the app; the sentence above reserving task and subtask creation to
-Logseq is superseded for this one MCP tool.
+complete a task. Both writes are conflict-checked and add no property of their own — the block keeps
+its `id::` and nothing else; the status one goes through the same `Change::Status` path the keyboard
+shortcut uses. Text replacement and arbitrary property writes remain outside the app; the sentence
+above reserving task and subtask creation to Logseq is superseded for this one MCP tool.
 
 Text replacement is now permitted for a non-task bullet, through `edit_bullet` and `delete_bullet`
 (ADR-0012's note-bullet amendment). A task's own text still stays outside the app.

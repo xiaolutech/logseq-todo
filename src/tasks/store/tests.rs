@@ -761,7 +761,7 @@ fn completing_closes_the_clock_and_unchecking_respects_preferred_workflow() {
 }
 
 #[test]
-fn mcp_rejects_task_content_and_invalid_operation_keys_before_any_write() {
+fn mcp_rejects_task_content_before_any_write() {
     let (_tmp, mut store, file) = fixture();
     for source in [
         "- DOING Parent\n",
@@ -769,28 +769,20 @@ fn mcp_rejects_task_content_and_invalid_operation_keys_before_any_write() {
     ] {
         fs::write(&file, source).unwrap();
         let id = store.list(date(1), true).unwrap()[0].reference_id();
-        let mut invalid: Vec<_> = TaskMarker::ALL
+        let mut invalid: Vec<String> = TaskMarker::ALL
             .into_iter()
-            .map(|marker| (format!("{} Injected task", marker.as_str()), None))
+            .map(|marker| format!("{} Injected task", marker.as_str()))
             .collect();
-        invalid.extend([
-            ("Progress".into(), Some("operation\nsecond line")),
-            ("Progress".into(), Some("operation\rsecond line")),
-            ("Progress".into(), Some(" ")),
-            ("source:: caller".into(), None),
-        ]);
-        for (text, op) in invalid {
-            assert!(
-                store.append_child(&id, &text, op, date(1)).is_err(),
-                "{text:?}"
-            );
+        invalid.push("source:: caller".into());
+        for text in invalid {
+            assert!(store.append_child(&id, &text, date(1)).is_err(), "{text:?}");
             assert_eq!(fs::read_to_string(&file).unwrap(), source);
         }
     }
 }
 
 #[test]
-fn mcp_append_child_marks_provenance_and_dedups_by_op_id() {
+fn mcp_append_child_writes_the_note_and_no_bookkeeping() {
     let (_tmp, mut store, file) = fixture();
     fs::write(
         &file,
@@ -799,54 +791,17 @@ fn mcp_append_child_marks_provenance_and_dedups_by_op_id() {
     .unwrap();
     let id = store.list(date(1), true).unwrap()[0].id().to_string();
 
-    let first = store
-        .append_child(&id, "halfway there", Some("step-1"), date(1))
-        .unwrap();
+    let first = store.append_child(&id, "halfway there", date(1)).unwrap();
     let source = fs::read_to_string(&file).unwrap();
     assert!(source.contains("- halfway there"), "{source}");
-    assert!(source.contains("source:: agent"), "{source}");
-    assert!(source.contains("op:: step-1"), "{source}");
+    assert!(!source.contains("source::"), "{source}");
+    assert!(!source.contains("op::"), "{source}");
     assert_eq!(store.list(date(1), false).unwrap()[0].outline().len(), 1);
 
-    let second = store
-        .append_child(&id, "halfway there", Some("step-1"), date(1))
-        .unwrap();
-    assert_eq!(first.id, second.id);
-    assert_eq!(store.list(date(1), false).unwrap()[0].outline().len(), 1);
-}
-
-#[test]
-fn mcp_marker_only_progress_notes_keep_their_operation_key_apart_from_tasks() {
-    let (_tmp, mut store, file) = fixture();
-    fs::write(
-        &file,
-        "- TODO Track work\n  id:: 61111111-1111-1111-1111-111111111111\n",
-    )
-    .unwrap();
-    let id = store.list(date(1), true).unwrap()[0].id().to_string();
-
-    let note = store
-        .append_child(&id, "DONE", Some("handoff"), date(1))
-        .unwrap();
-    let retried = store
-        .append_child(&id, "DONE", Some("handoff"), date(1))
-        .unwrap();
-    assert_eq!(note.id, retried.id);
-    let source = fs::read_to_string(&file).unwrap();
-    assert_eq!(source.matches("op:: handoff").count(), 1, "{source}");
-
-    let task = store
-        .create_task(
-            NewTaskParent::Task(&id),
-            "Hand off",
-            TaskMarker::Todo,
-            Some("handoff"),
-            date(1),
-        )
-        .unwrap();
-    assert_ne!(task.id, note.id);
-    let source = fs::read_to_string(&file).unwrap();
-    assert!(source.contains("- TODO Hand off"), "{source}");
+    // Nothing in the graph remembers the first note, so a second call is a second note.
+    let second = store.append_child(&id, "halfway there", date(1)).unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(store.list(date(1), false).unwrap()[0].outline().len(), 2);
 }
 
 #[test]
@@ -856,13 +811,13 @@ fn mcp_stale_references_never_alias_identical_shifted_tasks() {
     let before = store.list(date(1), true).unwrap();
     let references: Vec<_> = before.iter().map(Task::reference_id).collect();
     store
-        .append_child(&references[0], "First progress", Some("first"), date(1))
+        .append_child(&references[0], "First progress", date(1))
         .unwrap();
     let written = fs::read_to_string(&file).unwrap();
     for reference in &references[1..] {
         assert!(
             store
-                .append_child(reference, "Stale progress", None, date(1))
+                .append_child(reference, "Stale progress", date(1))
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), written);
@@ -875,16 +830,12 @@ fn mcp_stale_references_never_alias_identical_shifted_tasks() {
     );
     assert!(!references.contains(&after[1].reference_id()));
     store
-        .append_child(&after[1].reference_id(), "Second progress", None, date(1))
+        .append_child(&after[1].reference_id(), "Second progress", date(1))
         .unwrap();
     let after = store.list(date(1), false).unwrap();
     assert_eq!(after[0].outline()[0].bullet().text(), "First progress");
     assert_eq!(after[1].outline()[0].bullet().text(), "Second progress");
     assert!(after[2].outline().is_empty());
-    let repeated = store
-        .append_child(&references[0], "First progress", Some("first"), date(1))
-        .unwrap();
-    assert_eq!(repeated.parent_id, after[0].reference_id());
 }
 
 #[test]
