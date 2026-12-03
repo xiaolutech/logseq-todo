@@ -1,0 +1,302 @@
+# MCP design for Logseq Todo
+
+Status: Draft for review — branch `mcp`
+Scope: the complete MCP feature for the two use cases below. **No UI work** is included.
+
+## 1. Use cases (the reason this MCP exists)
+
+1. **Read and advise.** The local AI reads the tasks the user currently needs to do and enough
+   context to understand each task, then gives advice.
+2. **Write back progress.** While working on a task, the AI promptly records stage completions as
+   child bullets of that task.
+3. **Inspect a page.** The user asks what tasks live on a given Logseq page (or journal day).
+4. **Align coding work with Logseq (a main scenario).** While developing a task in a repo such as
+   `github.com/xiaolutech/logseq-todo`, the AI locates the corresponding Logseq page, reads its
+   tasks, finds related tasks across the graph, reads the relevant task's context, advises whether
+   a task is missing, and — after the user confirms — writes a stage completion back as a child
+   bullet. Related context includes links: `[[page]]` references, pages that link back, and
+   resolved `((block))` references.
+
+Every tool below exists to serve one of these four. Nothing else is in scope.
+
+## 2. Decisions
+
+| Question | Decision |
+| --- | --- |
+| Transport | MCP 2026-07-28 only, newline-delimited JSON-RPC over stdio |
+| Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
+| Writer | The app's existing single command queue; MCP requests are commands |
+| UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress` only |
+| Provenance | `id::`, `source:: agent`, `op::` written as data on agent-created children; informational, not a UI feature |
+
+### Non-goals
+
+DB graphs, page creation, **task creation**, deleting/moving blocks, replacing any existing text,
+changing status or dates, arbitrary properties, network transports, a second Markdown parser, and a
+server that runs when the app is closed. These are deferred because neither use case needs them; in
+particular, "record progress as a child bullet" is additive and never has to overwrite user prose.
+When a task is missing, the AI **advises** it this round; `create_task` is a later decision that
+will amend ADR-0003, not a hidden extension of `append_progress`.
+
+## 3. Architecture
+
+```
+AI client ──stdio JSON-RPC──▶ logseq-todo --mcp-stdio (bridge)
+                                   │ local socket (token-authenticated)
+                                   ▼
+GUI process: MCP server ──Command::Mcp──▶ one command queue ──▶ TaskStore / logseq-graph
+                                                    ▲
+                                                    └── file watcher / Logseq / git / iCloud
+```
+
+- The GUI client opens a loopback TCP socket at startup, on an ephemeral port. A per-install
+  random token and the address are written to `mcp-endpoint` in the app's config dir with `0600`
+  permissions; the bridge reads it and sends the token before any request. Only local processes
+  can connect, and only ones that can read the user's config.
+- `logseq-todo --mcp-stdio` is the bridge: no GPUI window, no graph logic. It reads one JSON-RPC
+  message per stdin line, forwards it over the socket, and writes each response as one stdout
+  line. Logs go to stderr. The relay is dumb; method dispatch stays in the GUI process.
+- Code is layered by concern: `src/mcp/protocol.rs` (JSON-RPC framing and tool declarations),
+  `src/mcp/tools.rs` (tool execution over the task model), `src/mcp/transport.rs` (socket and
+  stdio bridge), `src/mcp/mod.rs` (facade), `src/ui/command.rs` + `src/ui/session.rs` (queue
+  integration) and `src/tasks/store.rs` (graph reads and the append write).
+- Because the server lives in the GUI process, **all reads and writes go through the existing
+  command queue** (`src/ui/command.rs`, `src/ui/session.rs`). There is no second `Graph`, no second
+  writer and no cross-process lock to reason about. If the app is closed, the MCP endpoint simply
+  does not exist.
+
+### Command queue integration
+
+Add a `Command::Mcp` variant carrying a tool kind, validated arguments and a reply channel
+(`async_channel::Sender<Result<serde_json::Value, McpError>>`). Rules:
+
+- MCP commands are FIFO like `Edit`, never coalesced with each other or with a `Refresh`.
+- An `Open` discards queued MCP commands for the previous graph **after replying with a
+  "graph changed" error**, so a request never hangs.
+- A request issued before a graph is open gets a structured `isError` result.
+- The worker handles MCP reads against `self.tasks`/`self.store` and MCP writes with a fresh
+  `store.list(today, true)` before resolving the target id, so a stale id never places a child
+  in the wrong block.
+- GPUI is never given JSON-RPC or Markdown to parse; the MCP module converts library results into
+  tool results at the boundary.
+
+## 4. Tools
+
+### Staged refinement
+
+Phase 1 ships only what the two main scenarios need, so early tests do not drown the AI in
+context: `keywords: string[]` with AND matching across title/page/tags/outline for the search
+tools, and base task context (fields + `ancestors` + `outline` + `tags`) for `get_task_context`.
+
+Phase 2 is evidence-driven, not built up front: typed keyword syntax (`#tag`, `[[page]]`, quoted
+phrases), page `keywords::` / `alias::` property matching, turning the enrichment flags on by
+default, and `create_task`. Phase 1 defines the flags (`search_pages.include_backlinks`,
+`get_task_context.include_references`, `include_backlinks`, `include_siblings`) but leaves all of
+them `false`, so the code path exists without injecting the context. Each phase-2 item needs a test showing the AI actually needs it; none changes the storage
+format, so enabling one later is additive.
+
+### `list_current_tasks` — read
+
+Input: optional `keywords: string[]` (default empty, matched against title and page by the existing
+`TaskSearch`).
+
+Output: an array of:
+
+```json
+{
+  "id": "id:…",
+  "title": "…",
+  "status": "IN-PROGRESS",
+  "priority": "A",
+  "page": "Studio",
+  "journal_date": "2026-12-03",
+  "scheduled": "2026-12-03",
+  "deadline": null,
+  "views": ["Today"],
+  "child_count": 2
+}
+```
+
+Membership: `View::Today.includes(task, today) || View::Overdue.includes(task, today)`, using the
+app's clock and its existing view policy (`src/tasks/view.rs`). `View::Today` already includes all
+working statuses regardless of date, so "current" means today's work, overdue work and work in
+progress. Grouping and order come from `src/presentation.rs`, not from a new rule.
+
+The AI calls this first to get stable ids.
+
+### `list_page_tasks` — read
+
+Input: `page` (required) and optional `include_done` (default `false`).
+
+`page` accepts either a page name or an ISO journal date:
+
+- a page name is matched with the library's `page_name_key` folding, the same rule the app uses
+  everywhere else, so `Studio` and `studio` address the same page; a repo-style spelling such as
+  `logseq-todo` is also matched against `Logseq Todo` by treating `-`, `_`, `/` and `.` as spaces;
+- an ISO date (`2026-12-03`) matches a task by its `Task::journal_date()`, i.e. the journal page the
+  task was written on, not by a guessed filename spelling.
+
+Output: tasks on that page with the same fields as `list_current_tasks`, plus `depth` from
+`presentation::task_hierarchy` so nested tasks stay in their original hierarchy. Done/canceled
+tasks are omitted unless `include_done` is true. Results are source-ordered.
+
+This is a read over the already-loaded task list; it needs no extra graph query, so it is as cheap
+as `list_current_tasks`.
+
+### `search_tasks` — read
+
+Input: `keywords: string[]` (required), optional `include_done` (default `false`).
+
+Searches across all pages for tasks whose **title, page name, tags or outline bullets** contain all
+keywords (case-insensitive). Keywords are also compared with `-`, `_`, `/` and `.` treated as
+spaces, so a repo name such as `logseq-todo` finds a page named `Logseq Todo`. Outline matching is
+what makes "related tasks" work: a task whose child bullet mentions `stdio` is found even when its
+title does not. Each result carries the id, title, status, page, a short matching snippet and which
+field matched, so the AI can tell a page hit from a context hit.
+
+Two jobs:
+
+- **Page discovery**: a repo name such as `logseq-todo` is a valid query; results reveal the actual
+  Logseq page name, which can then be passed to `list_page_tasks`. The user can also supply a page
+  name directly, skipping this step.
+- **Related work**: query `MCP`, `stdio`, etc. to find tasks elsewhere that overlap with the work
+  at hand.
+
+It reads the app's loaded task list and each task's cached `outline()`/`tags()`, so a child bullet
+mentions are searchable without a second graph query; the snippet is cut from the matching task
+text. A future phase may switch to the library's bounded `Graph::search` if non-task blocks need
+to be searched too. It is a read; no write path is involved.
+
+### `search_pages` — read
+
+Input: `keywords: string[]` (required), optional `limit` (default 20) and `include_backlinks`
+(default `false`).
+
+Returns pages whose **name** matches all keywords, using the library's `page_name_key` folding
+and the same separator treatment as `list_page_tasks`. Each result carries the stored page name
+and its journal date if any. When `include_backlinks` is true, it also carries up to three
+backlinks (`Backlink::page` + `Backlink::text`) from `Graph::reads().backlinks(name)`.
+
+This is the page counterpart of `search_tasks`: the former answers "which page is this?", the
+latter "which tasks mention this?". Both are read-only over the app's store.
+
+### `get_task_context` — read
+
+Input: `task_id` (required); optional `include_references`, `include_backlinks` and
+`include_siblings`, all default `false`.
+
+Output: fields from `list_current_tasks`, plus:
+
+- `ancestors` — parent titles from `Task::ancestors()`;
+- `outline` — the source-ordered child blocks from `Task::outline()`, each with its text, nesting
+  level and, for nested tasks, its `task_id` and status;
+- `tags` from `Task::tags()`;
+- when `include_references` is true: `[[page]]` refs and `((uuid))` block refs from the task text
+  and its outline bullets via `content_links()`, each block ref resolved with
+  `Graph::resolve_block_ref` into `{status: found|missing|ambiguous, page, text}`;
+- when `include_backlinks` is true: pages that reference the task's page through `[[...]]`, from
+  `Graph::reads().backlinks(page)`, each with the referencing page name and its earliest
+  referencing block's text;
+- when `include_siblings` is true: sibling tasks on the same page (id, title, status).
+
+The library exposes page-level backlinks and outgoing block-ref resolution, but not "which blocks
+reference this block" as an inverse read. The design does not invent one; page backlinks plus
+resolved outgoing refs are the available inverse context.
+
+Nested tasks keep their own ids, so the AI can drill down with another `get_task_context` call.
+Agent-written children are distinguishable by their `source:: agent` / `op::` metadata in this
+output.
+
+### `append_progress` — write (additive)
+
+Input:
+
+```json
+{
+  "task_id": "id:…",
+  "text": "2026-12-03: review copy drafted, waiting on legal",
+  "op_id": "review-copy-2026-12-03"
+}
+```
+
+`text` is one line; `op_id` is optional but recommended.
+
+Behaviour:
+
+1. Resolve `task_id` against a freshly listed task set. A hash id for an idless block is resolved
+   to its durable id with `Graph::ensure_block_id` before the append.
+2. If `op_id` is present and a child already carries the same `op::` property, return that
+   child's id and write nothing. This makes retried calls idempotent.
+3. Otherwise append one child with `Graph::insert_block(MoveTarget::LastChildOf(selector), text)`,
+   then set `id::` (`ensure_block_id`), `source:: agent` and `op::` on the new block with the
+   existing property-write API. These are version-checked writes inside one queue command, under
+   the app's normal single writer; no upstream `logseq-graph` change is required.
+4. On `WriteError::StaleVersion`, re-list once, re-resolve, and retry once; if it still conflicts,
+   return a conflict result with `isError: true`. Never silently drop or duplicate a write.
+5. Return the new child's id and the parent's current id. Granting an idless parent its `id::`
+   changes its `TaskId` from a hash to a durable id, so the result carries the new `parent_id`;
+   the store also keeps a process-local remap so a retry with the old hash id still resolves.
+
+The tool never edits the parent's text, status, dates or any other block. There is deliberately no
+`set_status`, `set_property`, `set_title`, `delete`, `move` or `create_task` tool.
+
+### Tool annotations and errors
+
+`list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
+all `readOnlyHint: true`. `append_progress`:
+`destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. Tool failures are
+reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
+`no_graph`, `graph_changed`, `invalid_text`). Results carry `resultType`, `content` and
+`structuredContent` as required by 2026-07-28. `server/discover` advertises only
+`2026-07-28`; no `initialize` compatibility path.
+
+## 5. Conflict and freshness model
+
+The single command queue is the only writer, so UI edits, refreshes and MCP writes are already
+serialised. The remaining conflict sources are external editors (Logseq, git, iCloud):
+
+- Reads use the app's task list, which the file watcher keeps current.
+- Before a write, the command re-lists with `Freshness::CheckNow` and resolves the target id
+  against current bytes.
+- `logseq-graph` guards each commit with the page version; a mismatch refuses the whole commit
+  and carries the current snapshot, which is what makes the one bounded retry safe.
+- The watcher then observes the app's own write and `reload_paths` answers `None` when the
+  projected baseline is unchanged, so no refresh loop is introduced.
+- An unsaved user draft is already protected by `apply_external`/`external_draft`; MCP adds no
+  new draft path because it never edits existing text.
+
+## 6. Acceptance criteria
+
+- `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
+  amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
+  `Command::Mcp`. No other ADR changes.
+- The six tools are exposed over stdio through the bridge and answer `server/discover`,
+  `tools/list` and `tools/call` with 2026-07-28-shaped results.
+- Unit tests: tool input validation; "current" membership uses the app's view policy; context
+  output includes ancestors, nested task ids and tags, and enrichment flags default to false;
+  page-name folding and journal-date matching for `list_page_tasks`; keyword AND matching with
+  separator folding for `search_tasks`/`search_pages`; link extraction, `((block))` resolution and
+  page backlinks behind the opt-in flags in `get_task_context`; `op_id` dedup; stale-version retry;
+  `graph_changed` reply instead of a dropped request; forbidden operations absent from
+  `tools/list`.
+- Integration test: two processes' worth of traffic against a fixture graph — a UI edit queued
+  between an MCP read and an MCP append — verifying the append lands under the right task and no
+  write is lost.
+- Smoke test: with the GUI running on a fixture graph, `logseq-todo --mcp-stdio` lists tasks,
+  reads one context and appends a progress bullet; the bullet appears in the graph file with
+  `id::`, `source:: agent` and `op::`.
+- `mise exec -- just check` passes (fmt, clippy, tests, build).
+- No changes to `src/ui/` rendering, locale files or `src/ui/tests/` expectations.
+
+## 7. Open implementation details (decidable without another design round)
+
+- Socket path and token file names, derived from `src/paths.rs` like the other app files.
+- Whether the bridge is implemented as an early branch in `main.rs` or a small `bin/` target that
+  reuses a shared relay module. Recommendation: early branch in `main.rs`, same binary.
+
+## 8. References
+
+- MCP spec 2026-07-28: <https://modelcontextprotocol.io/specification/2026-07-28>
+- stdio transport: <https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio>
+- `logseq-graph` pinned revision: `edb9b986d62942b7286ac2863cfa026b5ee18448`

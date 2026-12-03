@@ -2,6 +2,8 @@
 
 use std::{collections::VecDeque, path::PathBuf};
 
+use async_channel::Sender;
+use logseq_todo::mcp::Request;
 use logseq_todo::tasks::{Change, TaskId};
 
 use super::watch::FileChanges;
@@ -19,6 +21,11 @@ pub(super) enum Command {
     Jump(TaskId),
     /// Reload the graph after external file changes.
     Refresh(FileChanges),
+    /// One MCP request, answered on `reply` when the command runs.
+    Mcp {
+        request: Request,
+        reply: Sender<String>,
+    },
 }
 
 /// Places `command` at the end of the work queue, returning whether it is now queued.
@@ -36,7 +43,11 @@ pub(super) fn enqueue(pending: &mut VecDeque<Command>, command: Command) -> bool
     }
     match command {
         Command::Open(path) => {
-            pending.clear();
+            for dropped in pending.drain(..) {
+                if let Command::Mcp { request, reply } = dropped {
+                    let _ = reply.try_send(logseq_todo::mcp::graph_changed(&request.id));
+                }
+            }
             pending.push_back(Command::Open(path));
         }
         Command::Refresh(changes) => {
@@ -49,7 +60,7 @@ pub(super) fn enqueue(pending: &mut VecDeque<Command>, command: Command) -> bool
                 None => pending.push_back(Command::Refresh(changes)),
             }
         }
-        Command::Edit { .. } | Command::Jump(_) => pending.push_back(command),
+        Command::Edit { .. } | Command::Jump(_) | Command::Mcp { .. } => pending.push_back(command),
     }
     true
 }
@@ -60,7 +71,9 @@ mod tests {
 
     use chrono::NaiveDate;
     use logseq_graph::domain::TaskMarker;
+    use logseq_todo::mcp::{Request, RequestKind};
     use logseq_todo::tasks::{Change, TaskId, TaskStore};
+    use serde_json::json;
 
     use super::*;
 
@@ -193,6 +206,33 @@ mod tests {
             ["pages/A.md", "pages/B.md"].map(PathBuf::from).into()
         );
         assert_eq!(edit_ids(&pending), [ids[0].clone()]);
+    }
+
+    #[test]
+    fn mcp_requests_keep_fifo_order_and_open_replies_instead_of_dropping_them() {
+        let mut pending = VecDeque::new();
+        let (reply, answers) = async_channel::bounded(1);
+        enqueue(
+            &mut pending,
+            Command::Mcp {
+                request: Request {
+                    id: json!(7),
+                    kind: RequestKind::Discover,
+                },
+                reply,
+            },
+        );
+        enqueue(
+            &mut pending,
+            Command::Refresh(changes(false, &["pages/A.md"])),
+        );
+        assert_eq!(pending.len(), 2);
+        assert!(matches!(pending.front(), Some(Command::Mcp { .. })));
+
+        enqueue(&mut pending, Command::Open(PathBuf::from("next")));
+        let response = answers.recv_blocking().unwrap();
+        assert!(response.contains("graph changed"), "{response}");
+        assert_eq!(pending.len(), 1);
     }
 
     #[test]

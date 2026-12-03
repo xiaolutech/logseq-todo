@@ -5,7 +5,7 @@ mod locale;
 mod ui;
 mod update;
 
-use std::{borrow::Cow, path::PathBuf};
+use std::{borrow::Cow, ffi::OsStr, path::PathBuf};
 
 use gpui::{
     App, AppContext, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds,
@@ -76,6 +76,10 @@ fn titlebar_options(locale: locale::Locale, macos: bool) -> TitlebarOptions {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new("--mcp-stdio")) {
+        logseq_todo::mcp::bridge();
+        return;
+    }
     let initial = std::env::args_os()
         .nth(1)
         .or_else(|| std::env::var_os("LOGSEQ_GRAPH"))

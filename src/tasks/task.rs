@@ -36,6 +36,11 @@ impl TaskId {
     pub(super) fn durable(id: &BlockId) -> Self {
         Self(format!("id:{id}"))
     }
+
+    /// Rebuild an id from its stored spelling, e.g. after an MCP write assigned a durable id.
+    pub fn from_stored(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
 }
 
 impl AsRef<str> for TaskId {
@@ -324,6 +329,11 @@ impl Task {
 
     pub fn title_text(&self) -> &str {
         title_parts(self.block.text(), self.status).1
+    }
+
+    /// The raw Markdown of the task block, including property lines.
+    pub fn block_text(&self) -> &str {
+        self.block.text()
     }
 
     pub fn editable_text(&self) -> String {

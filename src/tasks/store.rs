@@ -5,14 +5,15 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
-    EphemeralId, JournalDate, PageCommit, PageOperation, QueryContext, QueryOutcome,
-    RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
+    Backlink, BlockId, BlockSelector, EphemeralId, JournalDate, PageCommit, PageOperation,
+    QueryContext, QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
 };
-use logseq_graph::engine::{Freshness, Graph, OpenOptions};
+use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions, WriteError};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::change::{Change, SourceAssignment, StatusUndo, TaskEditError};
@@ -64,6 +65,8 @@ pub struct TaskStore {
     graph: Graph,
     root: PathBuf,
     pages: HashMap<String, PageCache>,
+    /// Hash ids become durable ids once MCP grants a block its `id::`.
+    id_remap: HashMap<String, String>,
 }
 
 /// One page's ancestors and nested bullets, kept between listings.
@@ -134,6 +137,7 @@ impl TaskStore {
             graph,
             root,
             pages: HashMap::new(),
+            id_remap: HashMap::new(),
         })
     }
 
@@ -535,6 +539,184 @@ impl TaskStore {
             }],
         ))?;
         Ok(())
+    }
+}
+
+/// A page as the MCP read tools expose it.
+#[derive(Clone, Debug)]
+pub struct PageInfo {
+    pub name: String,
+    pub journal_date: Option<NaiveDate>,
+    pub block_count: u32,
+}
+
+/// A page that references another page through `[[...]]`.
+#[derive(Clone, Debug)]
+pub struct BacklinkInfo {
+    pub page: String,
+    pub text: String,
+}
+
+/// The id of a child appended by the MCP server.
+#[derive(Clone, Debug)]
+pub struct AppendResult {
+    pub id: String,
+    pub parent_id: String,
+}
+
+impl TaskStore {
+    /// Pages known to the graph, including pages that only exist as link targets.
+    pub fn pages(&mut self) -> Result<Vec<PageInfo>> {
+        let pages = self.graph.reads(Freshness::LastScan).pages()?.into_value();
+        Ok(pages
+            .into_iter()
+            .map(|page| PageInfo {
+                name: page.name().to_owned(),
+                journal_date: page.journal_date().and_then(|day| {
+                    NaiveDate::from_ymd_opt(day.year() as i32, day.month(), day.day())
+                }),
+                block_count: page.block_count(),
+            })
+            .collect())
+    }
+
+    /// Pages that reference `page` through `[[...]]`, with one representative block each.
+    pub fn backlinks(&mut self, page: &str) -> Result<Vec<BacklinkInfo>> {
+        let links = self
+            .graph
+            .reads(Freshness::LastScan)
+            .backlinks(page)?
+            .into_value();
+        Ok(links
+            .into_iter()
+            .map(|link: Backlink| BacklinkInfo {
+                page: link.page().to_owned(),
+                text: link.text().to_owned(),
+            })
+            .collect())
+    }
+
+    /// Resolve a `((uuid))` block reference into a tool-shaped value.
+    pub fn resolve_ref(&mut self, id: &str) -> Result<Value> {
+        let id = BlockId::parse(id)?;
+        let answer = self.graph.resolve_block_ref(&id)?.into_value();
+        Ok(match answer {
+            logseq_graph::domain::BlockRefResolution::Missing => json!({ "status": "missing" }),
+            logseq_graph::domain::BlockRefResolution::Ambiguous { pages } => {
+                json!({ "status": "ambiguous", "pages": pages })
+            }
+            logseq_graph::domain::BlockRefResolution::Found { page, block } => {
+                json!({ "status": "found", "page": page, "text": block.text() })
+            }
+        })
+    }
+
+    /// Resolve an id that may have been upgraded from a hash to a durable id by an MCP write.
+    pub fn resolve_id(&self, id: &str) -> String {
+        self.id_remap
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    /// Append one progress child to a task, replaying once if the page changed underneath.
+    pub fn append_child(
+        &mut self,
+        task_id: &str,
+        text: &str,
+        op_id: Option<&str>,
+        today: NaiveDate,
+    ) -> Result<AppendResult> {
+        let resolved = self.resolve_id(task_id);
+        for attempt in 0..2 {
+            match self.append_child_once(&resolved, text, op_id, today, attempt > 0) {
+                Ok(append) => return Ok(append),
+                Err(error) if attempt == 0 && error.downcast_ref::<WriteError>().is_some() => {}
+                Err(error) => return Err(error),
+            }
+        }
+        bail!("append_child exhausted its retries")
+    }
+
+    fn append_child_once(
+        &mut self,
+        task_id: &str,
+        text: &str,
+        op_id: Option<&str>,
+        today: NaiveDate,
+        refresh: bool,
+    ) -> Result<AppendResult> {
+        let tasks = self.list(today, refresh)?;
+        let task = tasks
+            .iter()
+            .find(|task| task.id().as_ref() == task_id)
+            .context("Task not found")?;
+        ensure!(
+            !text.contains('\n') && !text.contains('\r'),
+            "Progress must be one line"
+        );
+        let (selector, parent_id) = match task.block.selector().durable_id() {
+            Some(id) => (BlockSelector::Durable(id.clone()), task.id().to_string()),
+            None => {
+                let ensured = self
+                    .graph
+                    .ensure_block_id(task.block.selector())?
+                    .into_value();
+                let parent_id = TaskId::durable(&ensured.id).to_string();
+                self.id_remap
+                    .insert(task.id().to_string(), parent_id.clone());
+                (ensured.block.selector().clone(), parent_id)
+            }
+        };
+        if let Some(op) = op_id {
+            let snapshot = self
+                .graph
+                .block_snapshot(&selector)?
+                .into_value()
+                .context("Task block is missing")?;
+            let parent = snapshot.root().preorder();
+            let blocks = self
+                .graph
+                .reads(Freshness::LastScan)
+                .page_blocks(task.page())?
+                .into_value()
+                .unwrap_or_default();
+            for block in blocks
+                .iter()
+                .filter(|block| block.parent_preorder() == Some(parent))
+            {
+                let marker = format!("op:: {op}");
+                if block.text().lines().any(|line| line.trim() == marker) {
+                    let id = match block.durable_id() {
+                        Some(id) => id.to_string(),
+                        None => self
+                            .graph
+                            .ensure_block_id(block.selector())?
+                            .into_value()
+                            .id
+                            .to_string(),
+                    };
+                    return Ok(AppendResult { id, parent_id });
+                }
+            }
+        }
+        let inserted = self
+            .graph
+            .insert_block(MoveTarget::LastChildOf(selector), text)?
+            .into_value();
+        let ensured = self.graph.ensure_block_id(&inserted)?.into_value();
+        // The insert's ephemeral selector names bytes from before `id::` was added; the durable
+        // selector from the identity write names the block after it.
+        let durable = ensured.block.selector().clone();
+        self.graph
+            .upsert_block_property(&durable, "source", "agent")?;
+        if let Some(op) = op_id {
+            self.graph.upsert_block_property(&durable, "op", op)?;
+        }
+        Ok(AppendResult {
+            id: ensured.id.to_string(),
+            parent_id,
+        })
     }
 }
 

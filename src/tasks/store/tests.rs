@@ -645,3 +645,56 @@ fn completing_closes_the_clock_and_unchecking_respects_preferred_workflow() {
         content.replacen("DONE", "LATER", 1)
     );
 }
+
+#[test]
+fn mcp_append_child_marks_provenance_and_dedups_by_op_id() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        &file,
+        "- TODO Track work\n  id:: 61111111-1111-1111-1111-111111111111\n",
+    )
+    .unwrap();
+    let id = store.list(date(1), true).unwrap()[0].id().to_string();
+
+    let first = store
+        .append_child(&id, "halfway there", Some("step-1"), date(1))
+        .unwrap();
+    let source = fs::read_to_string(&file).unwrap();
+    assert!(source.contains("- halfway there"), "{source}");
+    assert!(source.contains("source:: agent"), "{source}");
+    assert!(source.contains("op:: step-1"), "{source}");
+    assert_eq!(store.list(date(1), false).unwrap()[0].outline().len(), 1);
+
+    let second = store
+        .append_child(&id, "halfway there", Some("step-1"), date(1))
+        .unwrap();
+    assert_eq!(first.id, second.id);
+    assert_eq!(store.list(date(1), false).unwrap()[0].outline().len(), 1);
+}
+
+#[test]
+fn mcp_graph_fact_reads_answer_pages_backlinks_and_block_refs() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        &file,
+        "- [[Target]] refers here\n- TODO Work\n  id:: 62222222-2222-4222-8222-222222222222\n",
+    )
+    .unwrap();
+    fs::write(file.parent().unwrap().join("Target.md"), "- target\n").unwrap();
+    store.list(date(1), true).unwrap();
+
+    let pages = store.pages().unwrap();
+    assert!(pages.iter().any(|page| page.name == "Target"));
+    assert!(
+        store
+            .backlinks("Target")
+            .unwrap()
+            .iter()
+            .any(|link| link.page == "Studio")
+    );
+    let resolved = store
+        .resolve_ref("62222222-2222-4222-8222-222222222222")
+        .unwrap();
+    assert_eq!(resolved["status"], "found");
+    assert_eq!(resolved["page"], "Studio");
+}
