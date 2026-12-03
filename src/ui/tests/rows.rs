@@ -7,6 +7,19 @@ use gpui::IntoElement as _;
 use super::*;
 
 #[gpui::test]
+fn wide_row_metadata_opens_the_task(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING Review the launch brief\n");
+    window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
+        view.clone().into_element()
+    });
+    let metadata = window.debug_bounds("task-metadata").unwrap();
+    window.simulate_click(metadata.center(), Modifiers::default());
+    window.update(|_, cx| assert!(view.read(cx).editor.is_some()));
+}
+
+#[gpui::test]
 fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 

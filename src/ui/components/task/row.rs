@@ -164,7 +164,16 @@ impl RenderOnce for TaskRow {
             })
             .child(body)
             .when_some(meta, |el, meta| {
-                el.child(div().max_w(px(240.)).flex_shrink_0().child(meta))
+                el.child(
+                    div()
+                        .id("task-metadata")
+                        .debug_selector(|| "task-metadata".into())
+                        .max_w(px(240.))
+                        .flex_shrink_0()
+                        .cursor_pointer()
+                        .on_click(self.on_event.listener(TaskRowEvent::Select))
+                        .child(meta),
+                )
             });
         collapse(row.into_any_element(), self.motion, self.compact)
     }
