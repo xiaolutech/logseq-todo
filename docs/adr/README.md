@@ -16,3 +16,4 @@ Use the title, status, date, context, decision, and consequences format below.
 | [0010](0010-date-a-task-by-its-journal-page.md) | Date a task by its journal page | Accepted |
 | [0011](0011-separate-list-disclosure-from-graph-folding.md) | Separate list disclosure from graph folding | Accepted |
 | [0012](0012-mcp-in-the-gui-client.md) | Embed an MCP server in the GUI client | Accepted |
+| [0013](0013-mcp-dev-server.md) | Serve MCP headlessly for development | Accepted |
