@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     presentation::{task_hierarchy, work_status},
-    tasks::{Change, NewTaskParent, Task, TaskStore, View, status_group},
+    tasks::{Change, NewTaskParent, PartialCreate, Task, TaskStore, View, status_group},
 };
 
 fn ok(data: Value) -> Value {
@@ -149,30 +149,27 @@ fn page_match(task: &Task, input: &str) -> bool {
 
 /// The task as the graph holds it now.
 ///
-/// `tasks` is the list the app had loaded when the call arrived, and a file may have changed since:
-/// deciding a status on that snapshot could write over a newer marker, and answering with its
-/// ephemeral id could name a block that no longer exists. Re-listing first keeps both honest.
-fn fresh_task(
-    store: &mut TaskStore,
-    tasks: &[Task],
-    id: &str,
-    today: NaiveDate,
-) -> Result<Task, String> {
+/// `id` is resolved through the remaps this process recorded for its own writes, and then has to
+/// appear in a freshly listed set. Nothing is inferred from a position: a task deleted by an
+/// external edit would otherwise hand its slot to whatever moved into it.
+fn fresh_task(store: &mut TaskStore, id: &str, today: NaiveDate) -> Result<Task, String> {
     let resolved = store.resolve_id(id);
-    let known = find_task(tasks, &resolved).map(|(_, task)| task.clone());
-    let fresh = store.list(today, true).unwrap_or_default();
-    fresh
-        .iter()
+    store
+        .list(today, true)
+        .unwrap_or_default()
+        .into_iter()
         .find(|task| task.reference_id() == resolved)
-        .or_else(|| {
-            known.as_ref().and_then(|known| {
-                fresh.iter().find(|task| {
-                    task.page() == known.page() && task.block_position() == known.block_position()
-                })
-            })
-        })
-        .cloned()
-        .ok_or_else(|| "not_found".to_owned())
+        .ok_or_else(|| "stale".to_owned())
+}
+
+/// The status the graph holds for `id`, read back after a write.
+fn stored_status(store: &mut TaskStore, id: &str, today: NaiveDate) -> Option<TaskMarker> {
+    store
+        .list(today, true)
+        .ok()?
+        .into_iter()
+        .find(|task| task.reference_id() == id)
+        .map(|task| task.status)
 }
 
 fn find_task<'a>(tasks: &'a [Task], id: &str) -> Option<(usize, &'a Task)> {
@@ -399,9 +396,11 @@ fn execute_tool(
                 Ok(id) => id,
                 Err(error) => return tool_error("invalid_arguments", error),
             };
-            let task = match fresh_task(store, tasks, &id, today) {
+            let task = match fresh_task(store, &id, today) {
                 Ok(task) => task,
-                Err(code) => return tool_error(&code, format!("No task with id {id}")),
+                Err(code) => {
+                    return tool_error(&code, format!("No task with id {id}; list tasks again"));
+                }
             };
             let current = task.status;
             // The app's own start/pause shortcut is one toggle; the two tools are its directions.
@@ -425,9 +424,10 @@ fn execute_tool(
                     let id = store
                         .refresh_reference(&task, today)
                         .unwrap_or_else(|_| task.reference_id());
+                    let status = stored_status(store, &id, today).unwrap_or(next);
                     ok(json!({
                         "id": id,
-                        "status": next.as_str(),
+                        "status": status.as_str(),
                         "previous_status": current.as_str(),
                         "changed": true,
                     }))
@@ -503,7 +503,14 @@ fn execute_tool(
                     "parent_id": created.parent_id,
                     "status": marker.as_str(),
                 })),
-                Err(error) => tool_error("write", error),
+                Err(error) => {
+                    let code = if error.downcast_ref::<PartialCreate>().is_some() {
+                        "partial"
+                    } else {
+                        "write"
+                    };
+                    tool_error(code, error)
+                }
             }
         }
         "complete_task" => {
@@ -511,9 +518,11 @@ fn execute_tool(
                 Ok(id) => id,
                 Err(error) => return tool_error("invalid_arguments", error),
             };
-            let task = match fresh_task(store, tasks, &id, today) {
+            let task = match fresh_task(store, &id, today) {
                 Ok(task) => task,
-                Err(code) => return tool_error(&code, format!("No task with id {id}")),
+                Err(code) => {
+                    return tool_error(&code, format!("No task with id {id}; list tasks again"));
+                }
             };
             // `Change::Complete` is the shortcut's toggle: on DONE it reopens, and on CANCELED it
             // revives. Both would be the opposite of what this tool promises, so neither is written.
@@ -536,11 +545,15 @@ fn execute_tool(
                     let id = store
                         .refresh_reference(&task, today)
                         .unwrap_or_else(|_| task.reference_id());
+                    // A repeating task is advanced to its next occurrence instead of being left
+                    // DONE, so the answer reports what was stored rather than what was asked for.
+                    let status = stored_status(store, &id, today).unwrap_or(TaskMarker::Done);
                     ok(json!({
                         "id": id,
-                        "status": TaskMarker::Done.as_str(),
+                        "status": status.as_str(),
                         "previous_status": task.status.as_str(),
                         "changed": true,
+                        "recurring": status != TaskMarker::Done,
                     }))
                 }
                 Err(error) => tool_error("write", error),
@@ -712,7 +725,8 @@ mod tests {
 
         let missing = call(&mut store, today, "start_task", "ephemeral:none");
         assert_eq!(missing["isError"], true);
-        assert_eq!(missing["structuredContent"]["error"]["code"], "not_found");
+        // A reference the graph does not hold is an expired one: the caller has to list again.
+        assert_eq!(missing["structuredContent"]["error"]["code"], "stale");
         let unfinished = store.list(today, true).unwrap();
         let done_id = unfinished
             .iter()
@@ -939,6 +953,18 @@ mod tests {
                 .unwrap()
                 .contains("TODO Idless task")
         );
+
+        // The first reference still names the same task after two writes moved its selector: the
+        // alias has to point at the current one, not at the intermediate one.
+        let completed = call(
+            &mut store,
+            &tasks,
+            today,
+            "complete_task",
+            json!({ "task_id": id }),
+        );
+        assert_eq!(completed["isError"], false, "{completed}");
+        assert_eq!(completed["structuredContent"]["status"], "DONE");
     }
 
     #[test]
@@ -990,6 +1016,240 @@ mod tests {
                 .unwrap()
                 .contains("DONE Ship MCP"),
             "the newer marker on disk must survive"
+        );
+    }
+
+    #[test]
+    fn a_deleted_task_does_not_hand_its_place_to_the_next_one() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        let alpha = "id:77777777-7777-4777-8777-777777777777";
+        std::fs::write(
+            &file,
+            "- TODO Alpha\n  id:: 77777777-7777-4777-8777-777777777777\n- TODO Beta\n  id:: 88888888-8888-4888-8888-888888888888\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        // Alpha is deleted in Logseq and Beta moves into its position.
+        std::fs::write(
+            &file,
+            "- TODO Beta\n  id:: 88888888-8888-4888-8888-888888888888\n",
+        )
+        .unwrap();
+
+        let started = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({ "task_id": alpha }),
+        );
+
+        assert_eq!(started["isError"], true, "the task is gone");
+        assert_eq!(started["structuredContent"]["error"]["code"], "stale");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("TODO Beta"),
+            "the task that moved up must not be edited"
+        );
+    }
+
+    #[test]
+    fn a_created_task_can_be_started_with_the_id_it_answers_with() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::write(root.join("pages/Studio.md"), "- TODO Existing\n").unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let created = call(
+            &mut store,
+            &tasks,
+            today,
+            "create_task",
+            json!({ "title": "Fresh task", "page": "Studio" }),
+        );
+        let id = created["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            id.starts_with("id:"),
+            "a task reference, not a bare block id: {id}"
+        );
+
+        let started = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({ "task_id": id }),
+        );
+        assert_eq!(started["isError"], false, "{started}");
+        assert_eq!(started["structuredContent"]["status"], "DOING");
+    }
+
+    #[test]
+    fn completing_a_repeating_task_answers_with_the_occurrence_that_was_stored() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- DOING Water the plants\n  id:: 66666666-6666-4666-8666-666666666666\n  SCHEDULED: <2026-12-01 Tue +1w>\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let done = call(
+            &mut store,
+            &tasks,
+            today,
+            "complete_task",
+            json!({ "task_id": "id:66666666-6666-4666-8666-666666666666" }),
+        );
+
+        assert_eq!(done["isError"], false);
+        assert_eq!(done["structuredContent"]["recurring"], true);
+        assert_eq!(
+            done["structuredContent"]["status"], "TODO",
+            "a repeater advances instead of finishing"
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("2026-12-08")
+        );
+    }
+
+    #[test]
+    fn a_page_that_only_exists_as_a_link_gets_its_file_before_the_task() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::write(
+            root.join("pages/Studio.md"),
+            "- TODO Link out\n  - see [[Launch Plan]]\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let created = call(
+            &mut store,
+            &tasks,
+            today,
+            "create_task",
+            json!({ "title": "First step", "page": "Launch Plan" }),
+        );
+
+        assert_eq!(created["isError"], false, "{created}");
+        assert_eq!(created["structuredContent"]["page"], "Launch Plan");
+        let text = std::fs::read_to_string(root.join("pages/Launch Plan.md")).unwrap();
+        assert!(text.contains("TODO First step"));
+    }
+
+    #[test]
+    fn a_progress_note_does_not_answer_a_request_to_create_a_task() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(&file, "- TODO Existing\n").unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let parent = tasks[0].reference_id();
+
+        let note = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": parent, "text": "halfway", "op_id": "handoff" }),
+        );
+        assert_eq!(note["isError"], false);
+
+        let created = call(
+            &mut store,
+            &tasks,
+            today,
+            "create_task",
+            json!({ "title": "Real task", "page": "Studio", "op_id": "handoff" }),
+        );
+
+        assert_eq!(created["isError"], false, "{created}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("TODO Real task"),
+            "a task is written, not the note"
         );
     }
 
