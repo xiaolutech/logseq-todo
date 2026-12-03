@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 
+/// The discovery and tool lists only change with the binary, so clients may cache them.
+const LIST_TTL_MS: u64 = 3_600_000;
+
 #[derive(Debug, Clone)]
 pub enum RequestKind {
     Discover,
@@ -53,6 +56,12 @@ pub fn parse(value: &Value) -> Result<Request> {
     Ok(Request { id, kind })
 }
 
+fn cacheable(mut result: Value) -> Value {
+    result["ttlMs"] = json!(LIST_TTL_MS);
+    result["cacheScope"] = json!("public");
+    result
+}
+
 fn with_result_type(mut result: Value) -> Value {
     result["resultType"] = json!("complete");
     result
@@ -72,12 +81,12 @@ pub fn failure(id: &Value, code: i64, message: &str) -> Value {
 
 pub fn direct_response(request: &Request) -> String {
     let result = match &request.kind {
-        RequestKind::Discover => json!({
+        RequestKind::Discover => cacheable(json!({
             "supportedVersions": [PROTOCOL_VERSION],
             "capabilities": { "tools": {} },
             "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "logseq-todo", "version": env!("CARGO_PKG_VERSION") } },
-        }),
-        RequestKind::ListTools => tool_definitions(),
+        })),
+        RequestKind::ListTools => cacheable(tool_definitions()),
         RequestKind::Call { .. } => json!({}),
     };
     serde_json::to_string(&success(&request.id, result)).unwrap_or_default()
@@ -152,9 +161,9 @@ fn tool_definitions() -> Value {
                 "inputSchema": { "type": "object", "properties": {
                     "task_id": { "type": "string" },
                     "text": { "type": "string", "description": "One line of progress." },
-                    "op_id": { "type": "string", "description": "Optional idempotency key." }
+                    "op_id": { "type": "string", "description": "Optional idempotency key; without it every call appends a new bullet." }
                 }, "required": ["task_id", "text"] },
-                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             }
         ]
     })
@@ -174,14 +183,45 @@ mod tests {
         assert!(parse(&json!({"jsonrpc":"2.0","id":3,"method":"nope"})).is_err());
     }
 
+    fn direct_result(kind: RequestKind) -> Value {
+        let request = Request { id: json!(1), kind };
+        let response: Value = serde_json::from_str(&direct_response(&request)).unwrap();
+        response["result"].clone()
+    }
+
     #[test]
     fn direct_results_carry_the_protocol_result_type() {
-        let request = Request {
-            id: json!(1),
-            kind: RequestKind::ListTools,
-        };
-        let response: Value = serde_json::from_str(&direct_response(&request)).unwrap();
-        assert_eq!(response["result"]["resultType"], "complete");
-        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 6);
+        let result = direct_result(RequestKind::ListTools);
+        assert_eq!(result["resultType"], "complete");
+        assert_eq!(result["tools"].as_array().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn discovery_and_tool_lists_carry_required_cache_hints() {
+        for result in [
+            direct_result(RequestKind::Discover),
+            direct_result(RequestKind::ListTools),
+        ] {
+            assert!(result["ttlMs"].as_u64().is_some());
+            assert_eq!(result["cacheScope"], "public");
+        }
+    }
+
+    #[test]
+    fn append_progress_does_not_promise_idempotence_without_op_id() {
+        let tools = direct_result(RequestKind::ListTools);
+        let append = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "append_progress")
+            .unwrap();
+        assert_eq!(append["annotations"]["idempotentHint"], false);
+        assert!(
+            !append["inputSchema"]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("op_id"))
+        );
     }
 }
