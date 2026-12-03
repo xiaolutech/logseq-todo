@@ -58,3 +58,20 @@ They write status and nothing else, through the same `Change::Status` path the `
 the single queue, so conflict checks and undo invalidation are unchanged. Any marker the toggle
 cannot reach is refused with `wrong_status` instead of guessed at. Text, dates, priority,
 properties, task creation, deletion and movement remain outside the surface.
+
+## Amendment (2026-12-03, note bullets)
+
+`edit_bullet` and `delete_bullet` join the surface, for notes only. An agent that writes a progress
+note with the wrong wording, or writes the same note twice, otherwise has no way to take it back,
+and the user is left to clean up in Logseq.
+
+A note is addressed by the durable id its block states, resolved against a forced scan so a stale
+id cannot address whatever moved into its place. A bullet whose text opens with a task marker is
+refused with `wrong_target`: task text, status and dates stay with the task tools. `edit_bullet`
+replaces the block's editable text through `PageCommit` and `PageOperation::EditText`, the same call
+the app's own title editor makes; `delete_bullet` commits `PageOperation::UnwrapBlock`, so children
+move up into the block's place. Both check the page version first and answer `stale` instead of
+overwriting.
+
+This narrows the sentence above that text replacement stays outside the surface: it now applies to
+task text only. Moving blocks, changing dates, priority and arbitrary properties remain outside.

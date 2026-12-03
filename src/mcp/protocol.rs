@@ -166,6 +166,23 @@ fn tool_definitions() -> Value {
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             },
             {
+                "name": "edit_bullet",
+                "description": "Replace the text of an existing bullet, keeping its properties and children. Task bullets are refused; use the task tools for them.",
+                "inputSchema": { "type": "object", "properties": {
+                    "block_id": { "type": "string", "description": "The id: a bullet was created or returned with." },
+                    "text": { "type": "string", "description": "New text, one line." }
+                }, "required": ["block_id", "text"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+            },
+            {
+                "name": "delete_bullet",
+                "description": "Delete a bullet; its children move up into its place. Task bullets are refused; use the task tools for them.",
+                "inputSchema": { "type": "object", "properties": {
+                    "block_id": { "type": "string", "description": "The id: a bullet was created or returned with." }
+                }, "required": ["block_id"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true }
+            },
+            {
                 "name": "start_task",
                 "description": "Start a task: TODO becomes DOING, LATER becomes NOW. Already started tasks are left as they are.",
                 "inputSchema": { "type": "object", "properties": {
@@ -229,7 +246,7 @@ mod tests {
     fn direct_results_carry_the_protocol_result_type() {
         let result = direct_result(RequestKind::ListTools);
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(result["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(result["tools"].as_array().unwrap().len(), 12);
     }
 
     #[test]

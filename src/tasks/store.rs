@@ -8,15 +8,15 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
-    Backlink, BlockId, BlockSelector, EphemeralId, JournalDate, PageCommit, PageOperation,
-    QueryContext, QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
+    Backlink, BlockId, BlockRefResolution, BlockSelector, EphemeralId, JournalDate, PageCommit,
+    PageOperation, QueryContext, QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
 };
 use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::change::{Change, SourceAssignment, StatusUndo, TaskEditError};
+use super::change::{BulletEditError, Change, SourceAssignment, StatusUndo, TaskEditError};
 use super::task::{
     BlockFold, ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts,
     parent_title, preview_text,
@@ -606,6 +606,12 @@ pub struct AppendResult {
     pub parent_id: String,
 }
 
+/// One note bullet resolved from the id its block states.
+struct BulletTarget {
+    page: String,
+    selector: BlockSelector,
+}
+
 /// A task whose block was written but whose metadata was not.
 ///
 /// Reported instead of a bare failure so a caller does not retry a create that already happened.
@@ -725,6 +731,97 @@ impl TaskStore {
         );
         let resolved = self.resolve_id(task_id);
         self.insert_under_task(&resolved, text, op_id, today, false)
+    }
+
+    /// Resolve the bullet a note tool addresses, refusing dead ids and tasks.
+    ///
+    /// The scan is forced first: a note tool acts on the bullet the caller just read, so a cached
+    /// index would let a stale id address whatever moved into its place.
+    fn bullet_target(&mut self, block_id: &str) -> Result<BulletTarget> {
+        // The tools hand out `id:`-prefixed ids; the graph addresses blocks by the bare UUID.
+        let raw = block_id.strip_prefix("id:").unwrap_or(block_id);
+        let id = BlockId::parse(raw).context(BulletEditError::NotFound)?;
+        let _ = self.graph.reads(Freshness::CheckNow).pages()?;
+        match self.graph.resolve_block_ref(&id)?.into_value() {
+            BlockRefResolution::Missing => Err(BulletEditError::NotFound.into()),
+            BlockRefResolution::Ambiguous { pages } => {
+                Err(BulletEditError::Ambiguous(pages).into())
+            }
+            BlockRefResolution::Found { page, block } => {
+                ensure!(!is_task_content(block.text()), BulletEditError::IsTask);
+                Ok(BulletTarget {
+                    page,
+                    selector: block.selector().clone(),
+                })
+            }
+        }
+    }
+
+    /// The snapshot a note write commits against, checked so a concurrent edit is refused.
+    fn bullet_snapshot(&mut self, target: &BulletTarget) -> Result<(RootedSnapshot, Vec<u32>)> {
+        let versions = self
+            .graph
+            .page_versions(&target.page)?
+            .into_value()
+            .context(BulletEditError::Stale)?;
+        let snapshot = self
+            .graph
+            .block_snapshot(&target.selector)?
+            .into_value()
+            .context(BulletEditError::Stale)?;
+        ensure!(
+            snapshot.version() == versions.index(),
+            BulletEditError::Stale
+        );
+        // Re-check on the bytes being committed, not on the earlier view: a task bullet never
+        // reaches a note write even when the id resolved to one a moment ago.
+        ensure!(
+            !is_task_content(snapshot.root().text()),
+            BulletEditError::IsTask
+        );
+        let path = snapshot.root().child_path().to_vec();
+        // The page's root block has no child path; unwrapping it would rewrite the page itself.
+        ensure!(!path.is_empty(), BulletEditError::Stale);
+        Ok((snapshot, path))
+    }
+
+    /// Replace the text of an existing note bullet, keeping its properties and children.
+    pub fn edit_bullet(&mut self, block_id: &str, text: &str) -> Result<()> {
+        let text = text.trim();
+        ensure!(
+            !text.is_empty() && !text.contains(['\n', '\r']),
+            BulletEditError::InvalidText
+        );
+        let facts = editable_facts(text);
+        ensure!(
+            facts.blocks().len() == 1
+                && facts.blocks()[0].task_marker().is_none()
+                && !facts.blocks()[0].editable_text().trim().is_empty(),
+            BulletEditError::InvalidText
+        );
+        let target = self.bullet_target(block_id)?;
+        let (snapshot, path) = self.bullet_snapshot(&target)?;
+        self.graph.commit_page(&PageCommit::new(
+            snapshot.page(),
+            snapshot.version().clone(),
+            vec![PageOperation::EditText {
+                block: path,
+                text: text.to_owned(),
+            }],
+        ))?;
+        Ok(())
+    }
+
+    /// Delete a note bullet; its children move up into its place.
+    pub fn delete_bullet(&mut self, block_id: &str) -> Result<()> {
+        let target = self.bullet_target(block_id)?;
+        let (snapshot, path) = self.bullet_snapshot(&target)?;
+        self.graph.commit_page(&PageCommit::new(
+            snapshot.page(),
+            snapshot.version().clone(),
+            vec![PageOperation::UnwrapBlock { block: path }],
+        ))?;
+        Ok(())
     }
 
     /// Create one task on a page, on a journal day, or under an existing task.
