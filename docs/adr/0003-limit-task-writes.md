@@ -27,3 +27,6 @@ complete a task. Both writes are conflict-checked and carry provenance; the stat
 through the same `Change::Status` path the keyboard shortcut uses. Text replacement and arbitrary
 property writes remain outside the app; the sentence above reserving task and subtask creation to
 Logseq is superseded for this one MCP tool.
+
+Text replacement is now permitted for a non-task bullet, through `edit_bullet` and `delete_bullet`
+(ADR-0012's note-bullet amendment). A task's own text still stays outside the app.

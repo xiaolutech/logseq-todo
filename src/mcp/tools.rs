@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 use crate::{
     presentation::{task_hierarchy, work_status},
-    tasks::{Change, NewTaskParent, PartialCreate, Task, TaskStore, View, status_group},
+    tasks::{
+        BulletEditError, Change, NewTaskParent, PartialCreate, Task, TaskStore, View, status_group,
+    },
 };
 
 fn ok(data: Value) -> Value {
@@ -43,6 +45,24 @@ fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
             })
             .collect(),
         Some(_) => Err(format!("{key} must be an array of strings")),
+    }
+}
+
+/// The code a bullet write failure answers with, so the caller can act on it.
+fn bullet_error_code(error: &anyhow::Error) -> &'static str {
+    match error.downcast_ref::<BulletEditError>() {
+        Some(BulletEditError::NotFound) => "not_found",
+        Some(BulletEditError::Ambiguous(_)) => "ambiguous",
+        Some(BulletEditError::IsTask) => "wrong_target",
+        Some(BulletEditError::InvalidText) => "invalid_arguments",
+        Some(BulletEditError::Stale) => "stale",
+        None if error
+            .downcast_ref::<logseq_graph::engine::WriteError>()
+            .is_some() =>
+        {
+            "stale"
+        }
+        None => "write",
     }
 }
 
@@ -389,6 +409,30 @@ fn execute_tool(
                     };
                     tool_error(code, error)
                 }
+            }
+        }
+        "edit_bullet" => {
+            let id = match required_string(args, "block_id") {
+                Ok(id) => id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let text = match required_string(args, "text") {
+                Ok(text) => text,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            match store.edit_bullet(&id, &text) {
+                Ok(()) => ok(json!({ "block_id": id, "text": text.trim() })),
+                Err(error) => tool_error(bullet_error_code(&error), error),
+            }
+        }
+        "delete_bullet" => {
+            let id = match required_string(args, "block_id") {
+                Ok(id) => id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            match store.delete_bullet(&id) {
+                Ok(()) => ok(json!({ "block_id": id, "deleted": true })),
+                Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
         "start_task" | "pause_task" => {
@@ -1293,5 +1337,149 @@ mod tests {
         assert_eq!(titles(&mut store, "2026-12-03"), ["Journal task"]);
         assert_eq!(titles(&mut store, "logseq-todo"), ["Named page task"]);
         assert!(titles(&mut store, "Logseq").is_empty());
+    }
+
+    #[test]
+    fn editing_a_note_bullet_keeps_its_id_and_children() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n  - old note\n    id:: 22222222-2222-4222-8222-222222222222\n    - grandchild\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let edited = call(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            json!({
+                "block_id": "id:22222222-2222-4222-8222-222222222222",
+                "text": "new note",
+            }),
+        );
+
+        assert_eq!(edited["isError"], false, "{edited}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("new note"), "{text}");
+        assert!(!text.contains("old note"), "{text}");
+        assert!(
+            text.contains("grandchild"),
+            "children survive an edit: {text}"
+        );
+        assert!(
+            text.contains("22222222-2222-4222-8222-222222222222"),
+            "the block keeps its id: {text}"
+        );
+    }
+
+    #[test]
+    fn deleting_a_note_bullet_lifts_its_children() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n  - old note\n    id:: 22222222-2222-4222-8222-222222222222\n    - grandchild\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let deleted = call(
+            &mut store,
+            &tasks,
+            today,
+            "delete_bullet",
+            json!({ "block_id": "id:22222222-2222-4222-8222-222222222222" }),
+        );
+
+        assert_eq!(deleted["isError"], false, "{deleted}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("old note"), "{text}");
+        assert!(
+            !text.contains("22222222-2222-4222-8222-222222222222"),
+            "the block is gone: {text}"
+        );
+        assert!(text.contains("grandchild"), "children move up: {text}");
+    }
+
+    #[test]
+    fn a_task_bullet_is_not_a_note_target() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let refused = call(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            json!({
+                "block_id": "id:11111111-1111-4111-8111-111111111111",
+                "text": "renamed",
+            }),
+        );
+
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "wrong_target",
+            "a task is not a note"
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("TODO Parent")
+        );
     }
 }

@@ -27,7 +27,7 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
-| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `start_task`, `pause_task`, `complete_task` only |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `edit_bullet`, `delete_bullet`, `start_task`, `pause_task`, `complete_task` only |
 | Provenance | `id::`, `source:: agent`, `op::` written as data on agent-created children; informational, not a UI feature |
 
 ### Non-goals
@@ -39,6 +39,13 @@ closed. Progress notes stay additive and never overwrite user prose.
 Creation is now in scope, one block at a time: a page, a journal day, or a child of an existing
 task. It amends ADR-0003, which had reserved task and subtask creation to Logseq, because an agent
 that can start and finish a task but not record one it found missing leaves the user to retype it.
+
+Editing and deleting one existing bullet is now in scope too, for notes only. An agent that writes
+a progress note with the wrong wording, or a duplicated one, otherwise has no way to take it back,
+and the user is left to clean up in Logseq. The tools address a bullet by the durable id its block
+states, refuse a task bullet, and commit through the same versioned page commit the app's own title
+editor uses. Replacing a task's text, changing dates, moving blocks and arbitrary property writes
+stay out.
 
 Status changes are limited to the app's own transitions: `TODO`↔`DOING` and `LATER`↔`NOW` through
 `presentation::work_status`, plus completion. Any other marker is refused with `wrong_status`
@@ -248,8 +255,33 @@ Behaviour:
    changes its `TaskId` from a hash to a durable id, so the result carries the new `parent_id`;
    the store also keeps a process-local remap so a retry with the old hash id still resolves.
 
-The tool never edits the parent's text, status, dates or any other block. There is deliberately no
-`set_status`, `set_property`, `set_title`, `delete` or `move` tool.
+The tool never edits the parent's text, status, dates or any other block. `edit_bullet` and
+`delete_bullet` below are the only tools that touch an existing bullet, and both refuse task
+bullets; there is deliberately no `set_status`, `set_property`, `set_title` or `move` tool.
+
+### `edit_bullet` / `delete_bullet` — write (existing bullet)
+
+Input: `block_id` (required), plus `text` (required, one line) for `edit_bullet`.
+
+`block_id` is the `id:` a bullet states — the id `append_progress` or `create_task` returned, or any
+other durable id. The `id:` prefix is optional. It is resolved against a forced scan
+(`Freshness::CheckNow`), so a stale id cannot address whatever moved into its place: a missing id
+answers `not_found`, an id stated on several pages answers `ambiguous`, and a bullet whose text
+opens with a task marker answers `wrong_target` because task text belongs to the task tools.
+
+`edit_bullet` replaces the block's editable text only, through `PageCommit` and
+`PageOperation::EditText` — the same call `edit_title` makes for a task. Property lines (`id::`,
+`source::`, `op::`) and children are untouched. The new text must parse as one plain-text block; a
+task marker or a property line in it answers `invalid_arguments`.
+
+`delete_bullet` commits `PageOperation::UnwrapBlock`: the block goes and its children move up into
+its place, the same shape as Logseq's own delete. Neither tool moves a block, edits a task, or
+writes a property.
+
+Both read the page version and the block's own bytes before committing, and answer `stale` on a
+mismatch instead of overwriting, so a concurrent Logseq edit is reported rather than lost. The task
+marker is re-checked on the bytes being committed, so a bullet that became a task between the two
+reads is refused.
 
 ### `create_task` — write (new block)
 
@@ -298,11 +330,13 @@ blindly in that case — the next call would complete the following occurrence.
 
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
 all `readOnlyHint: true`. `append_progress`:
-`destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. `start_task` and
-`pause_task`, `complete_task`: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`;
+`destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. `edit_bullet`:
+`destructiveHint: false`, `idempotentHint: true`. `delete_bullet`: `destructiveHint: true`,
+`idempotentHint: true`. `start_task`, `pause_task`, `complete_task`: `readOnlyHint: false`,
+`destructiveHint: false`, `idempotentHint: true`;
 `create_task` is the same but `idempotentHint: true` only with `op_id`. Tool failures
 are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
-`no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
+`ambiguous`, `wrong_target`, `no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
 and `structuredContent` as required by 2026-07-28. `create_task` answers `partial` when the block was
 written but its metadata was not, so a caller does not repeat a create that already happened. `server/discover` advertises only
 `2026-07-28`; no `initialize` compatibility path.
@@ -320,14 +354,14 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - The watcher then observes the app's own write and `reload_paths` answers `None` when the
   projected baseline is unchanged, so no refresh loop is introduced.
 - An unsaved user draft is already protected by `apply_external`/`external_draft`; MCP adds no
-  new draft path because it never edits existing text.
+  new draft path because its only text write replaces a note bullet, which has no editor draft.
 
 ## 6. Acceptance criteria
 
 - `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
   amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
   `Command::Mcp`. No other ADR changes.
-- The ten tools are exposed over stdio through the bridge and answer `server/discover`,
+- The twelve tools are exposed over stdio through the bridge and answer `server/discover`,
   `tools/list` and `tools/call` with 2026-07-28-shaped results.
 - Unit tests: tool input validation; "current" membership uses the app's view policy; context
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;

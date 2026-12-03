@@ -46,6 +46,40 @@ pub enum TaskEditError {
     Metadata,
 }
 
+/// Why an edit or delete of one note bullet was refused.
+///
+/// A note is addressed by the durable id its bullet states, so the failures a caller can act on
+/// are about the target rather than the text: the id is dead, names several blocks, or names a
+/// task that the task tools own.
+#[derive(Debug)]
+pub enum BulletEditError {
+    NotFound,
+    Ambiguous(Vec<String>),
+    IsTask,
+    InvalidText,
+    Stale,
+}
+
+impl std::fmt::Display for BulletEditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => f.write_str("No bullet with that id; list the task again."),
+            Self::Ambiguous(pages) => write!(
+                f,
+                "That id names a bullet on more than one page: {}.",
+                pages.join(", ")
+            ),
+            Self::IsTask => f.write_str("That bullet is a task; use the task tools for it."),
+            Self::InvalidText => f.write_str("Enter one non-empty line of note text."),
+            Self::Stale => f.write_str(
+                "This bullet changed in Logseq. Refresh the graph before editing it again.",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BulletEditError {}
+
 impl std::fmt::Display for TaskEditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

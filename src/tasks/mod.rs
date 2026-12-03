@@ -9,7 +9,7 @@ mod store;
 mod task;
 mod view;
 
-pub use change::{Change, SourceAssignment, StatusUndo, TaskEditError};
+pub use change::{BulletEditError, Change, SourceAssignment, StatusUndo, TaskEditError};
 pub use store::{CreateResult, NewTaskParent, PartialCreate, TaskStore};
 pub use task::{BlockFold, ChildBullet, DateKind, OutlineEntry, Tag, Task, TaskId, TaskSearch};
 pub use view::{View, deadline_soon, status_group};
