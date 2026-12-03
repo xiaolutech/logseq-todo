@@ -45,7 +45,7 @@ impl RenderOnce for TaskMeta {
             .line_height(px(22.))
             .text_color(rgb(p.muted))
             .when_some(self.page, |el, page| {
-                el.child(div().max_w(px(110.)).truncate().child(page))
+                el.child(div().max_w(px(200.)).truncate().child(page))
             })
             .when_some(
                 self.progress.filter(|(_, total)| *total > 0),
