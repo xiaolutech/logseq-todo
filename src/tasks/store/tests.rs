@@ -28,6 +28,32 @@ fn fixture() -> (TempDir, TaskStore, PathBuf) {
 }
 
 #[test]
+fn folding_a_multiline_task_keeps_its_title_editable() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        &file,
+        "- DOING Parent\n  DEADLINE: <2026-12-01 Tue>\n  - Note\n",
+    )
+    .unwrap();
+    for collapsed in [true, false] {
+        let tasks = store.list(date(1), true).unwrap();
+        let parent = &tasks[0];
+        store
+            .edit(parent, Change::FoldBlock(parent.fold().clone(), collapsed))
+            .unwrap();
+        let tasks = store.list(date(1), false).unwrap();
+        store
+            .edit(&tasks[0], Change::Title(format!("Parent {collapsed}")))
+            .unwrap();
+        let tasks = store.list(date(1), false).unwrap();
+        assert_eq!(tasks[0].title, format!("Parent {collapsed}"));
+        assert_eq!(tasks[0].date(PlanningKind::Deadline), Some(date(1)));
+        assert_eq!(tasks[0].fold().collapsed(), collapsed);
+        assert!(fs::read_to_string(&file).unwrap().ends_with("  - Note\n"));
+    }
+}
+
+#[test]
 fn folds_plain_bullets_and_tasks_through_logseq_graph_and_reloads_them() {
     let (_tmp, mut store, file) = fixture();
     let source = "- DOING Parent\n  - Notes\n    - Leaf\n  - TODO Child\n    - TODO Grandchild\n";

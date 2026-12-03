@@ -170,7 +170,6 @@ impl TaskStore {
             return Ok((format!("logseq://graph/{graph}?block-id={id}"), None));
         }
         let block = snapshot.root();
-        // The property writer can split multiline content, which the text editor then refuses.
         if block.text().contains('\n')
             || block
                 .properties()
