@@ -3,44 +3,40 @@ use gpui_component::button::{Button, ButtonVariants};
 use logseq_todo::tasks::View;
 
 use super::super::TodoApp;
-use super::MACOS_TITLEBAR;
 use crate::ui::theme::{Palette, mixed_color};
 use crate::ui::widgets::{button, glyph};
 
 impl TodoApp {
-    pub(super) fn heading(&self, total: usize, p: Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn heading(&self, _total: usize, p: Palette, cx: &Context<Self>) -> Div {
         let lang = self.locale;
         div()
-            .pt(if MACOS_TITLEBAR { px(20.) } else { px(44.) })
+            .pt_3()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(2.))
+            .when(self.graph_open(), |el| {
+                el.child(
+                    div().h(px(40.)).flex().justify_end().pr_8().child(
+                        div()
+                            .w(px(300.))
+                            .max_w_full()
+                            .child(self.filter_controls(true, p, cx)),
+                    ),
+                )
+            })
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .text_size(px(30.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(lang.view(self.view))
-                    .child(
-                        div()
-                            .mt_1()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(6.))
-                            .bg(rgb(p.blue_tint))
-                            .text_color(rgb(p.blue_ink))
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(lang.count("task-count", total)),
-                    ),
+                    .text_size(px(28.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(lang.view(self.view)),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .text_sm()
+                    .text_size(px(13.))
                     .text_color(rgb(p.muted))
                     .child(if self.view == View::Upcoming {
                         lang.text("upcoming-range")
@@ -48,9 +44,6 @@ impl TodoApp {
                         lang.heading_date(self.today)
                     }),
             )
-            .when(self.graph_open(), |el| {
-                el.child(self.filter_controls(false, p, cx))
-            })
     }
 
     pub(super) fn heading_notices(

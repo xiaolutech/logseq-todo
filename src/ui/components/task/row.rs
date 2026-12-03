@@ -15,7 +15,7 @@ use super::title::TaskTitle;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::Palette;
 use crate::ui::widgets::ease_out;
 
 /// A status change the row animates: from `before`, optionally collapsing a row that leaves.
@@ -46,6 +46,8 @@ pub(in crate::ui) struct TaskRow {
     pub editable: bool,
     pub selected: bool,
     pub compact: bool,
+    pub depth: usize,
+    pub progress: Option<(usize, usize)>,
     pub locale: Locale,
     pub today: NaiveDate,
     /// The page or journal label, when the view groups tasks by something else.
@@ -56,7 +58,7 @@ pub(in crate::ui) struct TaskRow {
 }
 
 impl RenderOnce for TaskRow {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
         let task = &self.task;
         let before = self.motion.map(|motion| motion.before);
@@ -68,6 +70,19 @@ impl RenderOnce for TaskRow {
             task.title.clone()
         };
         let children = task.children();
+        let narrow = window.viewport_size().width < px(1040.);
+        let meta = TaskMeta {
+            progress: self.progress,
+            page: self.page,
+            scheduled: task.date(PlanningKind::Scheduled),
+            deadline: task.date(PlanningKind::Deadline),
+            active: task.is_active(),
+            activity_time: self.activity_time,
+            today: self.today,
+            locale: self.locale,
+            palette: p,
+        };
+        let mut meta = Some(meta);
         let body = div()
             .id("edit-task")
             .flex_1()
@@ -77,12 +92,28 @@ impl RenderOnce for TaskRow {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(TaskTitle {
-                text: title,
-                active: task.is_active(),
-                done: task.status == TaskMarker::Done,
-                palette: p,
-            })
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .when_some(task.priority(), |el, priority| {
+                        el.child(PriorityChip {
+                            priority,
+                            enabled: self.editable,
+                            locale: self.locale,
+                            palette: p,
+                            on_change: self.on_event.map(TaskRowEvent::Edit),
+                        })
+                    })
+                    .child(div().flex_1().min_w_0().child(TaskTitle {
+                        text: title,
+                        active: task.is_active(),
+                        done: task.status == TaskMarker::Done,
+                        palette: p,
+                    })),
+            )
             .when(!children.is_empty(), |el| {
                 el.child(ChildPreview {
                     children: children.to_vec(),
@@ -91,29 +122,29 @@ impl RenderOnce for TaskRow {
                     palette: p,
                 })
             })
-            .child(TaskMeta {
-                page: self.page,
-                scheduled: task.date(PlanningKind::Scheduled),
-                deadline: task.date(PlanningKind::Deadline),
-                active: task.is_active(),
-                ancestors: task.ancestors().to_vec(),
-                block: task.block_position(),
-                activity_time: self.activity_time,
-                today: self.today,
-                locale: self.locale,
-                palette: p,
-            });
+            .when(!task.ancestors().is_empty(), |el| {
+                el.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(rgb(p.muted))
+                        .child(format!("↳ {}", task.ancestors().join(" › "))),
+                )
+            })
+            .when(narrow, |el| el.child(meta.take().unwrap()));
         let row = div()
             .id(("task", self.index))
             .relative()
+            .ml(px(self.depth.min(if narrow { 3 } else { 8 }) as f32 * 30.))
             .flex()
             .items_start()
-            .gap(px(9.))
-            .px_3()
-            .py(px(if self.compact { 7. } else { 14. }))
+            .gap(px(12.))
+            .px(px(4.))
+            .py(px(if self.compact { 6. } else { 9. }))
             .border_b_1()
-            .border_color(rgb(mixed_color(p.canvas, p.line, 0.55)))
-            .rounded(px(5.))
+            .border_color(rgb(p.line))
+            .rounded(px(8.))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
             .child(StatusCircle {
@@ -124,44 +155,16 @@ impl RenderOnce for TaskRow {
                 palette: p,
                 on_change: activate.clone(),
             })
-            .child(
-                // A fixed slot keeps the titles of every row on one line, whatever the marker and
-                // priority are; the long IN-PROGRESS marker is the one that may widen it.
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .min_w(px(88.))
-                    .flex_shrink_0()
-                    .child(StatusPill {
-                        status: task.status,
-                        before,
-                        enabled: self.editable,
-                        palette: p,
-                        on_change: activate,
-                    })
-                    .when_some(task.priority(), |el, priority| {
-                        el.child(PriorityChip {
-                            priority,
-                            enabled: self.editable,
-                            locale: self.locale,
-                            palette: p,
-                            on_change: self.on_event.map(TaskRowEvent::Edit),
-                        })
-                    }),
-            )
+            .child(StatusPill {
+                status: task.status,
+                before,
+                enabled: self.editable,
+                palette: p,
+                on_change: activate,
+            })
             .child(body)
-            .when(selected, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px(6.))
-                        .bottom(px(6.))
-                        .w(px(2.))
-                        .rounded(px(1.))
-                        .bg(rgb(p.blue)),
-                )
+            .when_some(meta, |el, meta| {
+                el.child(div().max_w(px(240.)).flex_shrink_0().child(meta))
             });
         collapse(row.into_any_element(), self.motion, self.compact)
     }

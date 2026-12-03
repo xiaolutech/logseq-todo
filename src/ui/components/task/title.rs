@@ -23,8 +23,9 @@ impl RenderOnce for TaskTitle {
         let p = self.palette;
         div()
             .min_w_0()
-            .text_size(px(15.))
-            .line_height(px(24.))
+            .truncate()
+            .text_size(px(14.))
+            .line_height(px(22.))
             .when(!self.active, |el| el.text_color(rgb(p.muted)))
             .when(self.done, |el| el.line_through())
             .child(rich_text(self.text, p))

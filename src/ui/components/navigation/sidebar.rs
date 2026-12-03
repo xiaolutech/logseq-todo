@@ -40,7 +40,7 @@ impl Sidebar {
     /// The rail's surface without content, for chrome that must line up with it.
     pub(in crate::ui) fn frame(p: Palette) -> Div {
         div()
-            .w(px(220.))
+            .w(px(240.))
             .flex_shrink_0()
             .bg(rgb(p.rail))
             .border_r_1()
@@ -52,24 +52,15 @@ impl Sidebar {
         div()
             .flex()
             .items_center()
-            .min_h(px(40.))
-            .gap_3()
+            .min_h(px(32.))
+            .gap_2()
             .px(px(10.))
-            .child(
-                div()
-                    .size(px(28.))
-                    .rounded(px(8.))
-                    .bg(rgb(p.blue))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(glyph("icons/check.svg", 17., p.button_ink)),
-            )
+            .child(glyph("icons/check.svg", 14., p.muted))
             .child(
                 div().flex_1().min_w_0().child(
                     div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(11.))
+                        .text_color(rgb(p.muted))
                         .child(self.locale.text("app-name")),
                 ),
             )
@@ -93,19 +84,17 @@ impl Sidebar {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .mt_6()
+            .mt_2()
             .children(self.views.iter().map(|&entry| self.nav(entry)))
             .when(!self.statuses.is_empty(), |el| {
                 el.child(
                     div()
-                        .mt_6()
-                        .pt_5()
-                        .border_t_1()
-                        .border_color(rgb(p.rail_line))
-                        .mb(px(8.))
+                        .mt_4()
+                        .pt_1()
+                        .mb(px(6.))
                         .px(px(10.))
                         .text_size(px(11.))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(p.faint))
                         .child(self.locale.text("by-status")),
                 )
@@ -137,12 +126,13 @@ impl RenderOnce for Sidebar {
             .flex()
             .flex_col()
             .text_color(rgb(p.rail_ink))
-            .px_3()
-            .py_6()
+            .px(px(10.))
+            .pt_12()
+            .pb_3()
             .when(self.compact_header, |el| el.pt_2())
-            .child(self.brand(settings))
             .child(graph)
             .child(views)
             .child(shortcuts)
+            .child(self.brand(settings))
     }
 }

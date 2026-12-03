@@ -27,23 +27,23 @@ impl RenderOnce for NavItem {
         let (p, selected) = (self.palette, self.selected);
         let NavEntry { view, count } = self.entry;
         let (icon, tone) = match view {
-            View::Today => (Some("icons/sunrise.svg"), p.blue),
+            View::Today => (Some("icons/sun.svg"), p.muted),
             View::Overdue => (Some("icons/circle-alert.svg"), p.red),
-            View::Upcoming => (Some("icons/calendar.svg"), p.priority_c),
+            View::Upcoming => (Some("icons/calendar.svg"), p.muted),
             View::Anytime => (Some("icons/inbox.svg"), p.muted),
             View::Someday => (Some("icons/archive.svg"), p.muted),
-            View::Calendar => (Some("icons/calendar.svg"), p.blue),
+            View::Calendar => (Some("icons/calendar.svg"), p.muted),
             View::Status(marker) => (None, p.status(marker)),
         };
         div()
             .id(view.label())
             .debug_selector(|| view.label().into())
-            .h(px(36.))
+            .h(px(28.))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(8.))
             .px(px(10.))
-            .mb(px(3.))
+            .text_size(px(13.))
             .rounded(px(6.))
             .when(selected, |el| {
                 el.bg(rgb(p.rail_selected))
@@ -66,32 +66,36 @@ impl RenderOnce for NavItem {
                     .items_center()
                     .justify_center()
                     .child(match icon {
-                        Some(path) => glyph(path, 16., if selected { p.blue } else { tone })
-                            .into_any_element(),
+                        Some(path) => {
+                            glyph(path, 16., if selected { p.rail_selected_ink } else { tone })
+                                .into_any_element()
+                        }
                         None => div()
                             .size(px(8.))
                             .rounded_full()
-                            .bg(rgb(tone))
+                            .bg(rgb(if selected { p.rail_selected_ink } else { tone }))
                             .into_any_element(),
                     }),
             )
             .child(
                 div()
                     .flex_1()
-                    .when(matches!(view, View::Status(_)), |el| {
-                        el.font_family("monospace").text_size(px(12.5))
-                    })
+                    .when(matches!(view, View::Status(_)), |el| el.text_size(px(12.)))
                     .child(self.locale.view(view)),
             )
             .when_some(count, |el, count| {
                 el.child(
                     div()
-                        .min_w(px(22.))
-                        .text_center()
-                        .rounded(px(5.))
-                        .when(selected, |el| el.bg(rgb(p.canvas)))
-                        .text_size(px(11.))
-                        .text_color(rgb(if selected { p.blue_ink } else { p.muted }))
+                        .min_w(px(16.))
+                        .text_right()
+                        .text_size(px(12.))
+                        .text_color(rgb(if selected {
+                            p.rail_selected_ink
+                        } else if view == View::Overdue {
+                            p.red
+                        } else {
+                            p.muted
+                        }))
                         .child(count.to_string()),
                 )
             })
