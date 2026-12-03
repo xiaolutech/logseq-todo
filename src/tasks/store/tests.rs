@@ -816,6 +816,40 @@ fn mcp_append_child_marks_provenance_and_dedups_by_op_id() {
 }
 
 #[test]
+fn mcp_marker_only_progress_notes_keep_their_operation_key_apart_from_tasks() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        &file,
+        "- TODO Track work\n  id:: 61111111-1111-1111-1111-111111111111\n",
+    )
+    .unwrap();
+    let id = store.list(date(1), true).unwrap()[0].id().to_string();
+
+    let note = store
+        .append_child(&id, "DONE", Some("handoff"), date(1))
+        .unwrap();
+    let retried = store
+        .append_child(&id, "DONE", Some("handoff"), date(1))
+        .unwrap();
+    assert_eq!(note.id, retried.id);
+    let source = fs::read_to_string(&file).unwrap();
+    assert_eq!(source.matches("op:: handoff").count(), 1, "{source}");
+
+    let task = store
+        .create_task(
+            NewTaskParent::Task(&id),
+            "Hand off",
+            TaskMarker::Todo,
+            Some("handoff"),
+            date(1),
+        )
+        .unwrap();
+    assert_ne!(task.id, note.id);
+    let source = fs::read_to_string(&file).unwrap();
+    assert!(source.contains("- TODO Hand off"), "{source}");
+}
+
+#[test]
 fn mcp_stale_references_never_alias_identical_shifted_tasks() {
     let (_tmp, mut store, file) = fixture();
     fs::write(&file, "- DOING Same\n- DOING Same\n- DOING Same\n").unwrap();
