@@ -43,7 +43,6 @@ impl TodoApp {
             page: (self.terminal_view()
                 || matches!(self.view, View::Today | View::Upcoming | View::Someday))
             .then(|| page_label(task, self.locale)),
-            highlight_due_soon: matches!(self.view, View::Today | View::Upcoming),
             activity_time: self
                 .terminal_view()
                 .then(|| self.activity.time(task))

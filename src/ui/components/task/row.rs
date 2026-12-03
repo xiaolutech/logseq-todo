@@ -50,7 +50,6 @@ pub(in crate::ui) struct TaskRow {
     pub today: NaiveDate,
     /// The page or journal label, when the view groups tasks by something else.
     pub page: Option<String>,
-    pub highlight_due_soon: bool,
     pub activity_time: Option<i64>,
     pub palette: Palette,
     pub on_event: EventHandler<TaskRowEvent>,
@@ -97,8 +96,8 @@ impl RenderOnce for TaskRow {
                 scheduled: task.date(PlanningKind::Scheduled),
                 deadline: task.date(PlanningKind::Deadline),
                 active: task.is_active(),
-                highlight_due_soon: self.highlight_due_soon,
                 ancestors: task.ancestors().to_vec(),
+                block: task.block_position(),
                 activity_time: self.activity_time,
                 today: self.today,
                 locale: self.locale,
@@ -106,6 +105,7 @@ impl RenderOnce for TaskRow {
             });
         let row = div()
             .id(("task", self.index))
+            .relative()
             .flex()
             .items_start()
             .gap(px(9.))
@@ -124,23 +124,45 @@ impl RenderOnce for TaskRow {
                 palette: p,
                 on_change: activate.clone(),
             })
-            .child(StatusPill {
-                status: task.status,
-                before,
-                enabled: self.editable,
-                palette: p,
-                on_change: activate,
-            })
-            .when_some(task.priority(), |el, priority| {
-                el.child(PriorityChip {
-                    priority,
-                    enabled: self.editable,
-                    locale: self.locale,
-                    palette: p,
-                    on_change: self.on_event.map(TaskRowEvent::Edit),
-                })
-            })
-            .child(body);
+            .child(
+                // A fixed slot keeps the titles of every row on one line, whatever the marker and
+                // priority are; the long IN-PROGRESS marker is the one that may widen it.
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w(px(88.))
+                    .flex_shrink_0()
+                    .child(StatusPill {
+                        status: task.status,
+                        before,
+                        enabled: self.editable,
+                        palette: p,
+                        on_change: activate,
+                    })
+                    .when_some(task.priority(), |el, priority| {
+                        el.child(PriorityChip {
+                            priority,
+                            enabled: self.editable,
+                            locale: self.locale,
+                            palette: p,
+                            on_change: self.on_event.map(TaskRowEvent::Edit),
+                        })
+                    }),
+            )
+            .child(body)
+            .when(selected, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(6.))
+                        .bottom(px(6.))
+                        .w(px(2.))
+                        .rounded(px(1.))
+                        .bg(rgb(p.blue)),
+                )
+            });
         collapse(row.into_any_element(), self.motion, self.compact)
     }
 }
