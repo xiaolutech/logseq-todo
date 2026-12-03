@@ -2,14 +2,33 @@
 
 use std::{
     fs,
-    io::{BufRead as _, BufReader, Write as _},
+    io::{self, BufRead, BufReader, Read, Write as _},
     net::{TcpListener, TcpStream},
     path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result};
 
 use super::protocol::{self, Envelope};
+
+/// Bounds on what a local peer can hold open before and after it proves it knows the token.
+#[derive(Clone, Copy)]
+struct Limits {
+    connections: usize,
+    greeting: Duration,
+    frame: u64,
+}
+
+const LIMITS: Limits = Limits {
+    connections: 16,
+    greeting: Duration::from_secs(5),
+    frame: 1 << 20,
+};
 
 /// Where the client writes the loopback endpoint (address + one-time token).
 pub fn endpoint_path() -> Option<PathBuf> {
@@ -34,30 +53,95 @@ pub fn start_server(queue: async_channel::Sender<Envelope>) -> Result<()> {
     writeln!(file, "{}:{}", address.ip(), address.port())?;
     writeln!(file, "{token}")?;
 
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let expected = token.clone();
-            let queue = queue.clone();
-            std::thread::spawn(move || serve_one(stream, &expected, queue));
-        }
-    });
+    std::thread::spawn(move || serve(listener, token, queue, LIMITS));
     Ok(())
 }
 
-fn serve_one(mut stream: TcpStream, token: &str, queue: async_channel::Sender<Envelope>) {
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(stream) => stream,
-        Err(_) => return,
+fn serve(
+    listener: TcpListener,
+    token: String,
+    queue: async_channel::Sender<Envelope>,
+    limits: Limits,
+) {
+    let active = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming().flatten() {
+        let Some(slot) = Slot::take(&active, limits.connections) else {
+            continue;
+        };
+        let token = token.clone();
+        let queue = queue.clone();
+        let _ = std::thread::Builder::new().spawn(move || {
+            serve_one(&stream, &token, queue, limits);
+            drop(slot);
+        });
+    }
+}
+
+/// One admitted connection; dropping it frees the slot.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(active: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
+        active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < limit).then_some(n + 1)
+            })
+            .ok()?;
+        Some(Self(active.clone()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Socket reads that fail once `deadline` passes, however slowly the peer trickles bytes.
+struct Timed<'a> {
+    stream: &'a TcpStream,
+    deadline: Option<Instant>,
+}
+
+impl Read for Timed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(buf)
+    }
+}
+
+/// One newline-terminated frame of at most `limit` bytes; `None` on EOF, error or an oversized frame.
+fn read_frame(reader: &mut impl BufRead, limit: u64) -> Option<String> {
+    let mut line = String::new();
+    reader.take(limit).read_line(&mut line).ok()?;
+    line.ends_with('\n').then_some(line)
+}
+
+fn serve_one(
+    mut stream: &TcpStream,
+    token: &str,
+    queue: async_channel::Sender<Envelope>,
+    limits: Limits,
+) {
+    let mut reader = BufReader::new(Timed {
+        stream,
+        deadline: Some(Instant::now() + limits.greeting),
     });
-    let mut greeting = String::new();
-    if reader.read_line(&mut greeting).is_err() || greeting.trim() != token {
+    let greeting = read_frame(&mut reader, token.len() as u64 + 2);
+    if greeting.as_deref().map(str::trim) != Some(token) {
         return;
     }
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).is_err() || line.is_empty() {
-            return;
-        }
+    reader.get_mut().deadline = None;
+    if stream.set_read_timeout(None).is_err() {
+        return;
+    }
+    while let Some(line) = read_frame(&mut reader, limits.frame) {
         let value = match serde_json::from_str::<serde_json::Value>(line.trim()) {
             Ok(value) => value,
             Err(_) => return,
@@ -132,5 +216,143 @@ pub fn bridge() {
                 let _ = std::io::stdout().flush();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{BufRead as _, BufReader, Read as _, Write as _},
+        net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+
+    use super::{Limits, protocol, serve};
+
+    const LIMITS: Limits = Limits {
+        connections: 1,
+        greeting: Duration::from_millis(100),
+        frame: 256,
+    };
+    const DISCOVER: &str = r#"{"jsonrpc":"2.0","id":1,"method":"server/discover"}"#;
+
+    fn server() -> (SocketAddr, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let token = uuid::Uuid::new_v4().to_string();
+        let (queue, incoming) = async_channel::unbounded::<super::Envelope>();
+        std::thread::spawn(move || {
+            while let Ok(envelope) = incoming.recv_blocking() {
+                let _ = envelope
+                    .reply
+                    .send_blocking(protocol::direct_response(&envelope.request));
+            }
+        });
+        let served = token.clone();
+        std::thread::spawn(move || serve(listener, served, queue, LIMITS));
+        (address, token)
+    }
+
+    fn connect(address: SocketAddr) -> TcpStream {
+        let stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+    }
+
+    fn authenticated(address: SocketAddr, token: &str) -> (TcpStream, BufReader<TcpStream>) {
+        let mut stream = connect(address);
+        writeln!(stream, "{token}").unwrap();
+        let reader = BufReader::new(stream.try_clone().unwrap());
+        (stream, reader)
+    }
+
+    fn ask(stream: &mut TcpStream, reader: &mut BufReader<TcpStream>) -> String {
+        writeln!(stream, "{DISCOVER}").unwrap();
+        let mut response = String::new();
+        reader.read_line(&mut response).unwrap();
+        response
+    }
+
+    /// The server closed the connection rather than leaving the read to time out.
+    fn closed(mut stream: &TcpStream) -> bool {
+        let mut byte = [0];
+        match stream.read(&mut byte) {
+            Ok(0) => true,
+            Ok(_) => false,
+            Err(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ),
+        }
+    }
+
+    #[test]
+    fn admitted_client_keeps_answering_after_idling_past_the_greeting_window() {
+        let (address, token) = server();
+        let (mut stream, mut reader) = authenticated(address, &token);
+        assert!(ask(&mut stream, &mut reader).contains("supportedVersions"));
+        std::thread::sleep(LIMITS.greeting * 3);
+        assert!(ask(&mut stream, &mut reader).contains("supportedVersions"));
+    }
+
+    #[test]
+    fn full_server_refuses_until_the_admitted_client_leaves() {
+        let (address, token) = server();
+        let (mut stream, mut reader) = authenticated(address, &token);
+        assert!(ask(&mut stream, &mut reader).contains("supportedVersions"));
+
+        assert!(closed(&connect(address)));
+        assert!(ask(&mut stream, &mut reader).contains("supportedVersions"));
+
+        stream.shutdown(Shutdown::Write).unwrap();
+        assert!(closed(&stream));
+        let (mut next, mut next_reader) = authenticated(address, &token);
+        assert!(ask(&mut next, &mut next_reader).contains("supportedVersions"));
+    }
+
+    #[test]
+    fn silent_greeting_is_dropped_and_frees_its_slot() {
+        let (address, token) = server();
+        assert!(closed(&connect(address)));
+        let (mut stream, mut reader) = authenticated(address, &token);
+        assert!(ask(&mut stream, &mut reader).contains("supportedVersions"));
+    }
+
+    #[test]
+    fn trickled_greeting_is_dropped_at_the_deadline() {
+        let (address, token) = server();
+        let stream = connect(address);
+        let mut writer = stream.try_clone().unwrap();
+        let sent_all = Arc::new(AtomicBool::new(false));
+        let flag = sent_all.clone();
+        std::thread::spawn(move || {
+            for byte in format!("{token}\n").bytes() {
+                std::thread::sleep(LIMITS.greeting / 5);
+                if writer.write_all(&[byte]).is_err() {
+                    return;
+                }
+            }
+            flag.store(true, Ordering::Release);
+        });
+        assert!(closed(&stream));
+        assert!(!sent_all.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn oversized_greeting_and_frames_close_the_connection() {
+        let (address, token) = server();
+        let mut stream = connect(address);
+        stream.write_all(&[b'x'; 1024]).unwrap();
+        assert!(closed(&stream));
+
+        let (mut stream, _reader) = authenticated(address, &token);
+        stream.write_all(&[b' '; 1024]).unwrap();
+        assert!(closed(&stream));
     }
 }
