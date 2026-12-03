@@ -9,7 +9,22 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
 use logseq_graph::domain::TaskMarker;
 
-use crate::tasks::{DateKind, Task, View};
+use crate::tasks::{DateKind, Task, TaskId, View};
+
+/// Ambiguous durable IDs must not create hierarchy edges or resolve to an arbitrary task.
+pub fn task_lookup(tasks: &[Task]) -> HashMap<&TaskId, &Task> {
+    let mut lookup = HashMap::new();
+    for task in tasks {
+        lookup
+            .entry(task.id())
+            .and_modify(|value| *value = None)
+            .or_insert(Some(task));
+    }
+    lookup
+        .into_iter()
+        .filter_map(|(id, task)| Some((id, task?)))
+        .collect()
+}
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub struct TaskHierarchy {
@@ -19,14 +34,16 @@ pub struct TaskHierarchy {
 
 /// Resolve visible task ancestry and direct-child progress once per list, not per row.
 pub fn task_hierarchy(tasks: &[Task], visible: &[usize]) -> HashMap<usize, TaskHierarchy> {
-    let identities: HashMap<_, _> = tasks.iter().map(|task| (task.id(), task)).collect();
+    let identities = task_lookup(tasks);
     let visible_ids: HashSet<_> = visible.iter().map(|&index| tasks[index].id()).collect();
-    let parents: HashMap<_, _> = tasks
-        .iter()
+    let parents: HashMap<_, _> = identities
+        .values()
         .flat_map(|task| {
             task.outline()
                 .iter()
-                .filter_map(move |entry| entry.task().map(|id| (id, task.id())))
+                .filter_map(|entry| entry.task())
+                .filter(|id| identities.contains_key(id))
+                .map(move |id| (id, task.id()))
         })
         .collect();
     visible
@@ -300,6 +317,20 @@ mod tests {
         assert_eq!(filtered[&indices["Child"]].depth, 0);
         assert_eq!(filtered[&indices["Grandchild"]].depth, 1);
         assert_eq!(filtered[&indices["Grandchild"]].progress, None);
+    }
+
+    #[test]
+    fn hierarchy_handles_ambiguous_task_ids() {
+        let (_tmp, tasks) = load(concat!(
+            "- TODO Parent\n  id:: 11111111-1111-1111-1111-111111111111\n",
+            "  - TODO Child\n    id:: 11111111-1111-1111-1111-111111111111\n",
+        ));
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].id(), tasks[1].id());
+        assert!(task_lookup(&tasks).is_empty());
+        let hierarchy = task_hierarchy(&tasks, &[0, 1]);
+        assert_eq!(hierarchy[&0], TaskHierarchy::default());
+        assert_eq!(hierarchy[&1], TaskHierarchy::default());
     }
 
     #[test]
