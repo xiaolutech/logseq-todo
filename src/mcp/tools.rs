@@ -1,6 +1,6 @@
 //! Tool execution over the app's loaded task model and its single-writer store.
 
-use chrono::{Datelike as _, NaiveDate};
+use chrono::NaiveDate;
 use logseq_graph::domain::{PlanningKind, TaskMarker, page_name_key};
 use serde_json::{Value, json};
 
@@ -139,22 +139,12 @@ fn snippet(text: &str) -> String {
     out
 }
 
-fn page_match(page: &str, input: &str) -> bool {
-    if NaiveDate::parse_from_str(input, "%Y-%m-%d").is_ok() {
-        return page == input || normalize(page).contains(&normalize(input));
+fn page_match(task: &Task, input: &str) -> bool {
+    if let Ok(day) = NaiveDate::parse_from_str(input, "%Y-%m-%d") {
+        return task.journal_date() == Some(day);
     }
-    normalize(page) == normalize(input)
-        || page_name_key(page) == page_name_key(input)
-        || date_alias(page, input)
-}
-
-fn date_alias(page: &str, input: &str) -> bool {
-    let Ok(date) = NaiveDate::parse_from_str(input, "%Y-%m-%d") else {
-        return false;
-    };
-    let folded = normalize(page);
-    let day = format!("{:04} {:02} {:02}", date.year(), date.month(), date.day());
-    folded == day
+    let page = task.page();
+    normalize(page) == normalize(input) || page_name_key(page) == page_name_key(input)
 }
 
 fn find_task<'a>(tasks: &'a [Task], id: &str) -> Option<(usize, &'a Task)> {
@@ -201,7 +191,7 @@ fn execute_tool(
             let indices: Vec<usize> = tasks
                 .iter()
                 .enumerate()
-                .filter(|(_, task)| active(task, include_done) && page_match(task.page(), &page))
+                .filter(|(_, task)| active(task, include_done) && page_match(task, &page))
                 .map(|(index, _)| index)
                 .collect();
             let hierarchy = task_hierarchy(tasks, &indices);
@@ -491,9 +481,44 @@ mod tests {
     }
 
     #[test]
-    fn page_lookup_accepts_names_and_journal_days() {
-        assert!(page_match("Logseq Todo", "logseq-todo"));
-        assert!(page_match("2026-12-03", "2026-12-03"));
-        assert!(!page_match("Studio", "2026-12-03"));
+    fn page_lookup_matches_journal_days_by_date_and_pages_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::create_dir_all(root.join("journals")).unwrap();
+        std::fs::write(root.join("journals/2026_12_03.md"), "- TODO Journal task\n").unwrap();
+        std::fs::write(
+            root.join("pages/Logseq Todo.md"),
+            "- TODO Named page task\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("pages/Notes 2026-12-03 retro.md"),
+            "- TODO Unrelated title task\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let titles = |store: &mut TaskStore, page: &str| -> Vec<String> {
+            let result: Value = serde_json::from_str(&execute(
+                store,
+                &tasks,
+                today,
+                "list_page_tasks",
+                &json!({ "page": page }),
+            ))
+            .unwrap();
+            result["structuredContent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["title"].as_str().unwrap().to_owned())
+                .collect()
+        };
+
+        assert_eq!(titles(&mut store, "2026-12-03"), ["Journal task"]);
+        assert_eq!(titles(&mut store, "logseq-todo"), ["Named page task"]);
+        assert!(titles(&mut store, "Logseq").is_empty());
     }
 }
