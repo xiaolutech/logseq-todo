@@ -19,7 +19,7 @@ mod watch;
 mod widgets;
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     path::PathBuf,
 };
 
@@ -75,7 +75,7 @@ pub struct TodoApp {
     undo: Option<UndoStatus>,
     completed: Vec<(View, Task)>,
     show_completed: bool,
-    collapsed_tasks: HashSet<TaskId>,
+    list_expansion: HashMap<TaskId, bool>,
     entries: Vec<appearance::Entry>,
     watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
@@ -152,7 +152,7 @@ impl TodoApp {
             undo: None,
             completed: Vec::new(),
             show_completed: false,
-            collapsed_tasks: HashSet::new(),
+            list_expansion: HashMap::new(),
             entries: Vec::new(),
             watcher: None,
             external_anchor: None,
@@ -167,7 +167,7 @@ impl TodoApp {
         self.error = None;
         self.editor = None;
         self.selected = None;
-        self.collapsed_tasks.clear();
+        self.list_expansion.clear();
         // Show the graph and its page before the read finishes, so choosing a folder never looks
         // like a dead end; the worker fills the rows in when it is done.
         self.opening = Some(path.clone());

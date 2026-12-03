@@ -1,7 +1,7 @@
 app-name = Logseq Todo
 open-task = Open task
-expand-subtasks = Expand subtasks
-collapse-subtasks = Collapse subtasks
+expand-subtasks = Expand children
+collapse-subtasks = Collapse children
 language-name = English
 today = Today
 overdue = Overdue

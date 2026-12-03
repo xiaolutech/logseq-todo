@@ -243,8 +243,8 @@ impl TodoApp {
             if self.selected.as_ref() == Some(old_id) {
                 self.selected = Some(id.clone());
             }
-            if self.collapsed_tasks.remove(old_id) {
-                self.collapsed_tasks.insert(id.clone());
+            if let Some(expanded) = self.list_expansion.remove(old_id) {
+                self.list_expansion.insert(id.clone(), expanded);
             }
             if let Some(editor) = self.editor.as_mut().filter(|editor| &editor.task == old_id) {
                 editor.task = id.clone();
@@ -381,12 +381,20 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) {
         self.sync_dates = true;
+        if edit_ok && !self.list_expansion.is_empty() {
+            // Own writes preserve positions, even when folding a nested task changes its id.
+            self.list_expansion = std::mem::take(&mut self.list_expansion)
+                .into_iter()
+                .filter_map(|(id, expanded)| {
+                    let before = self.tasks.iter().find(|task| task.id() == &id)?;
+                    let after = tasks.iter().find(|task| before.same_position(task))?;
+                    Some((after.id().clone(), expanded))
+                })
+                .collect();
+        }
         let after = tasks.iter().find(|task| target.same_position(task));
         let edited_id = after.map(|task| task.id().clone());
         if let Some(id) = edited_id.as_ref().filter(|id| *id != target.id()) {
-            if edit_ok && self.collapsed_tasks.remove(target.id()) {
-                self.collapsed_tasks.insert(id.clone());
-            }
             if edit_ok && self.selected.as_ref() == Some(target.id()) {
                 self.selected = Some(id.clone());
             }

@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use gpui::{App, Context, Window};
 use logseq_todo::{
     presentation::CalendarMode,
-    tasks::{Change, Tag, TaskId, View},
+    tasks::{BlockFold, Change, Tag, TaskId, View},
 };
 
 use super::TodoApp;
@@ -17,7 +17,8 @@ pub(super) enum ViewAction {
     Navigate(View),
     ToggleShortcuts,
     SelectTask(TaskId),
-    ToggleSubtasks(TaskId),
+    ExpandListSubtasks(TaskId, bool),
+    FoldBlock(TaskId, BlockFold, bool),
     EditTask(TaskId, TaskAction),
     ActivateTask(TaskId, TaskAction),
     CloseDetails,
@@ -97,10 +98,11 @@ impl TodoApp {
                 }
             }
             ViewAction::EditTask(id, change) => self.queue_edit(id, change.into(), cx),
-            ViewAction::ToggleSubtasks(id) => {
-                if !self.collapsed_tasks.remove(&id) {
-                    self.collapsed_tasks.insert(id.clone());
-                }
+            ViewAction::FoldBlock(id, block, collapsed) => {
+                self.queue_edit(id, Change::FoldBlock(block, collapsed), cx);
+            }
+            ViewAction::ExpandListSubtasks(id, expanded) => {
+                self.list_expansion.insert(id.clone(), expanded);
                 self.selected = Some(id);
                 self.focus.focus(window, cx);
                 cx.notify();

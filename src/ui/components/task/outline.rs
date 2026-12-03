@@ -1,8 +1,9 @@
 use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 use logseq_graph::domain::TaskMarker;
-use logseq_todo::tasks::{Task, TaskId};
+use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
 use super::TaskAction;
+use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
 use super::open::OpenTask;
 use super::title::rich_text;
@@ -15,6 +16,8 @@ pub(in crate::ui) struct OutlineRow {
     pub text: String,
     pub level: u32,
     pub task: Option<Task>,
+    pub fold: BlockFold,
+    pub expanded: Option<bool>,
 }
 
 #[derive(IntoElement)]
@@ -25,6 +28,7 @@ pub(super) struct TaskOutline {
     pub palette: Palette,
     pub on_select: EventHandler<TaskId>,
     pub on_change: EventHandler<(TaskId, TaskAction)>,
+    pub on_fold: EventHandler<(BlockFold, bool)>,
 }
 
 impl RenderOnce for TaskOutline {
@@ -48,7 +52,21 @@ impl RenderOnce for TaskOutline {
                     .line_height(px(22.))
                     .when(nested > 0, |el| {
                         el.pl_3().border_l_1().border_color(rgb(p.line))
-                    });
+                    })
+                    .child(div().w(px(24.)).flex_shrink_0().when_some(
+                        row.expanded,
+                        |el, expanded| {
+                            el.child(FoldToggle {
+                                id: "toggle-outline",
+                                expanded,
+                                enabled: !self.busy,
+                                locale: self.locale,
+                                on_change: self
+                                    .on_fold
+                                    .map(move |expanded: bool| (row.fold.clone(), !expanded)),
+                            })
+                        },
+                    ));
                 if let Some(task) = row.task {
                     let id = task.id().clone();
                     let on_change = self.on_change.map(move |action| (id.clone(), action));

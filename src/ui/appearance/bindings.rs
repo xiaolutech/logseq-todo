@@ -46,7 +46,8 @@ impl TodoApp {
             compact: self.compact,
             depth: hierarchy.depth,
             progress: hierarchy.progress,
-            expanded: (hierarchy.children > 0).then(|| !self.collapsed_tasks.contains(task.id())),
+            expanded: (hierarchy.children > 0 || !task.children().is_empty())
+                .then(|| self.list_expanded(task.id(), hierarchy.depth)),
             locale: self.locale,
             today: self.today,
             page: (hierarchy.depth == 0
@@ -72,7 +73,9 @@ impl TodoApp {
             TaskRowEvent::Select => ViewAction::SelectTask(id.clone()),
             TaskRowEvent::Activate(change) => ViewAction::ActivateTask(id.clone(), change),
             TaskRowEvent::Edit(change) => ViewAction::EditTask(id.clone(), change),
-            TaskRowEvent::ToggleSubtasks => ViewAction::ToggleSubtasks(id.clone()),
+            TaskRowEvent::ExpandSubtasks(expanded) => {
+                ViewAction::ExpandListSubtasks(id.clone(), expanded)
+            }
         })
     }
 
@@ -106,6 +109,9 @@ impl TodoApp {
                 TaskDetailsEvent::OpenSource => ViewAction::OpenSource(id.clone()),
                 TaskDetailsEvent::Select(task) => ViewAction::SelectTask(task),
                 TaskDetailsEvent::EditSubtask(task, action) => ViewAction::EditTask(task, action),
+                TaskDetailsEvent::FoldBlock(block, collapsed) => {
+                    ViewAction::FoldBlock(id.clone(), block, collapsed)
+                }
             }),
         }
         .into_any_element()
@@ -260,12 +266,28 @@ fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
             text: entry.bullet().text().to_owned(),
             level,
             task: task.cloned(),
+            fold: entry.fold().clone(),
+            expanded: None,
         });
         if let Some(task) = task {
             pending.extend(task.outline().iter().rev().map(|entry| (entry, level)));
         }
     }
-    rows
+    for index in 0..rows.len().saturating_sub(1) {
+        if rows[index + 1].level > rows[index].level {
+            rows[index].expanded = Some(!rows[index].fold.collapsed());
+        }
+    }
+    let mut folded_level = None;
+    rows.into_iter()
+        .filter(|row| {
+            if folded_level.is_some_and(|level| row.level > level) {
+                return false;
+            }
+            folded_level = row.fold.collapsed().then_some(row.level);
+            true
+        })
+        .collect()
 }
 
 /// The keys `TodoApp::key_down` binds, in legend order.

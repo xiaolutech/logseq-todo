@@ -55,7 +55,7 @@ impl TodoApp {
 
     fn filters_changed(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
-        self.collapsed_tasks.clear();
+        self.list_expansion.clear();
         self.motion = None;
         self.external_anchor = None;
         self.list.reset(0);

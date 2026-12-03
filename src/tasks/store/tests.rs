@@ -28,6 +28,65 @@ fn fixture() -> (TempDir, TaskStore, PathBuf) {
 }
 
 #[test]
+fn folds_plain_bullets_and_tasks_through_logseq_graph_and_reloads_them() {
+    let (_tmp, mut store, file) = fixture();
+    let source = "- DOING Parent\n  - Notes\n    - Leaf\n  - TODO Child\n    - TODO Grandchild\n";
+    fs::write(&file, source).unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    assert!(!parent.fold().collapsed());
+    store
+        .edit(
+            parent,
+            Change::FoldBlock(parent.outline()[0].fold().clone(), true),
+        )
+        .unwrap();
+    let tasks = store.list(date(1), false).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    assert!(parent.outline()[0].fold().collapsed());
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        source.replace("  - Notes\n", "  - Notes\n    collapsed:: true\n")
+    );
+    store
+        .edit(parent, Change::FoldBlock(parent.fold().clone(), true))
+        .unwrap();
+    let root = store.root().to_owned();
+    drop(store);
+    let mut store = TaskStore::open_at(&root, &_tmp.path().join("reopened.sqlite")).unwrap();
+    let tasks = store.list(date(1), false).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    assert!(parent.fold().collapsed());
+    assert!(parent.outline()[0].fold().collapsed());
+    store
+        .edit(parent, Change::FoldBlock(parent.fold().clone(), false))
+        .unwrap();
+    let tasks = store.list(date(1), false).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    assert!(!parent.fold().collapsed());
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("- DOING Parent\n  collapsed:: false\n")
+    );
+    // A stale ephemeral fold target must never land on a newly inserted neighbour.
+    let external = format!(
+        "- Inserted externally\n{}",
+        fs::read_to_string(&file).unwrap()
+    );
+    fs::write(&file, &external).unwrap();
+    assert!(
+        store
+            .edit(
+                parent,
+                Change::FoldBlock(parent.outline()[0].fold().clone(), false)
+            )
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), external);
+}
+
+#[test]
 fn searches_titles_and_pages_and_reads_logseq_task_tags() {
     let (_tmp, mut store, file) = fixture();
     fs::write(

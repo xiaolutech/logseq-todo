@@ -1,7 +1,7 @@
 app-name = Logseq Todo
 open-task = 打开任务
-expand-subtasks = 展开子任务
-collapse-subtasks = 收起子任务
+expand-subtasks = 展开子项
+collapse-subtasks = 收起子项
 language-name = 简体中文
 today = 今天
 overdue = 已逾期

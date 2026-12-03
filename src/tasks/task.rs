@@ -6,7 +6,8 @@ use std::{
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
 use logseq_graph::document::{PageDocument, PageFacts, PropertyRules};
 use logseq_graph::domain::{
-    BlockId, PlanningKind, Priority, PropertyValue, QueryBlock, TaskMarker, page_name_key,
+    BlockId, BlockSelector, PlanningKind, Priority, PropertyValue, QueryBlock, TaskMarker,
+    page_name_key,
 };
 use sha2::{Digest, Sha256};
 
@@ -53,6 +54,7 @@ impl std::fmt::Display for TaskId {
 #[derive(Clone)]
 pub struct Task {
     id: TaskId,
+    pub(super) fold: BlockFold,
     pub(super) block: QueryBlock,
     pub(super) journal_date: Option<NaiveDate>,
     pub(super) ancestors: Arc<[String]>,
@@ -62,6 +64,26 @@ pub struct Task {
     tags: OnceLock<Vec<Tag>>,
     pub title: String,
     pub status: TaskMarker,
+}
+
+/// A block's graph-backed fold state and conflict-checked write target.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BlockFold {
+    pub(super) selector: BlockSelector,
+    pub(super) collapsed: bool,
+}
+
+impl BlockFold {
+    pub(super) fn new(selector: BlockSelector, collapsed: bool) -> Self {
+        Self {
+            selector,
+            collapsed,
+        }
+    }
+
+    pub fn collapsed(&self) -> bool {
+        self.collapsed
+    }
 }
 
 /// One bullet nested under a task, as the task list previews it.
@@ -89,9 +111,14 @@ impl ChildBullet {
 pub struct OutlineEntry {
     pub(super) bullet: ChildBullet,
     pub(super) task: Option<TaskId>,
+    pub(super) fold: BlockFold,
 }
 
 impl OutlineEntry {
+    pub fn fold(&self) -> &BlockFold {
+        &self.fold
+    }
+
     pub fn bullet(&self) -> &ChildBullet {
         &self.bullet
     }
@@ -154,6 +181,10 @@ impl DateKind {
 }
 
 impl Task {
+    pub fn fold(&self) -> &BlockFold {
+        &self.fold
+    }
+
     pub fn is_active(&self) -> bool {
         active(self.status)
     }
@@ -310,6 +341,7 @@ impl Task {
         let id = TaskId::of(&block);
         Some(Self {
             id,
+            fold: BlockFold::new(block.selector().clone(), false),
             block,
             journal_date: None,
             ancestors: Arc::default(),

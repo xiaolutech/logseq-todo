@@ -3,15 +3,12 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, IntoElement, Pixels, RenderOnce, Window, div,
     prelude::*, px, rgb,
 };
-use gpui_component::{
-    Icon, Sizable,
-    button::{Button, ButtonVariants},
-};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::Task;
 
 use super::TaskAction;
 use super::children::ChildPreview;
+use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
 use super::meta::TaskMeta;
 use super::open::OpenTask;
@@ -35,7 +32,7 @@ pub(in crate::ui) struct RowMotion {
 pub(in crate::ui) enum TaskRowEvent {
     /// The row body was clicked to open the task's details.
     Select,
-    ToggleSubtasks,
+    ExpandSubtasks(bool),
     /// The circle or status pill was clicked; focus returns to the list.
     Activate(TaskAction),
     /// A row menu chose an edit.
@@ -122,7 +119,7 @@ impl RenderOnce for TaskRow {
                         palette: p,
                     })),
             )
-            .when(!children.is_empty(), |el| {
+            .when(self.expanded != Some(false) && !children.is_empty(), |el| {
                 el.child(ChildPreview {
                     children: children.to_vec(),
                     compact: self.compact,
@@ -161,28 +158,13 @@ impl RenderOnce for TaskRow {
                     .w(px(24.))
                     .flex_shrink_0()
                     .when_some(self.expanded, |el, expanded| {
-                        let label = self.locale.text(if expanded {
-                            "collapse-subtasks"
-                        } else {
-                            "expand-subtasks"
-                        });
-                        el.child(
-                            Button::new("toggle-subtasks")
-                                .debug_selector(|| "toggle-subtasks".into())
-                                .ghost()
-                                .small()
-                                .icon(Icon::empty().path(if expanded {
-                                    "icons/chevron-down.svg"
-                                } else {
-                                    "icons/chevron-right.svg"
-                                }))
-                                .tooltip(label.clone())
-                                .accessibility_label(label)
-                                .on_click(
-                                    self.on_event
-                                        .stopping_listener(TaskRowEvent::ToggleSubtasks),
-                                ),
-                        )
+                        el.child(FoldToggle {
+                            id: "toggle-subtasks",
+                            expanded,
+                            enabled: true,
+                            locale: self.locale,
+                            on_change: self.on_event.map(TaskRowEvent::ExpandSubtasks),
+                        })
                     }),
             )
             .child(StatusCircle {

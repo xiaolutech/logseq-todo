@@ -5,8 +5,7 @@ use super::title::rich_text;
 use crate::locale::Locale;
 use crate::ui::theme::Palette;
 
-/// The nested bullets under a task, indented by level and capped so one deep subtree cannot
-/// dominate the list. Nested task blocks are absent from `Task::children`: each has its own row.
+/// A compact, single-level note preview. Nested tasks have their own list rows.
 #[derive(IntoElement)]
 pub(super) struct ChildPreview {
     pub children: Vec<ChildBullet>,
@@ -17,20 +16,23 @@ pub(super) struct ChildPreview {
 
 impl RenderOnce for ChildPreview {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        /// Deepest subtree shown; the rest is summarized on the last line.
+        /// Direct bullets shown before the summary line.
         const MAX: usize = 2;
         let p = self.palette;
-        let shown = self.children.len().min(MAX);
-        let hidden = self.children.len() - shown;
+        let children: Vec<_> = self
+            .children
+            .into_iter()
+            .filter(|child| child.level() == 1)
+            .collect();
+        let shown = children.len().min(MAX);
+        let hidden = children.len() - shown;
         let (text_size, line_height) = if self.compact {
             (12.0, 18.0)
         } else {
             (12.5, 19.0)
         };
-        let lines = self.children.into_iter().take(shown).map(move |child| {
-            let indent = (child.level().saturating_sub(1) as f32) * 14.;
+        let lines = children.into_iter().take(shown).map(move |child| {
             div()
-                .pl(px(indent))
                 .flex()
                 .min_w_0()
                 .items_start()

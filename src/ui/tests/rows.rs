@@ -40,7 +40,10 @@ fn returning_from_a_hidden_subtask_keeps_the_list_selection(cx: &mut gpui::TestA
         let app = view.read(cx);
         let selected = app.task_index(app.selected.as_ref().unwrap()).unwrap();
         assert_eq!(app.tasks[selected].title, "Parent");
-        assert!(app.collapsed_tasks.contains(app.tasks[selected].id()));
+        assert_eq!(
+            app.list_expansion.get(app.tasks[selected].id()),
+            Some(&false)
+        );
     });
     window.simulate_keystrokes("x");
     window.run_until_parked();
@@ -76,12 +79,13 @@ fn subtasks_collapse_without_opening_zoom_and_search_reveals_matches(
             .map(|index| app.tasks[index].title.clone())
             .collect::<Vec<_>>()
     };
-    window.update(|_, cx| {
-        assert_eq!(
-            titles(view.read(cx)),
-            ["Parent", "Child", "Grandchild", "Other"]
-        )
+    window.update(|_, cx| assert_eq!(titles(view.read(cx)), ["Parent", "Child", "Other"]));
+    let source = std::fs::read_to_string(page_path(&_graph)).unwrap();
+    let child_toggle = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"toggle-subtasks".into())[1].bounds()
     });
+    window.simulate_click(child_toggle.center(), Modifiers::default());
+    window.run_until_parked();
     let toggle = window.update(|window, _| {
         gpui_base::test_support::find_all(window, &[], &"toggle-subtasks".into())[0].bounds()
     });
@@ -110,9 +114,10 @@ fn subtasks_collapse_without_opening_zoom_and_search_reveals_matches(
     window.run_until_parked();
     window.update(|_, cx| {
         let app = view.read(cx);
-        assert!(app.collapsed_tasks.is_empty());
+        assert!(app.list_expansion.is_empty());
         assert_eq!(titles(app), ["Child", "Grandchild"]);
     });
+    assert_eq!(std::fs::read_to_string(page_path(&_graph)).unwrap(), source);
 }
 
 #[gpui::test]
@@ -125,11 +130,16 @@ fn hierarchical_rows_indent_and_enter_opens_the_selected_subtask(cx: &mut gpui::
     );
     window.simulate_resize(size(px(860.), px(550.)));
     window.run_until_parked();
+    let child_toggle = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"toggle-subtasks".into())[1].bounds()
+    });
+    window.simulate_click(child_toggle.center(), gpui::Modifiers::default());
+    window.run_until_parked();
     let rows = ["task-row-0", "task-row-1", "task-row-2"];
     let bounds = rows.map(|row| window.debug_bounds(row).unwrap());
     assert!(bounds[0].left() < bounds[1].left());
     assert!(bounds[1].left() < bounds[2].left());
-    window.simulate_keystrokes("j j enter");
+    window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|_, cx| {
         let app = view.read(cx);
@@ -663,7 +673,7 @@ fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppConte
     let bounds = window
         .debug_bounds("task-children")
         .expect("a task with nested bullets paints its preview");
-    assert!(bounds.size.height >= px(57.));
+    assert!(bounds.size.height >= px(38.) && bounds.size.height < px(57.));
     window.update(|_, cx| {
         let parent = view
             .read(cx)

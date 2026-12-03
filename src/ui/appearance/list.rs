@@ -153,12 +153,16 @@ impl TodoApp {
     fn subtask_visible(&self, index: usize, hierarchy: &HashMap<usize, TaskHierarchy>) -> bool {
         let mut parent = hierarchy[&index].parent;
         while let Some(index) = parent {
-            if self.collapsed_tasks.contains(self.tasks[index].id()) {
+            if !self.list_expanded(self.tasks[index].id(), hierarchy[&index].depth) {
                 return false;
             }
             parent = hierarchy[&index].parent;
         }
         true
+    }
+
+    pub(super) fn list_expanded(&self, id: &logseq_todo::tasks::TaskId, depth: usize) -> bool {
+        self.list_expansion.get(id).copied().unwrap_or(depth == 0)
     }
 
     fn entry_row(

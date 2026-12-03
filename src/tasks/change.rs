@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use logseq_graph::domain::{PageVersion, PlanningKind, Priority, RootedSnapshot, TaskMarker};
 
-use super::TaskId;
+use super::{BlockFold, TaskId};
 
 /// A single edit a caller asks [`super::TaskStore`] to apply to a task.
 pub enum Change {
@@ -10,6 +10,7 @@ pub enum Change {
     Priority(Option<Priority>),
     Planning(PlanningKind, Option<NaiveDate>),
     Title(String),
+    FoldBlock(BlockFold, bool),
     Undo(Box<StatusUndo>),
 }
 

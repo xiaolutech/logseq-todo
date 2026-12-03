@@ -1,6 +1,105 @@
 //! The editor: staying bound to its task and keeping an unsaved draft across a refresh.
 
 use super::*;
+use gpui::Modifiers;
+
+#[gpui::test]
+fn zoom_folds_persist_for_tasks_and_notes_without_changing_list_folds(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (graph, view, window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - Notes\n    - Leaf\n  - DOING Child\n    - DOING Grandchild\n  - Last note\n",
+    );
+    let child_toggle = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"toggle-subtasks".into())[1].bounds()
+    });
+    window.simulate_click(child_toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    let parent_open = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"open-task".into())[0].bounds()
+    });
+    window.simulate_click(parent_open.center(), Modifiers::default());
+    window.run_until_parked();
+    let height = |window: &mut gpui::VisualTestContext| {
+        window
+            .debug_bounds("task-outline")
+            .map(|bounds| bounds.size.height)
+    };
+    let mut previous = height(window).unwrap();
+    for index in [0, 1] {
+        let toggle = window.update(|window, _| {
+            gpui_base::test_support::find_all(window, &[], &"toggle-outline".into())[index].bounds()
+        });
+        window.simulate_click(toggle.center(), Modifiers::default());
+        window.run_until_parked();
+        let current = height(window).unwrap();
+        assert!(
+            current < previous,
+            "folding hides descendants: {current:?} < {previous:?}"
+        );
+        previous = current;
+    }
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("  - Notes\n    collapsed:: true\n"), "{page}");
+    assert!(
+        page.contains("  - DOING Child\n    collapsed:: true\n"),
+        "{page}"
+    );
+    window.simulate_keystrokes("escape e");
+    window.run_until_parked();
+    assert_eq!(height(window), Some(previous));
+    let root_toggle = window.debug_bounds("toggle-root-outline").unwrap();
+    window.simulate_click(root_toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    assert_eq!(height(window), None);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let child = app.tasks.iter().find(|task| task.title == "Child").unwrap();
+        assert_eq!(app.list_expansion.get(child.id()), Some(&true));
+        let titles: Vec<_> = app
+            .entries
+            .iter()
+            .filter_map(|entry| entry.task_index())
+            .map(|index| app.tasks[index].title.as_str())
+            .collect();
+        assert_eq!(titles, ["Parent", "Child", "Grandchild"]);
+    });
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    assert_eq!(height(window), None);
+    let root_toggle = window.debug_bounds("toggle-root-outline").unwrap();
+    window.simulate_click(root_toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    assert_eq!(height(window), Some(previous));
+}
+
+#[gpui::test]
+fn folding_zoom_keeps_an_unsaved_title_and_logseq_properties(cx: &mut gpui::TestAppContext) {
+    let (graph, view, window) = open_rooted_graph(cx, "- DOING Parent\n  - Notes\n    - Leaf\n");
+    window.simulate_keystrokes("j e");
+    window.update(|window, cx| {
+        let input = view.read(cx).editor.as_ref().unwrap().input.clone();
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.set_value("Renamed parent", window, cx);
+        });
+    });
+    window.run_until_parked();
+    let toggle = window.debug_bounds("toggle-root-outline").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(
+        page.starts_with("- DOING Renamed parent\n  collapsed:: true\n"),
+        "{page}"
+    );
+    window.update(|_, cx| assert!(view.read(cx).error.is_none()));
+}
 
 #[gpui::test]
 fn explicit_open_buttons_drill_through_nested_task_zoom(cx: &mut gpui::TestAppContext) {

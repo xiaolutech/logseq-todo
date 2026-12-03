@@ -2,6 +2,7 @@
 
 mod children;
 mod details;
+mod fold;
 mod highlight;
 mod marker;
 mod menu;

@@ -9,10 +9,10 @@ use gpui_component::{
     date_picker::{DatePicker, DatePickerState, DateRangePreset},
     input::{Textarea, TextareaState},
 };
-use logseq_todo::tasks::Task;
-use logseq_todo::tasks::TaskId;
+use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
 use super::TaskAction;
+use super::fold::FoldToggle;
 use super::marker::StatusCircle;
 use super::menu::{priority_menu, status_menu};
 use super::outline::{OutlineRow, TaskOutline};
@@ -30,6 +30,7 @@ pub(in crate::ui) enum TaskDetailsEvent {
     OpenSource,
     Select(TaskId),
     EditSubtask(TaskId, TaskAction),
+    FoldBlock(BlockFold, bool),
 }
 
 /// The full-width task zoom. The caller owns the draft, planning inputs and resolved outline.
@@ -71,18 +72,23 @@ impl RenderOnce for TaskDetails {
             .child(div().ml(px(32.)).mb_2().child(source))
             .child(self.text())
             .child(div().ml(px(32.)).child(self.planning()))
-            .child(
-                div().ml(px(32.)).mt_3().child(TaskOutline {
-                    locale: self.locale,
-                    rows: std::mem::take(&mut self.outline),
-                    busy: self.busy,
-                    palette: p,
-                    on_select: self.on_event.map(TaskDetailsEvent::Select),
-                    on_change: self
-                        .on_event
-                        .map(|(id, action)| TaskDetailsEvent::EditSubtask(id, action)),
-                }),
-            );
+            .when(!self.task.fold().collapsed(), |el| {
+                el.child(
+                    div().ml(px(32.)).mt_3().child(TaskOutline {
+                        locale: self.locale,
+                        rows: std::mem::take(&mut self.outline),
+                        busy: self.busy,
+                        palette: p,
+                        on_select: self.on_event.map(TaskDetailsEvent::Select),
+                        on_change: self
+                            .on_event
+                            .map(|(id, action)| TaskDetailsEvent::EditSubtask(id, action)),
+                        on_fold: self.on_event.map(|(block, collapsed)| {
+                            TaskDetailsEvent::FoldBlock(block, collapsed)
+                        }),
+                    }),
+                )
+            });
         div()
             .id("task-details")
             .debug_selector(|| "task-zoom".into())
@@ -139,7 +145,20 @@ impl TaskDetails {
 
     fn text(&self) -> Div {
         let (lang, p) = (self.locale, self.palette);
+        let fold = self.task.fold().clone();
         div()
+            .relative()
+            .when(!self.task.outline().is_empty(), |el| {
+                el.child(div().absolute().left(px(-24.)).top_0().child(FoldToggle {
+                    id: "toggle-root-outline",
+                    expanded: !fold.collapsed(),
+                    enabled: !self.busy,
+                    locale: lang,
+                    on_change: self.on_event.map(move |expanded: bool| {
+                        TaskDetailsEvent::FoldBlock(fold.clone(), !expanded)
+                    }),
+                }))
+            })
             .flex()
             .flex_col()
             .gap_1()

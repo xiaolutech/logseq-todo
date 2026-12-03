@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::change::{Change, SourceAssignment, StatusUndo, TaskEditError};
 use super::task::{
-    ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts, parent_title,
-    preview_text,
+    BlockFold, ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts,
+    parent_title, preview_text,
 };
 use super::view::status_group;
 
@@ -77,6 +77,7 @@ struct PageCache {
     titles: HashMap<u32, Arc<[String]>>,
     children: HashMap<u32, Arc<[ChildBullet]>>,
     outlines: HashMap<u32, Arc<[OutlineEntry]>>,
+    folds: HashMap<u32, bool>,
 }
 
 impl PageCache {
@@ -268,6 +269,7 @@ impl TaskStore {
                     task.ancestors = cached.titles.get(&preorder).cloned().unwrap_or_default();
                     task.children = cached.children.get(&preorder).cloned().unwrap_or_default();
                     task.outline = cached.outlines.get(&preorder).cloned().unwrap_or_default();
+                    task.fold.collapsed = cached.folds.get(&preorder).copied().unwrap_or_default();
                 }
                 continue;
             }
@@ -283,7 +285,29 @@ impl TaskStore {
                 .iter()
                 .map(|&index| (tasks[index].block.preorder(), tasks[index].id().clone()))
                 .collect();
-            let blocks = reads.page_blocks(&page)?.into_value().unwrap_or_default();
+            let snapshot = self
+                .graph
+                .page_snapshot(&page)?
+                .into_value()
+                .context("Task page disappeared")?;
+            let blocks = self
+                .graph
+                .reads(Freshness::LastScan)
+                .page_blocks(&page)?
+                .into_value()
+                .unwrap_or_default();
+            let versions = self
+                .graph
+                .page_versions(&page)?
+                .into_value()
+                .context("Task page disappeared")?;
+            anyhow::ensure!(snapshot.version() == versions.index(), TaskEditError::Stale);
+            let mut pending: Vec<_> = snapshot.blocks().iter().collect();
+            let mut folds = HashMap::new();
+            while let Some(block) = pending.pop() {
+                folds.insert(block.preorder(), block.collapsed());
+                pending.extend(block.children());
+            }
             let mut titles = HashMap::<u32, Arc<[String]>>::new();
             let mut children = HashMap::<u32, Arc<[ChildBullet]>>::new();
             let mut outlines = HashMap::<u32, Arc<[OutlineEntry]>>::new();
@@ -304,6 +328,7 @@ impl TaskStore {
                     && let Some(text) = preview_text(block.text())
                 {
                     task.outline.push(OutlineEntry {
+                        fold: BlockFold::new(block.selector().clone(), folds[&block.preorder()]),
                         bullet: ChildBullet {
                             text,
                             level: depth - task.depth,
@@ -347,6 +372,7 @@ impl TaskStore {
                 task.ancestors = titles.get(&preorder).cloned().unwrap_or_default();
                 task.children = children.get(&preorder).cloned().unwrap_or_default();
                 task.outline = outlines.get(&preorder).cloned().unwrap_or_default();
+                task.fold.collapsed = folds.get(&preorder).copied().unwrap_or_default();
             }
             self.pages.insert(
                 key,
@@ -356,6 +382,7 @@ impl TaskStore {
                     titles,
                     children,
                     outlines,
+                    folds,
                 },
             );
         }
@@ -408,6 +435,10 @@ impl TaskStore {
                     .transpose()?,
             },
             Change::Title(title) => return self.edit_title(task, &title).map(|()| None),
+            Change::FoldBlock(block, collapsed) => {
+                self.graph.set_block_collapsed(&block.selector, collapsed)?;
+                return Ok(None);
+            }
             Change::Undo(undo) => {
                 self.graph.commit_page(&PageCommit::new(
                     undo.after.page(),
