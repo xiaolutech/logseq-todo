@@ -86,7 +86,7 @@ fn task_fields(task: &Task, today: NaiveDate) -> Value {
         .map(|view| view.label())
         .collect();
     json!({
-        "id": task.id().to_string(),
+        "id": task.reference_id(),
         "title": task.title_text(),
         "status": task.status.as_str(),
         "priority": task.priority().map(|priority| priority.as_str()),
@@ -151,7 +151,7 @@ fn find_task<'a>(tasks: &'a [Task], id: &str) -> Option<(usize, &'a Task)> {
     tasks
         .iter()
         .enumerate()
-        .find(|(_, task)| task.id().as_ref() == id)
+        .find(|(_, task)| task.reference_id() == id)
 }
 
 /// Execute one tool call and return one `tools/call` result as a JSON string.
@@ -293,7 +293,12 @@ fn execute_tool(
                         json!({
                             "text": entry.bullet().text(),
                             "level": entry.bullet().level(),
-                            "task_id": entry.task().map(ToString::to_string),
+                            "task_id": entry.task().and_then(|child| {
+                                tasks
+                                    .iter()
+                                    .find(|other| other.id() == child)
+                                    .map(Task::reference_id)
+                            }),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -319,7 +324,7 @@ fn execute_tool(
                         .filter(|other| other.page() == task.page() && other.id() != task.id())
                         .map(|other| {
                             json!({
-                                "id": other.id().to_string(),
+                                "id": other.reference_id(),
                                 "title": other.title_text(),
                                 "status": other.status.as_str(),
                             })
@@ -430,6 +435,7 @@ mod tests {
         let rows = found["structuredContent"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         let id = rows[0]["id"].as_str().unwrap().to_owned();
+        assert!(id.starts_with("ephemeral:"));
 
         let context: Value = serde_json::from_str(&execute(
             &mut store,
