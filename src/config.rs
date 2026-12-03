@@ -75,6 +75,27 @@ impl Default for Mcp {
     }
 }
 
+/// Per-process MCP settings supplied by a development command line.
+///
+/// This type is deliberately not serializable: an override must never leak into the shared
+/// settings file used by the GUI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct McpOverride {
+    pub enabled: Option<bool>,
+    pub port: Option<u16>,
+}
+
+impl McpOverride {
+    pub fn apply_to(self, settings: &mut Mcp) {
+        if let Some(enabled) = self.enabled {
+            settings.enabled = enabled;
+        }
+        if let Some(port) = self.port {
+            settings.port = Some(port);
+        }
+    }
+}
+
 impl Mcp {
     /// The port to listen on: the configured one, `0` for whatever the system gives us, or the
     /// default when nothing was chosen.
