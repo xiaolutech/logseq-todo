@@ -31,6 +31,43 @@ const LIMITS: Limits = Limits {
     frame: 1 << 20,
 };
 
+/// Who serves the graphs on this machine: every app process holds it shared, so app windows coexist
+/// as before, and the dev server holds it exclusively, so neither starts beside the other.
+///
+/// The operating system releases the lock with the process, so a crash leaves nothing to clean up.
+/// `Ok(None)` means the other side holds it.
+pub fn claim(exclusive: bool) -> Result<Option<fs::File>> {
+    let path = crate::paths::dirs()
+        .context("No app config directory")?
+        .config_dir()
+        .join("mcp.lock");
+    claim_at(&path, exclusive)
+}
+
+fn claim_at(path: &std::path::Path, exclusive: bool) -> Result<Option<fs::File>> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("Cannot open {}", path.display()))?;
+    let locked = if exclusive {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    };
+    match locked {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("Cannot lock {}", path.display()))
+        }
+    }
+}
+
 /// Where the client writes the loopback endpoint (address + one-time token).
 pub fn endpoint_path() -> Option<PathBuf> {
     Some(crate::paths::dirs()?.config_dir().join("mcp-endpoint"))
@@ -353,7 +390,7 @@ mod tests {
         time::Duration,
     };
 
-    use super::{Limits, Mcp, protocol, serve, start_at};
+    use super::{Limits, Mcp, claim_at, protocol, serve, start_at};
 
     const LIMITS: Limits = Limits {
         connections: 1,
@@ -591,5 +628,32 @@ mod tests {
         let (mut stream, _reader) = authenticated(address, &token);
         stream.write_all(&[b' '; 1024]).unwrap();
         assert!(closed(&stream));
+    }
+
+    #[test]
+    fn the_app_and_the_dev_server_never_hold_the_claim_together() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config/mcp.lock");
+
+        let app = claim_at(&path, false).unwrap().expect("first app");
+        let second_app = claim_at(&path, false).unwrap();
+        assert!(second_app.is_some(), "app windows coexist");
+        assert!(
+            claim_at(&path, true).unwrap().is_none(),
+            "dev server beside the app"
+        );
+
+        drop((app, second_app));
+        let dev = claim_at(&path, true)
+            .unwrap()
+            .expect("dev server once the app is gone");
+        assert!(
+            claim_at(&path, false).unwrap().is_none(),
+            "app beside the dev server"
+        );
+        assert!(claim_at(&path, true).unwrap().is_none(), "two dev servers");
+
+        drop(dev);
+        assert!(claim_at(&path, false).unwrap().is_some());
     }
 }

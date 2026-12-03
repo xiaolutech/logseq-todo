@@ -81,6 +81,18 @@ fn main() {
         logseq_todo::mcp::bridge();
         return;
     }
+    // Held until the process ends; the dev server takes it exclusively while it owns the graphs.
+    let _claim = match logseq_todo::mcp::claim(false) {
+        Ok(Some(claim)) => Some(claim),
+        Ok(None) => {
+            eprintln!("The MCP dev server is running — stop it before starting Logseq Todo");
+            std::process::exit(1);
+        }
+        Err(error) => {
+            eprintln!("Cannot check for the MCP dev server: {error:#}");
+            None
+        }
+    };
     let config = logseq_todo::config::Config::load();
     let initial = std::env::args_os()
         .nth(1)

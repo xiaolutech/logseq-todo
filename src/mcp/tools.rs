@@ -19,7 +19,7 @@ fn ok(data: Value) -> Value {
     })
 }
 
-fn tool_error(code: &str, message: impl std::fmt::Display) -> Value {
+pub(super) fn tool_error(code: &str, message: impl std::fmt::Display) -> Value {
     let data = json!({ "error": { "code": code, "message": message.to_string() } });
     let text = serde_json::to_string(&data).unwrap_or_default();
     json!({
