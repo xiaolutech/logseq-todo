@@ -110,20 +110,12 @@ impl SettingsView {
     }
 
     fn set_port(&mut self, value: &str, cx: &mut Context<Self>) {
-        let trimmed = value.trim();
-        // Blank asks for any free port. Text that is not a port keeps the saved one: dropping a
-        // working setting because a field is mid-edit is worse than ignoring the keystroke.
-        let port = if trimmed.is_empty() {
-            Some(None)
-        } else {
-            trimmed.parse::<u16>().ok().map(Some)
-        };
-        let Some(port) = port else {
+        let Some(port) = port_from(value) else {
             return;
         };
         self.change(cx, move |app, cx| {
             app.save_config(|config| config.mcp.port = port, "error-save-settings");
-            cx.notify();
+            app.restart_mcp(cx);
         });
     }
 
@@ -135,7 +127,7 @@ impl SettingsView {
                 |config| config.mcp.token = token.clone(),
                 "error-save-settings",
             );
-            cx.notify();
+            app.restart_mcp(cx);
         });
     }
 
@@ -183,6 +175,19 @@ impl SettingsView {
 
     fn separator(&self, p: Palette) -> Div {
         div().h(px(1.)).bg(rgb(p.line))
+    }
+}
+
+/// The port a keystroke means.
+///
+/// `None` means "leave the saved port alone": dropping a working setting because the field is
+/// mid-edit is worse than ignoring the keystroke. `Some(None)` is a deliberate clear.
+fn port_from(value: &str) -> Option<Option<u16>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        Some(None)
+    } else {
+        trimmed.parse::<u16>().ok().map(Some)
     }
 }
 
@@ -628,10 +633,23 @@ impl TodoApp {
     /// Switching the server off takes effect on the next launch; the listen socket is opened once.
     pub(super) fn toggle_mcp(&mut self, cx: &mut Context<Self>) {
         let enabled = !self.config.mcp.enabled;
-        self.save_config(
-            move |config| config.mcp.enabled = enabled,
-            "error-save-settings",
-        );
-        cx.notify();
+        self.save_config(|config| config.mcp.enabled = enabled, "error-save-settings");
+        self.restart_mcp(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::port_from;
+
+    #[test]
+    fn a_port_that_is_not_a_port_leaves_the_saved_one_alone() {
+        assert_eq!(port_from("41234"), Some(Some(41234)));
+        assert_eq!(port_from("  41234 "), Some(Some(41234)));
+        assert_eq!(port_from(""), Some(None), "blank asks for a free port");
+        assert_eq!(port_from("   "), Some(None));
+        assert_eq!(port_from("70000"), None, "out of range is not a port");
+        assert_eq!(port_from("12ab"), None);
+        assert_eq!(port_from("-1"), None);
     }
 }

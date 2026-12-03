@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -36,21 +36,51 @@ pub fn endpoint_path() -> Option<PathBuf> {
     Some(crate::paths::dirs()?.config_dir().join("mcp-endpoint"))
 }
 
+/// A running listener, with what is needed to take it down again.
+///
+/// Dropping the handle without stopping would leave the port held until the process ends, which is
+/// why the settings restart through [`Server::stop`] rather than by starting a second one.
+pub struct Server {
+    address: std::net::SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Server {
+    /// The address actually bound, which is not the chosen port when that one was taken.
+    pub fn address(&self) -> std::net::SocketAddr {
+        self.address
+    }
+
+    /// Close the socket and wait for the accept loop to end, so its port is free.
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Release);
+        // The accept thread sits in a blocking accept; a connection to ourselves is what returns
+        // from it, and the loop notices the flag before serving anything.
+        let _ = TcpStream::connect(self.address);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// Start the loopback socket. Each connection is relayed into `queue` and waits for one reply.
 ///
 /// A server that is switched off in the settings does not listen, and leaves no endpoint file
-/// behind for a bridge to follow into a closed port.
-pub fn start_server(queue: async_channel::Sender<Envelope>, settings: &Mcp) -> Result<()> {
+/// behind for a bridge to follow into a closed port. Starting again is how a changed port or token
+/// takes effect: the caller stops the old [`Server`] first.
+pub fn start(queue: async_channel::Sender<Envelope>, settings: &Mcp) -> Result<Option<Server>> {
     let path = endpoint_path().context("No app config directory")?;
-    start_at(&path, queue, settings).map(|_| ())
+    start_at(&path, queue, settings)
 }
 
 fn start_at(
     path: &std::path::Path,
     queue: async_channel::Sender<Envelope>,
     settings: &Mcp,
-) -> Result<Option<std::net::SocketAddr>> {
+) -> Result<Option<Server>> {
     if !settings.enabled {
+        // A stale endpoint would send bridges to a port nothing listens on.
         let _ = fs::remove_file(path);
         return Ok(None);
     }
@@ -67,8 +97,14 @@ fn start_at(
     let salt = uuid::Uuid::new_v4().to_string();
     let credential = proof(&secret, &salt);
     write_endpoint(path, address, &salt, &credential)?;
-    std::thread::spawn(move || serve(listener, credential, queue, LIMITS));
-    Ok(Some(address))
+    let stop = Arc::new(AtomicBool::new(false));
+    let serving = stop.clone();
+    let thread = std::thread::spawn(move || serve(listener, credential, queue, LIMITS, serving));
+    Ok(Some(Server {
+        address,
+        stop,
+        thread: Some(thread),
+    }))
 }
 
 /// The port the user chose, or a free one.
@@ -133,9 +169,16 @@ fn serve(
     credential: String,
     queue: async_channel::Sender<Envelope>,
     limits: Limits,
+    stop: Arc<AtomicBool>,
 ) {
     let active = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming().flatten() {
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
         let Some(slot) = Slot::take(&active, limits.connections) else {
             continue;
         };
@@ -325,7 +368,8 @@ mod tests {
             }
         });
         let served = token.clone();
-        std::thread::spawn(move || serve(listener, served, queue, LIMITS));
+        let stop = Arc::new(AtomicBool::new(false));
+        std::thread::spawn(move || serve(listener, served, queue, LIMITS, stop));
         (address, token)
     }
 
@@ -431,9 +475,9 @@ mod tests {
             token: Some("chosen-token".to_owned()),
         };
 
-        let address = start_at(&file, queue, &settings).unwrap().unwrap();
+        let server = start_at(&file, queue, &settings).unwrap().unwrap();
 
-        assert_eq!(address.port(), port);
+        assert_eq!(server.address().port(), port);
         let text = std::fs::read_to_string(&file).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], format!("127.0.0.1:{port}"));
@@ -468,6 +512,42 @@ mod tests {
             credential(&second),
             "a credential captured from one launch must not open the next"
         );
+    }
+
+    #[test]
+    fn stopping_a_server_frees_its_port_for_the_next_one() {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("mcp-endpoint");
+        let (queue, incoming) = async_channel::unbounded::<super::Envelope>();
+        std::thread::spawn(move || {
+            while let Ok(envelope) = incoming.recv_blocking() {
+                let _ = envelope
+                    .reply
+                    .send_blocking(protocol::direct_response(&envelope.request));
+            }
+        });
+        let settings = Mcp {
+            enabled: true,
+            port: Some(port),
+            token: Some("chosen-token".to_owned()),
+        };
+
+        let first = start_at(&file, queue.clone(), &settings).unwrap().unwrap();
+        assert_eq!(first.address().port(), port);
+        first.stop();
+        assert!(
+            TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "the port is free once the server stops"
+        );
+
+        // The same fixed port has to be usable again: this is what a changed port does at runtime.
+        let second = start_at(&file, queue, &settings).unwrap().unwrap();
+        assert_eq!(second.address().port(), port);
+        second.stop();
     }
 
     #[test]
