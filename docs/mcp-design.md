@@ -290,6 +290,10 @@ Marks the task `DONE` through `Change::Complete`, the same path as the `x` short
 `changed: false` instead of reopening, and a `CANCELED` task answers `wrong_status` instead of
 being revived. Only a task that is neither is written, which keeps a retried call safe.
 
+A repeating task is not left `DONE`: the write advances it to its next occurrence, so the answer
+reports the status that was actually stored and sets `recurring: true`. A caller must not retry
+blindly in that case — the next call would complete the following occurrence.
+
 ### Tool annotations and errors
 
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
@@ -299,7 +303,8 @@ all `readOnlyHint: true`. `append_progress`:
 `create_task` is the same but `idempotentHint: true` only with `op_id`. Tool failures
 are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
 `no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
-and `structuredContent` as required by 2026-07-28. `server/discover` advertises only
+and `structuredContent` as required by 2026-07-28. `create_task` answers `partial` when the block was
+written but its metadata was not, so a caller does not repeat a create that already happened. `server/discover` advertises only
 `2026-07-28`; no `initialize` compatibility path.
 
 ## 5. Conflict and freshness model

@@ -606,6 +606,27 @@ pub struct AppendResult {
     pub parent_id: String,
 }
 
+/// A task whose block was written but whose metadata was not.
+///
+/// Reported instead of a bare failure so a caller does not retry a create that already happened.
+#[derive(Debug)]
+pub struct PartialCreate {
+    pub page: String,
+    pub error: anyhow::Error,
+}
+
+impl std::fmt::Display for PartialCreate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "The task was written to {} but its metadata was not: {}. Do not retry blindly.",
+            self.page, self.error
+        )
+    }
+}
+
+impl std::error::Error for PartialCreate {}
+
 /// Where a new task belongs.
 #[derive(Clone, Copy, Debug)]
 pub enum NewTaskParent<'a> {
@@ -703,7 +724,7 @@ impl TaskStore {
             "Operation key must be one nonempty line"
         );
         let resolved = self.resolve_id(task_id);
-        self.insert_under_task(&resolved, text, op_id, today)
+        self.insert_under_task(&resolved, text, op_id, today, false)
     }
 
     /// Create one task on a page, on a journal day, or under an existing task.
@@ -740,7 +761,7 @@ impl TaskStore {
         );
         if let NewTaskParent::Task(id) = parent {
             let resolved = self.resolve_id(id);
-            let insert = self.insert_under_task(&resolved, &text, op_id, today)?;
+            let insert = self.insert_under_task(&resolved, &text, op_id, today, true)?;
             let page = self
                 .list(today, false)
                 .unwrap_or_default()
@@ -768,29 +789,41 @@ impl TaskStore {
             });
         }
         self.graph.append_block(&page, &text)?;
-        let blocks = self
-            .graph
-            .reads(Freshness::LastScan)
-            .page_blocks(&page)?
-            .into_value()
-            .unwrap_or_default();
-        let last = blocks
-            .iter()
-            .rev()
-            .find(|block| block.parent_preorder().is_none())
-            .context("The new task is not on its page after the write")?;
-        let ensured = self.graph.ensure_block_id(last.selector())?.into_value();
-        let durable = ensured.block.selector().clone();
-        self.graph
-            .upsert_block_property(&durable, "source", "agent")?;
-        if let Some(op) = op_id {
-            self.graph.upsert_block_property(&durable, "op", op)?;
+        // The block exists from here on. A later failure must not read as "nothing happened", or a
+        // retry adds the task a second time.
+        let finish = |store: &mut Self| -> Result<String> {
+            let blocks = store
+                .graph
+                .reads(Freshness::LastScan)
+                .page_blocks(&page)?
+                .into_value()
+                .unwrap_or_default();
+            let last = blocks
+                .iter()
+                .rev()
+                .find(|block| block.parent_preorder().is_none())
+                .context("The new task is not on its page after the write")?;
+            let ensured = store.graph.ensure_block_id(last.selector())?.into_value();
+            let durable = ensured.block.selector().clone();
+            store
+                .graph
+                .upsert_block_property(&durable, "source", "agent")?;
+            if let Some(op) = op_id {
+                store.graph.upsert_block_property(&durable, "op", op)?;
+            }
+            Ok(TaskId::durable(&ensured.id).to_string())
+        };
+        match finish(self) {
+            Ok(id) => Ok(CreateResult {
+                id,
+                page,
+                parent_id: None,
+            }),
+            Err(error) => Err(anyhow::Error::new(PartialCreate {
+                page: page.clone(),
+                error,
+            })),
         }
-        Ok(CreateResult {
-            id: ensured.id.to_string(),
-            page,
-            parent_id: None,
-        })
     }
 
     /// The page a new task goes on, creating it when the graph has none.
@@ -814,7 +847,18 @@ impl TaskStore {
             .iter()
             .find(|page| page_name_key(&page.name) == page_name_key(name))
         {
-            return Ok(page.name.clone());
+            // A page that exists only as a `[[link]]` target has no file, so there is nothing to
+            // append to until its file is created.
+            let metadata = self
+                .graph
+                .reads(Freshness::LastScan)
+                .page_metadata(&page.name)?
+                .into_value();
+            if metadata.is_some_and(|metadata| metadata.has_file()) {
+                return Ok(page.name.clone());
+            }
+            let created = self.graph.create_page(&page.name)?.into_value();
+            return Ok(created.name().to_owned());
         }
         let created = self.graph.create_page(name)?.into_value();
         Ok(created.name().to_owned())
@@ -829,13 +873,23 @@ impl TaskStore {
     pub fn refresh_reference(&mut self, task: &Task, today: NaiveDate) -> Result<String> {
         let tasks = self.list(today, false)?;
         let Some(edited) = tasks.iter().find(|other| {
-            other.page() == task.page() && other.block_position() == task.block_position()
+            other.page() == task.page()
+                && other.block_position() == task.block_position()
+                && other.title_text() == task.title_text()
         }) else {
             return Ok(task.reference_id());
         };
         let id = edited.reference_id();
-        if id != task.reference_id() {
-            self.id_remap.insert(task.reference_id(), id.clone());
+        let old = task.reference_id();
+        if id != old {
+            // Point every earlier name straight at the current one: following a chain of aliases
+            // one hop at a time would strand a caller that has been using the first id.
+            for value in self.id_remap.values_mut() {
+                if *value == old {
+                    *value = id.clone();
+                }
+            }
+            self.id_remap.insert(old, id.clone());
         }
         Ok(id)
     }
@@ -850,28 +904,39 @@ impl TaskStore {
             .unwrap_or_default();
         let marker = format!("op:: {op}");
         for block in &blocks {
-            if block.text().lines().any(|line| line.trim() == marker) {
-                let id = match block.durable_id() {
-                    Some(id) => id.to_string(),
-                    None => self
-                        .graph
+            // A progress note can carry the same key; only a task the caller asked for counts.
+            if block.parent_preorder().is_some()
+                || TaskMarker::leading(block.text()).is_none()
+                || !block.text().lines().any(|line| line.trim() == marker)
+            {
+                continue;
+            }
+            let id = match block.durable_id() {
+                Some(id) => id.clone(),
+                None => {
+                    self.graph
                         .ensure_block_id(block.selector())?
                         .into_value()
                         .id
-                        .to_string(),
-                };
-                return Ok(Some(id));
-            }
+                }
+            };
+            return Ok(Some(TaskId::durable(&id).to_string()));
         }
         Ok(None)
     }
 
+    /// Append one child block under a task.
+    ///
+    /// `only_tasks` decides what an `op::` match is allowed to be: a task created here, or a note
+    /// appended by the progress tool. Without it, a note with the same key would answer a request
+    /// to create a task and no task would be written.
     fn insert_under_task(
         &mut self,
         task_id: &str,
         text: &str,
         op_id: Option<&str>,
         today: NaiveDate,
+        only_tasks: bool,
     ) -> Result<AppendResult> {
         let tasks = self.list(today, false)?;
         let task = tasks
@@ -907,18 +972,24 @@ impl TaskStore {
                 .iter()
                 .filter(|block| block.parent_preorder() == Some(parent))
             {
+                if TaskMarker::leading(block.text()).is_some() != only_tasks {
+                    continue;
+                }
                 let marker = format!("op:: {op}");
                 if block.text().lines().any(|line| line.trim() == marker) {
                     let id = match block.durable_id() {
-                        Some(id) => id.to_string(),
-                        None => self
-                            .graph
-                            .ensure_block_id(block.selector())?
-                            .into_value()
-                            .id
-                            .to_string(),
+                        Some(id) => id.clone(),
+                        None => {
+                            self.graph
+                                .ensure_block_id(block.selector())?
+                                .into_value()
+                                .id
+                        }
                     };
-                    return Ok(AppendResult { id, parent_id });
+                    return Ok(AppendResult {
+                        id: TaskId::durable(&id).to_string(),
+                        parent_id,
+                    });
                 }
             }
         }
@@ -936,7 +1007,7 @@ impl TaskStore {
             self.graph.upsert_block_property(&durable, "op", op)?;
         }
         Ok(AppendResult {
-            id: ensured.id.to_string(),
+            id: TaskId::durable(&ensured.id).to_string(),
             parent_id,
         })
     }
