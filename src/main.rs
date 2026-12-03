@@ -123,7 +123,20 @@ fn main() {
                 },
             );
             match window {
-                Ok(_) => cx.activate(true),
+                Ok(handle) => {
+                    // The settings window holds a weak view onto this one. Once this window is
+                    // gone its controls could only fail, so it closes with its owner.
+                    let main = handle.window_id();
+                    cx.on_window_closed(move |cx, closed| {
+                        if closed == main {
+                            for other in cx.windows() {
+                                let _ = other.update(cx, |_, window, _| window.remove_window());
+                            }
+                        }
+                    })
+                    .detach();
+                    cx.activate(true)
+                }
                 Err(error) => {
                     eprintln!("{}", locale.error("error-startup", error));
                     cx.quit();

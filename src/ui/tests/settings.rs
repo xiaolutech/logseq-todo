@@ -87,3 +87,68 @@ fn switching_mcp_off_reaches_the_app_config(cx: &mut gpui::TestAppContext) {
 
     window.update(|_, cx| assert!(!app.read(cx).config.mcp.enabled));
 }
+
+#[gpui::test]
+fn opening_settings_from_the_main_window_does_not_panic(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let locale = Locale::resolve(None);
+    let (view, window) = cx.add_window_view(|window, cx| {
+        TodoApp::with_config(locale, fixture_clock, Config::default(), None, window, cx)
+    });
+
+    // The menu opens Settings from inside the main view's update, which leases it; a window built
+    // there must not read the leased entity.
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.open_settings(window, cx));
+    });
+    cx.run_until_parked();
+
+    assert_eq!(cx.windows().len(), 2, "the settings window is open");
+}
+
+#[gpui::test]
+fn one_instance_does_not_write_away_another_instances_settings(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config.json");
+    Config::default().save_to(&file).unwrap();
+    let locale = Locale::resolve(None);
+
+    // The first instance switches to dark and saves.
+    let (first, window) = cx.add_window_view(|window, cx| {
+        TodoApp::with_config(
+            locale,
+            fixture_clock,
+            Config::load_from(&file),
+            Some(file.clone()),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        first.update(cx, |app, cx| app.set_theme(Theme::Dark, window, cx));
+    });
+
+    // A second instance, holding the settings it read before that, changes only the density.
+    let (second, other) = cx.add_window_view(|window, cx| {
+        TodoApp::with_config(
+            locale,
+            fixture_clock,
+            Config::default(),
+            Some(file.clone()),
+            window,
+            cx,
+        )
+    });
+    other.update(|_, cx| {
+        second.update(cx, |app, cx| app.set_density(Density::Compact, cx));
+    });
+
+    let on_disk = Config::load_from(&file);
+    assert_eq!(
+        on_disk.theme,
+        Theme::Dark,
+        "the first instance's theme survives"
+    );
+    assert_eq!(on_disk.density, Density::Compact);
+}

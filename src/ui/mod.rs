@@ -259,8 +259,11 @@ impl TodoApp {
         self.filters.input.update(cx, |input, cx| {
             input.set_placeholder(locale.text("search-tasks"), window, cx);
         });
-        self.config.language = Some(locale.code().to_owned());
-        self.save_config("error-save-language");
+        let code = locale.code().to_owned();
+        self.save_config(
+            |config| config.language = Some(code.clone()),
+            "error-save-language",
+        );
         cx.notify();
     }
 
@@ -274,10 +277,9 @@ impl TodoApp {
 
     /// Set the theme the window paints, following the system when the setting asks for it.
     pub(super) fn set_theme(&mut self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) {
-        self.config.theme = theme;
+        self.save_config(|config| config.theme = theme, "error-save-theme");
         self.dark = theme.is_dark(system_dark(window));
         appearance::apply_theme(self.dark, window, cx);
-        self.save_config("error-save-theme");
         cx.notify();
     }
 
@@ -293,17 +295,24 @@ impl TodoApp {
     }
 
     pub(super) fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
-        self.config.density = density;
+        self.save_config(|config| config.density = density, "error-save-density");
         self.compact = density == Density::Compact;
-        self.save_config("error-save-density");
         cx.notify();
     }
 
-    /// Keep a failed write visible without undoing the change the user just made.
-    fn save_config(&mut self, error_key: &str) {
-        if let Some(file) = self.config_file.as_deref()
-            && let Err(error) = self.config.save_to(file)
-        {
+    /// Apply one change to the settings in memory and on disk.
+    ///
+    /// The file is re-read and only this change is applied on top, so two instances editing
+    /// different settings do not write each other's values back. A failed write leaves the change
+    /// visible in this window and reports why, rather than silently reverting it.
+    pub(super) fn save_config(&mut self, change: impl Fn(&mut Config), error_key: &str) {
+        change(&mut self.config);
+        let Some(file) = self.config_file.as_deref() else {
+            return;
+        };
+        let mut on_disk = Config::load_from(file);
+        change(&mut on_disk);
+        if let Err(error) = on_disk.save_to(file) {
             self.error = Some(self.locale.error(error_key, error));
         }
     }
