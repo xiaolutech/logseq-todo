@@ -12,7 +12,7 @@ mod watcher;
 use std::collections::HashMap;
 
 use chrono::Local;
-use gpui::{Entity, IntoElement as _};
+use gpui::{AppContext as _, Entity, IntoElement as _};
 
 use super::*;
 
@@ -37,6 +37,14 @@ fn page_path(tmp: &tempfile::TempDir) -> std::path::PathBuf {
 /// The root of the graph [`graph`] wrote.
 fn graph_root(tmp: &tempfile::TempDir) -> std::path::PathBuf {
     tmp.path().join("graph")
+}
+
+/// The graph [`graph`] wrote, its tasks as the fixture day sees them, and its root.
+fn fixture(source: &str) -> (tempfile::TempDir, TaskStore, Vec<Task>, std::path::PathBuf) {
+    let (tmp, mut store) = graph(source);
+    let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
+    let root = graph_root(&tmp);
+    (tmp, store, tasks, root)
 }
 
 /// Every task in the shared test page carries a durable id, so its identity survives reorders.
@@ -137,9 +145,7 @@ fn open_graph<'a>(
 ) {
     use gpui::{point, size};
 
-    let (tmp, mut store) = graph(source);
-    let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
-    let root = graph_root(&tmp);
+    let (tmp, store, tasks, root) = fixture(source);
     cx.update(gpui_component::init);
     let (view, window) = cx.add_window_view(|window, cx| {
         let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
@@ -152,6 +158,38 @@ fn open_graph<'a>(
         view.clone().into_element()
     });
     (tmp, view, window)
+}
+
+/// Opens the graph under [`gpui_component::Root`], the way `main.rs` opens the real window.
+///
+/// `Root` defers its notification layer, and a deferred element only survives a frame that draws
+/// it in the same pass. `VisualTestContext::draw` clears the element arena before the window's next
+/// draw reaches that element, so a window rooted after the fact panics; building the window rooted
+/// and letting it draw itself keeps the tests on the path production runs.
+fn open_rooted_graph<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    source: &str,
+) -> (
+    tempfile::TempDir,
+    Entity<TodoApp>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let (tmp, store, tasks, root) = fixture(source);
+    cx.update(gpui_component::init);
+    let mut app = None;
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut app = TodoApp::with_clock(Locale::load(), fixture_clock, window, cx);
+            app.store = Some(store);
+            app.root = Some(root);
+            app.tasks = tasks;
+            app
+        });
+        app = Some(view.clone());
+        gpui_component::Root::new(view, window, cx)
+    });
+    window.run_until_parked();
+    (tmp, app.expect("the app entity"), window)
 }
 
 /// Rewrites the page and pushes the reloaded tasks through the external-refresh path.

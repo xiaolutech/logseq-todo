@@ -1,11 +1,23 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate};
 use gpui::{Context, Subscription, Task, Window};
+use jiff::civil;
 
 use super::TodoApp;
 
 const CLOCK_RECHECK: Duration = Duration::from_secs(60);
+
+/// The task model keeps `chrono` dates and GPUI Kit's calendar takes
+/// `jiff::civil::Date`, so every component boundary crosses here.
+pub(super) fn from_civil(date: civil::Date) -> NaiveDate {
+    NaiveDate::from_ymd_opt(date.year().into(), date.month() as u32, date.day() as u32)
+        .expect("a civil date names a day chrono also accepts")
+}
+
+pub(super) fn to_civil(day: NaiveDate) -> civil::Date {
+    civil::date(day.year() as i16, day.month() as i8, day.day() as i8)
+}
 
 pub(super) fn observe(window: &mut Window, cx: &mut Context<TodoApp>) -> (Task<()>, Subscription) {
     let timer = cx.spawn(async move |this, cx| {

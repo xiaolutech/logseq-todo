@@ -1,5 +1,4 @@
 use super::*;
-use gpui::VisualContext as _;
 
 fn tab_to_button(window: &mut gpui::VisualTestContext, id: &'static str) {
     for _ in 0..32 {
@@ -27,14 +26,7 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
         ("refresh", "error-refresh"),
     ] {
         let (_tmp, view, window) =
-            open_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
-        let root = window
-            .replace_root_view(|window, cx| gpui_component::Root::new(view.clone(), window, cx));
-        window.draw(
-            gpui::point(px(0.), px(0.)),
-            gpui::size(px(1120.), px(740.)),
-            |_, _| root.clone().into_element(),
-        );
+            open_rooted_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
         if action == "undo" {
             window.simulate_keystrokes("j x");
         } else {
@@ -100,14 +92,7 @@ fn clicking_copy_draft_keeps_the_search_input_focused(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn undo_does_not_expire_while_keyboard_focused(cx: &mut gpui::TestAppContext) {
     let (_tmp, view, window) =
-        open_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
-    let root =
-        window.replace_root_view(|window, cx| gpui_component::Root::new(view.clone(), window, cx));
-    window.draw(
-        gpui::point(px(0.), px(0.)),
-        gpui::size(px(1120.), px(740.)),
-        |_, _| root.clone().into_element(),
-    );
+        open_rooted_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
     window.simulate_keystrokes("j x");
     window.run_until_parked();
     tab_to_button(window, "undo");
