@@ -11,5 +11,5 @@ mod view;
 
 pub use change::{Change, SourceAssignment, StatusUndo, TaskEditError};
 pub use store::TaskStore;
-pub use task::{ChildBullet, DateKind, Tag, Task, TaskId, TaskSearch};
+pub use task::{ChildBullet, DateKind, OutlineEntry, Tag, Task, TaskId, TaskSearch};
 pub use view::{View, deadline_soon, status_group};

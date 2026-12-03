@@ -226,6 +226,21 @@ fn previews_nested_bullets_without_repeating_nested_tasks() {
         .find(|task| task.title == "Tag the build")
         .unwrap();
     assert_eq!(preview(child), [("Only under the child task", 1)]);
+    let outline = parent.outline();
+    assert_eq!(outline[2].task(), Some(child.id()));
+    assert_eq!(outline[2].bullet().level(), 1);
+    assert_eq!(outline[3].bullet().text(), "Announce it");
+    assert_eq!(
+        child.outline()[0].bullet().text(),
+        "Only under the child task"
+    );
+    // Cached pages retain the same task references and source order.
+    let cached = store.list(date(1), false).unwrap();
+    let cached_parent = cached
+        .iter()
+        .find(|task| task.title == "Ship the release")
+        .unwrap();
+    assert_eq!(cached_parent.outline(), outline);
     assert!(parent.ancestors().is_empty());
     // Neither task carries an ephemeral selector, so the page cache falls back to the graph
     // revision; a rewrite must still invalidate it.
@@ -236,6 +251,10 @@ fn previews_nested_bullets_without_repeating_nested_tasks() {
         .find(|task| task.title == "Ship the release")
         .unwrap();
     assert_eq!(preview(parent).last(), Some(&("One more step", 1u32)));
+    assert_eq!(
+        parent.outline().last().unwrap().bullet().text(),
+        "One more step"
+    );
 }
 
 #[test]
