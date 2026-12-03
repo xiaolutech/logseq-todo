@@ -99,6 +99,12 @@ impl TodoApp {
             }
             ViewAction::EditTask(id, change) => self.queue_edit(id, change.into(), cx),
             ViewAction::FoldBlock(id, block, collapsed) => {
+                let id = self
+                    .tasks
+                    .iter()
+                    .find(|task| task.fold() == &block)
+                    .map(|task| task.id().clone())
+                    .unwrap_or(id);
                 self.queue_edit(id, Change::FoldBlock(block, collapsed), cx);
             }
             ViewAction::ExpandListSubtasks(id, expanded) => {

@@ -3,6 +3,48 @@
 use super::*;
 
 #[gpui::test]
+fn folding_a_completed_subtask_preserves_its_local_completion_history(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Modifiers;
+    use logseq_graph::domain::TaskMarker;
+
+    let (_graph, view, window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - DOING Child\n    SCHEDULED: <2026-12-01 Tue>\n    - Leaf\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let index = app
+                .tasks
+                .iter()
+                .position(|task| task.title == "Child")
+                .unwrap();
+            app.update_graph(Some((index, Change::Status(TaskMarker::Done))), cx);
+        });
+    });
+    window.run_until_parked();
+    let completed_at = window.update(|_, cx| {
+        let app = view.read(cx);
+        let child = app.tasks.iter().find(|task| task.title == "Child").unwrap();
+        assert!(child.logbook_time().is_none());
+        app.activity.time(child).unwrap()
+    });
+    let toggle = window.debug_bounds("toggle-outline").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let child = app.tasks.iter().find(|task| task.title == "Child").unwrap();
+        assert!(child.fold().collapsed());
+        assert_eq!(app.activity.time(child), Some(completed_at));
+    });
+}
+
+#[gpui::test]
 fn blank_outline_branches_keep_their_own_fold_controls(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 
