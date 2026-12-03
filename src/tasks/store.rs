@@ -820,6 +820,26 @@ impl TaskStore {
         Ok(created.name().to_owned())
     }
 
+    /// The id a task carries after an in-place edit, remapping the old one so a retry still
+    /// resolves.
+    ///
+    /// A task without `id::` is named by an ephemeral selector, which the write itself changes, so
+    /// the id read before the edit is stale the moment the edit lands. Matching on the page and the
+    /// block's position finds the same task afterwards — a marker change does not move it.
+    pub fn refresh_reference(&mut self, task: &Task, today: NaiveDate) -> Result<String> {
+        let tasks = self.list(today, false)?;
+        let Some(edited) = tasks.iter().find(|other| {
+            other.page() == task.page() && other.block_position() == task.block_position()
+        }) else {
+            return Ok(task.reference_id());
+        };
+        let id = edited.reference_id();
+        if id != task.reference_id() {
+            self.id_remap.insert(task.reference_id(), id.clone());
+        }
+        Ok(id)
+    }
+
     /// The block on `page` that already carries `op:: op`, if the caller retried a create.
     fn page_block_with_op(&mut self, page: &str, op: &str) -> Result<Option<String>> {
         let blocks = self

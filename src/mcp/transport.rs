@@ -59,11 +59,15 @@ fn start_at(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let token = settings
+    // The secret never reaches the file: what a client is given is a proof bound to this launch,
+    // so a credential captured from a stale endpoint is useless once the app restarts.
+    let secret = settings
         .token()
         .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-    write_endpoint(path, address, &token)?;
-    std::thread::spawn(move || serve(listener, token, queue, LIMITS));
+    let salt = uuid::Uuid::new_v4().to_string();
+    let credential = proof(&secret, &salt);
+    write_endpoint(path, address, &salt, &credential)?;
+    std::thread::spawn(move || serve(listener, credential, queue, LIMITS));
     Ok(Some(address))
 }
 
@@ -85,7 +89,8 @@ fn bind(settings: &Mcp) -> Result<TcpListener> {
 fn write_endpoint(
     path: &std::path::Path,
     address: std::net::SocketAddr,
-    token: &str,
+    salt: &str,
+    credential: &str,
 ) -> Result<()> {
     let mut file = fs::File::create(path)?;
     #[cfg(unix)]
@@ -94,13 +99,38 @@ fn write_endpoint(
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
     writeln!(file, "{}:{}", address.ip(), address.port())?;
-    writeln!(file, "{token}")?;
+    writeln!(file, "{salt}")?;
+    writeln!(file, "{credential}")?;
     Ok(())
+}
+
+/// HMAC-SHA256 of `salt` under `secret`, so a captured credential cannot be turned into the token.
+///
+/// Derived per launch rather than stored: a bridge that finds a stale endpoint file learns a
+/// credential that names a server which is no longer running, and the next launch answers to a
+/// different one even when the configured token never changes.
+fn proof(secret: &str, salt: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+
+    let mut key = [0u8; 64];
+    if secret.len() > 64 {
+        key[..32].copy_from_slice(&Sha256::digest(secret.as_bytes()));
+    } else {
+        key[..secret.len()].copy_from_slice(secret.as_bytes());
+    }
+    let mut inner = Sha256::new();
+    inner.update(key.map(|byte| byte ^ 0x36));
+    inner.update(salt.as_bytes());
+    let inner = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(key.map(|byte| byte ^ 0x5c));
+    outer.update(inner);
+    hex::encode(outer.finalize())
 }
 
 fn serve(
     listener: TcpListener,
-    token: String,
+    credential: String,
     queue: async_channel::Sender<Envelope>,
     limits: Limits,
 ) {
@@ -109,10 +139,10 @@ fn serve(
         let Some(slot) = Slot::take(&active, limits.connections) else {
             continue;
         };
-        let token = token.clone();
+        let credential = credential.clone();
         let queue = queue.clone();
         let _ = std::thread::Builder::new().spawn(move || {
-            serve_one(&stream, &token, queue, limits);
+            serve_one(&stream, &credential, queue, limits);
             drop(slot);
         });
     }
@@ -225,7 +255,8 @@ pub fn bridge() {
         return;
     };
     let mut lines = endpoint.lines();
-    let (Some(address), Some(token)) = (lines.next(), lines.next()) else {
+    let (Some(address), Some(_salt), Some(credential)) = (lines.next(), lines.next(), lines.next())
+    else {
         eprintln!("MCP endpoint is incomplete");
         return;
     };
@@ -240,7 +271,7 @@ pub fn bridge() {
             return;
         }
     });
-    if writeln!(stream, "{token}").is_err() {
+    if writeln!(stream, "{credential}").is_err() {
         return;
     }
     let mut response = String::new();
@@ -403,9 +434,39 @@ mod tests {
         let address = start_at(&file, queue, &settings).unwrap().unwrap();
 
         assert_eq!(address.port(), port);
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            format!("127.0.0.1:{port}\nchosen-token\n")
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], format!("127.0.0.1:{port}"));
+        assert_ne!(
+            lines[2], "chosen-token",
+            "the token itself must not be stored"
+        );
+        assert_eq!(super::proof("chosen-token", lines[1]), lines[2]);
+    }
+
+    #[test]
+    fn a_captured_credential_does_not_survive_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (queue, _incoming) = async_channel::unbounded::<super::Envelope>();
+        let settings = Mcp {
+            enabled: true,
+            port: None,
+            token: Some("chosen-token".to_owned()),
+        };
+
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        start_at(&first, queue.clone(), &settings).unwrap();
+        start_at(&second, queue, &settings).unwrap();
+
+        let credential = |path: &std::path::Path| {
+            let text = std::fs::read_to_string(path).unwrap();
+            text.lines().nth(2).unwrap().to_owned()
+        };
+        assert_ne!(
+            credential(&first),
+            credential(&second),
+            "a credential captured from one launch must not open the next"
         );
     }
 

@@ -147,6 +147,34 @@ fn page_match(task: &Task, input: &str) -> bool {
     normalize(page) == normalize(input) || page_name_key(page) == page_name_key(input)
 }
 
+/// The task as the graph holds it now.
+///
+/// `tasks` is the list the app had loaded when the call arrived, and a file may have changed since:
+/// deciding a status on that snapshot could write over a newer marker, and answering with its
+/// ephemeral id could name a block that no longer exists. Re-listing first keeps both honest.
+fn fresh_task(
+    store: &mut TaskStore,
+    tasks: &[Task],
+    id: &str,
+    today: NaiveDate,
+) -> Result<Task, String> {
+    let resolved = store.resolve_id(id);
+    let known = find_task(tasks, &resolved).map(|(_, task)| task.clone());
+    let fresh = store.list(today, true).unwrap_or_default();
+    fresh
+        .iter()
+        .find(|task| task.reference_id() == resolved)
+        .or_else(|| {
+            known.as_ref().and_then(|known| {
+                fresh.iter().find(|task| {
+                    task.page() == known.page() && task.block_position() == known.block_position()
+                })
+            })
+        })
+        .cloned()
+        .ok_or_else(|| "not_found".to_owned())
+}
+
 fn find_task<'a>(tasks: &'a [Task], id: &str) -> Option<(usize, &'a Task)> {
     tasks
         .iter()
@@ -371,9 +399,9 @@ fn execute_tool(
                 Ok(id) => id,
                 Err(error) => return tool_error("invalid_arguments", error),
             };
-            let resolved = store.resolve_id(&id);
-            let Some((_, task)) = find_task(tasks, &resolved) else {
-                return tool_error("not_found", format!("No task with id {id}"));
+            let task = match fresh_task(store, tasks, &id, today) {
+                Ok(task) => task,
+                Err(code) => return tool_error(&code, format!("No task with id {id}")),
             };
             let current = task.status;
             // The app's own start/pause shortcut is one toggle; the two tools are its directions.
@@ -392,13 +420,18 @@ fn execute_tool(
                     "changed": false,
                 }));
             }
-            match store.edit(task, Change::Status(next)) {
-                Ok(_) => ok(json!({
-                    "id": task.reference_id(),
-                    "status": next.as_str(),
-                    "previous_status": current.as_str(),
-                    "changed": true,
-                })),
+            match store.edit(&task, Change::Status(next)) {
+                Ok(_) => {
+                    let id = store
+                        .refresh_reference(&task, today)
+                        .unwrap_or_else(|_| task.reference_id());
+                    ok(json!({
+                        "id": id,
+                        "status": next.as_str(),
+                        "previous_status": current.as_str(),
+                        "changed": true,
+                    }))
+                }
                 Err(error) => tool_error("write", error),
             }
         }
@@ -478,9 +511,9 @@ fn execute_tool(
                 Ok(id) => id,
                 Err(error) => return tool_error("invalid_arguments", error),
             };
-            let resolved = store.resolve_id(&id);
-            let Some((_, task)) = find_task(tasks, &resolved) else {
-                return tool_error("not_found", format!("No task with id {id}"));
+            let task = match fresh_task(store, tasks, &id, today) {
+                Ok(task) => task,
+                Err(code) => return tool_error(&code, format!("No task with id {id}")),
             };
             // `Change::Complete` is the shortcut's toggle: on DONE it reopens, and on CANCELED it
             // revives. Both would be the opposite of what this tool promises, so neither is written.
@@ -498,13 +531,18 @@ fn execute_tool(
                     format!("{} is canceled, not completable", task.status.as_str()),
                 );
             }
-            match store.edit(task, Change::Complete) {
-                Ok(_) => ok(json!({
-                    "id": task.reference_id(),
-                    "status": TaskMarker::Done.as_str(),
-                    "previous_status": task.status.as_str(),
-                    "changed": true,
-                })),
+            match store.edit(&task, Change::Complete) {
+                Ok(_) => {
+                    let id = store
+                        .refresh_reference(&task, today)
+                        .unwrap_or_else(|_| task.reference_id());
+                    ok(json!({
+                        "id": id,
+                        "status": TaskMarker::Done.as_str(),
+                        "previous_status": task.status.as_str(),
+                        "changed": true,
+                    }))
+                }
                 Err(error) => tool_error("write", error),
             }
         }
@@ -845,6 +883,113 @@ mod tests {
                 .unwrap()
                 .contains("CANCELED Dropped work"),
             "a canceled task must not be revived"
+        );
+    }
+
+    #[test]
+    fn status_tools_answer_with_the_id_the_task_has_after_the_write() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        // No `id::`, so the task is named by an ephemeral selector the write itself replaces.
+        std::fs::write(&file, "- TODO Idless task\n").unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = tasks[0].reference_id();
+
+        let started = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({ "task_id": id }),
+        );
+        assert_eq!(started["isError"], false);
+        assert_eq!(started["structuredContent"]["status"], "DOING");
+        let answer = started["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // The answer must be usable straight away, through the stale snapshot passed in.
+        let paused = call(
+            &mut store,
+            &tasks,
+            today,
+            "pause_task",
+            json!({ "task_id": answer }),
+        );
+        assert_eq!(paused["isError"], false, "{paused}");
+        assert_eq!(paused["structuredContent"]["status"], "TODO");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("TODO Idless task")
+        );
+    }
+
+    #[test]
+    fn a_stale_snapshot_cannot_overwrite_a_newer_status() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        let task = "- TODO Ship MCP\n  id:: 55555555-5555-4555-8555-555555555555\n";
+        std::fs::write(&file, task).unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        // The snapshot the call arrives with still says TODO.
+        let tasks = store.list(today, true).unwrap();
+
+        // Logseq finishes it behind the app's back before the watcher reports the change.
+        std::fs::write(
+            &file,
+            "- DONE Ship MCP\n  id:: 55555555-5555-4555-8555-555555555555\n",
+        )
+        .unwrap();
+
+        let started = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({ "task_id": "id:55555555-5555-4555-8555-555555555555" }),
+        );
+
+        assert_eq!(started["isError"], true, "a done task has no start step");
+        assert_eq!(
+            started["structuredContent"]["error"]["code"],
+            "wrong_status"
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("DONE Ship MCP"),
+            "the newer marker on disk must survive"
         );
     }
 
