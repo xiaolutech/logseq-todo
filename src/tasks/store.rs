@@ -749,13 +749,28 @@ impl TaskStore {
 
     /// Resolve the bullet a note tool addresses, refusing dead ids and tasks.
     ///
-    /// The scan is forced first: a note tool acts on the bullet the caller just read, so a cached
-    /// index would let a stale id address whatever moved into its place.
+    /// Durable and ephemeral references are both accepted. Ephemeral references are deliberately
+    /// short-lived: a missing one means the caller held an observation that no longer names a
+    /// block, so it is reported as stale and the caller must list again.
     fn bullet_target(&mut self, block_id: &str) -> Result<BulletTarget> {
-        // The tools hand out `id:`-prefixed ids; the graph addresses blocks by the bare UUID.
+        let _ = self.graph.reads(Freshness::CheckNow).pages()?;
+        if let Some(raw) = block_id.strip_prefix("ephemeral:") {
+            let id = raw.parse::<EphemeralId>().context(BulletEditError::Stale)?;
+            let selector = BlockSelector::Ephemeral(id);
+            let block = self
+                .graph
+                .block(&selector)?
+                .into_value()
+                .context(BulletEditError::Stale)?;
+            ensure!(!is_indexed_task(block.text()), BulletEditError::IsTask);
+            return Ok(BulletTarget {
+                page: block.page().to_owned(),
+                selector,
+            });
+        }
+        // Durable ids are Logseq's explicit `id::` references.
         let raw = block_id.strip_prefix("id:").unwrap_or(block_id);
         let id = BlockId::parse(raw).context(BulletEditError::NotFound)?;
-        let _ = self.graph.reads(Freshness::CheckNow).pages()?;
         match self.graph.resolve_block_ref(&id)?.into_value() {
             BlockRefResolution::Missing => Err(BulletEditError::NotFound.into()),
             BlockRefResolution::Ambiguous { pages } => {
@@ -815,19 +830,28 @@ impl TaskStore {
         ensure!(is_valid_note_line(text), BulletEditError::InvalidText);
         let target = self.bullet_target(block_id)?;
         let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
+        // An edit keeps the block where it is, so its preorder is the address that survives the
+        // write. A durable selector would survive too; an ephemeral one does not, because replacing
+        // the page's bytes mints new ones for the whole page.
+        let preorder = snapshot.root().preorder();
+        let page = snapshot.page().to_owned();
         self.graph.commit_page(&PageCommit::new(
-            snapshot.page(),
+            page.clone(),
             snapshot.version().clone(),
             vec![PageOperation::EditText {
                 block: path,
                 text: text.to_owned(),
             }],
         ))?;
-        let updated = self
+        let blocks = self
             .graph
             .reads(Freshness::LastScan)
-            .block(&target.selector)?
+            .page_blocks(&page)?
             .into_value()
+            .unwrap_or_default();
+        let updated = blocks
+            .iter()
+            .find(|block| block.preorder() == preorder)
             .context(BulletEditError::Stale)?;
         Ok(bullet_version(updated.text()))
     }
@@ -906,8 +930,13 @@ impl TaskStore {
                 .rev()
                 .find(|block| block.parent_preorder().is_none())
                 .context("The new task is not on its page after the write")?;
-            let ensured = store.graph.ensure_block_id(last.selector())?.into_value();
-            Ok(TaskId::durable(&ensured.id).to_string())
+            // No `id::` is written: the reference is the block's ephemeral spelling at this
+            // revision, which expires rather than aliasing a block that moved.
+            let ephemeral = last
+                .selector()
+                .ephemeral_id()
+                .context("The new block was not minted an identity")?;
+            Ok(format!("ephemeral:{ephemeral}"))
         };
         match finish(self) {
             Ok(id) => Ok(CreateResult {
@@ -990,7 +1019,14 @@ impl TaskStore {
         Ok(id)
     }
 
-    /// Append one child block under a task.
+    /// Append one child block under a task, granting no `id::` to any block.
+    ///
+    /// The task is addressed through the selector its read already carries: a durable selector
+    /// names the block across the write, and an ephemeral one is valid for the same reason any
+    /// position read holds one — the answer of `insert_block` is the selector of the new block at
+    /// the revision this write committed. Neither side of the write gains a property the user did
+    /// not write; the returned id is the block's reference spelling, which expires instead of
+    /// aliasing a shifted block, so a caller that keeps it re-lists before writing again.
     fn insert_under_task(
         &mut self,
         task_id: &str,
@@ -1001,28 +1037,25 @@ impl TaskStore {
         let task = tasks
             .iter()
             .find(|task| task.reference_id() == task_id)
-            .context("Task reference expired; list tasks again")?;
-        let (selector, parent_id) = match task.block.selector().durable_id() {
-            Some(id) => (BlockSelector::Durable(id.clone()), task.id().to_string()),
-            None => {
-                let ensured = self
-                    .graph
-                    .ensure_block_id(task.block.selector())?
-                    .into_value();
-                let parent_id = TaskId::durable(&ensured.id).to_string();
-                self.id_remap.insert(task.reference_id(), parent_id.clone());
-                (ensured.block.selector().clone(), parent_id)
-            }
-        };
+            .ok_or_else(|| anyhow::Error::new(BulletEditError::Stale))?;
+        let parent_id = task.reference_id();
         let inserted = self
             .graph
-            .insert_block(MoveTarget::LastChildOf(selector), text)?
+            .insert_block(MoveTarget::LastChildOf(task.block.selector().clone()), text)?
             .into_value();
-        let ensured = self.graph.ensure_block_id(&inserted)?.into_value();
+        let block = self
+            .graph
+            .reads(Freshness::LastScan)
+            .block(&inserted)?
+            .into_value()
+            .context("The inserted block is not on its page after the write")?;
+        let ephemeral = inserted
+            .ephemeral_id()
+            .context("The inserted block was not minted an identity")?;
         Ok(AppendResult {
-            id: TaskId::durable(&ensured.id).to_string(),
+            id: format!("ephemeral:{ephemeral}"),
             parent_id,
-            version: bullet_version(ensured.block.text()),
+            version: bullet_version(block.text()),
         })
     }
 }

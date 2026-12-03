@@ -90,3 +90,29 @@ The cost is that a retried call is no longer idempotent: a second `append_progre
 note, and a second `create_task` creates a second task. Both are the caller's text under the
 caller's control, and an agent that lost an answer can read the page before writing again. Nothing
 the app does behind the user's back is worth a property the user did not write.
+
+## Amendment (2026-12-03, ephemeral references)
+
+`create_task` and `append_progress` now write no `id::` at all. The block a call creates or extends
+is plain text; nothing in the file marks it as app- or agent-written. This withdraws the `id::` those
+two tools wrote in the amendments above and follows the reasoning of the "no bookkeeping in the
+graph" amendment: a property the user did not write is not the tool's to add.
+
+What the caller gets back instead is an `ephemeral:<uuid>` reference — the projection-scoped
+identity of the revision the write committed, from ADR-0012 in `logseq-graph`. It names that block
+only until the page's bytes change again; after any later write to the page the caller must list
+again and use the fresh reference. `parent_id` is the parent task's reference in the same spelling.
+
+`edit_bullet` and `delete_bullet` accept both spellings: `id:<uuid>` for a block that states a
+durable `id::` (Logseq's own), and `ephemeral:<uuid>` for one that does not. A missing ephemeral
+reference answers `stale`, not `not_found`: the caller held an observation that no longer names a
+block, which is a different failure from naming an id that was never there. `append_progress`
+answers `stale` the same way for a task reference that has expired.
+
+The trade-off is the one this ADR already accepted for provenance. A durable id made a reference
+survive arbitrary later edits; the user's graph is now untouched by the tool surface, and that
+stability is bought with a re-list instead.
+
+`edit_bullet` reads its answer back at the block's preorder on the page rather than through the
+caller's selector, because replacing the page's bytes re-mints every ephemeral id on it. That is why
+a successful edit is not reported as a conflict.

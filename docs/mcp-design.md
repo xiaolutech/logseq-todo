@@ -28,7 +28,8 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
 | Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `edit_bullet`, `delete_bullet`, `start_task`, `pause_task`, `complete_task` only |
-| Provenance | `id::` only. The graph holds the task, not a record of who wrote it: no `source::`, no `op::` |
+| References | `id:<uuid>` for a block that states a durable `id::` (Logseq's own), `ephemeral:<uuid>` for one that does not |
+| Provenance | None. No `source::`, no `op::`, no `id::`: the graph holds the task, not a record of who wrote it |
 
 ### Non-goals
 
@@ -42,10 +43,10 @@ that can start and finish a task but not record one it found missing leaves the 
 
 Editing and deleting one existing bullet is now in scope too, for notes only. An agent that writes
 a progress note with the wrong wording, or a duplicated one, otherwise has no way to take it back,
-and the user is left to clean up in Logseq. The tools address a bullet by the durable id its block
-states, refuse a task bullet, and commit through the same versioned page commit the app's own title
-editor uses. Replacing a task's text, changing dates, moving blocks and arbitrary property writes
-stay out.
+and the user is left to clean up in Logseq. The tools address a bullet by its reference —
+`id:<uuid>` when the block states a durable `id::`, `ephemeral:<uuid>` when it does not — refuse a
+task bullet, and commit through the same versioned page commit the app's own title editor uses.
+Replacing a task's text, changing dates, moving blocks and arbitrary property writes stay out.
 
 Status changes are limited to the app's own transitions: `TODO`↔`DOING` and `LATER`↔`NOW` through
 `presentation::work_status`, plus completion. Any other marker is refused with `wrong_status`
@@ -122,7 +123,7 @@ Output: an array of:
 
 ```json
 {
-  "id": "id:…",
+  "id": "ephemeral:…",
   "title": "…",
   "status": "IN-PROGRESS",
   "priority": "A",
@@ -135,12 +136,16 @@ Output: an array of:
 }
 ```
 
+`id` is the task block's reference: `id:<uuid>` when the block states a durable `id::`,
+`ephemeral:<uuid>` when it does not. An ephemeral reference names the page revision it was read at,
+so it expires on the next write to that page; the caller lists again instead of reusing it.
+
 Membership: `View::Today.includes(task, today) || View::Overdue.includes(task, today)`, using the
 app's clock and its existing view policy (`src/tasks/view.rs`). `View::Today` already includes all
 working statuses regardless of date, so "current" means today's work, overdue work and work in
 progress. Grouping and order come from `src/presentation.rs`, not from a new rule.
 
-The AI calls this first to get stable ids.
+The AI calls this first to learn each task's reference.
 
 ### `list_page_tasks` — read
 
@@ -207,8 +212,9 @@ Output: fields from `list_current_tasks`, plus:
 
 - `ancestors` — parent titles from `Task::ancestors()`;
 - `outline` — the source-ordered child blocks from `Task::outline()`, each with its text, nesting
-  level, its `block_id` and `version` token when the block carries a durable `id::`, and, for
-  nested tasks, its `task_id` and status;
+  level and `version` token, its `block_id` when the block states a durable `id::`, and, for nested
+  tasks, its `task_id` and status. A note the app appended carries no `id::`; it is addressed by
+  the `ephemeral:<uuid>` reference its write answered, until the page's bytes change again;
 - `tags` from `Task::tags()`;
 - when `include_references` is true: `[[page]]` refs and `((uuid))` block refs from the task text
   and its outline bullets via `content_links()`, each block ref resolved with
@@ -231,10 +237,14 @@ Input:
 
 ```json
 {
-  "task_id": "id:…",
+  "task_id": "ephemeral:…",
   "text": "2026-12-03: review copy drafted, waiting on legal"
 }
 ```
+
+`task_id` is a task reference in either spelling: `id:<uuid>` for a task whose block states a
+durable `id::`, `ephemeral:<uuid>` for one that does not. An ephemeral reference names the page
+revision it was read at, so it expires on the next write to that page.
 
 `text` is one line. There is no idempotency key: a repeated call is a repeated note, and the caller
 is expected to read the outline before retrying. A call that still passes the retired `op_id` is
@@ -243,17 +253,19 @@ silently given a duplicate.
 
 Behaviour:
 
-1. Resolve `task_id` against a freshly listed task set. A hash id for an idless block is resolved
-   to its durable id with `Graph::ensure_block_id` before the append.
-2. Append one child with `Graph::insert_block(MoveTarget::LastChildOf(selector), text)`, then set
-   `id::` (`ensure_block_id`) on the new block. Both are version-checked writes inside one queue
-   command, under the app's normal single writer; no upstream `logseq-graph` change is required.
-   Nothing else is written: the block is the caller's text plus Logseq's own identity property.
+1. Resolve `task_id` against a freshly listed task set, matching the reference spelling the read
+   returned. A reference that no longer names a task answers `stale`; the caller lists again.
+2. Append one child with `Graph::insert_block(MoveTarget::LastChildOf(selector), text)`, using the
+   selector the read already carries. No property is written on either block: the parent keeps
+   whatever `id::` it had, and the new block is the caller's text and nothing else. It is one
+   version-checked write inside one queue command, under the app's normal single writer; no
+   upstream `logseq-graph` change is required.
 3. On `WriteError::StaleVersion`, re-list once, re-resolve, and retry once; if it still conflicts,
    return a conflict result with `isError: true`. Never silently drop a write.
-4. Return the new child's id and the parent's current id. Granting an idless parent its `id::`
-   changes its `TaskId` from a hash to a durable id, so the result carries the new `parent_id`;
-   the store also keeps a process-local remap so a retry with the old hash id still resolves.
+4. Return the new child's reference as `ephemeral:<uuid>` — the projection-scoped identity of the
+   revision this write committed (ADR-0012 in `logseq-graph`) — and `parent_id`, the parent's
+   reference in the same spelling. An ephemeral reference names its block only until the page's
+   bytes change again; after any later write the caller lists again rather than reusing it.
 
 The tool never edits the parent's text, status, dates or any other block. `edit_bullet` and
 `delete_bullet` below are the only tools that touch an existing bullet, and both refuse task
@@ -264,19 +276,26 @@ bullets; there is deliberately no `set_status`, `set_property`, `set_title` or `
 Input: `block_id` (required) and `version` (required), plus `text` (required, one line) for
 `edit_bullet`.
 
-`block_id` is the `id:` a bullet states — the id `append_progress`, `get_task_context`, or
-`create_task` returned, or any other durable id. The `id:` prefix is optional. `version` is the
-content token returned alongside the bullet by `get_task_context`, `append_progress`, or a
-previous `edit_bullet`. The id is resolved against a forced scan (`Freshness::CheckNow`), so a
-stale id cannot address whatever moved into its place: a missing id answers `not_found`, an id
-stated on several pages answers `ambiguous`, and a bullet that the graph indexes as a task answers
-`wrong_target` because task text belongs to the task tools.
+`block_id` is the bullet's reference in either spelling: `id:<uuid>` for a bullet that states a
+durable `id::` (Logseq's own), `ephemeral:<uuid>` for one that does not — the reference
+`append_progress`, `get_task_context` or `create_task` returned. `version` is the content token
+returned alongside the bullet by `get_task_context`, `append_progress`, or a previous `edit_bullet`.
+The reference is resolved against a forced scan (`Freshness::CheckNow`), so a stale one cannot
+address whatever moved into its place: a durable id that matches no block answers `not_found`, an
+ephemeral reference that no longer names a block answers `stale`, an id stated on several pages
+answers `ambiguous`, and a bullet that the graph indexes as a task answers `wrong_target` because
+task text belongs to the task tools.
 
 `edit_bullet` replaces the block's editable text only, through `PageCommit` and
-`PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line and
-its children are untouched. The new text must parse as one plain-text block that still is not indexed
-as a task once `id::` is preserved below it; a task marker or a property line in it answers
-`invalid_arguments`.
+`PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line,
+when it has one, and its children are untouched. The new text must parse as one plain-text block
+that still is not indexed as a task once an existing `id::` is preserved below it; a task marker or
+a property line in it answers `invalid_arguments`.
+
+`edit_bullet` reads its answer back at the block's preorder on the page rather than through the
+caller's selector: replacing the page's bytes re-mints every ephemeral id on it, so the selector
+that addressed the block before the write no longer names it. That is why a successful edit is not
+reported as a conflict.
 
 `delete_bullet` commits `PageOperation::UnwrapBlock`: the block goes and its children move up into
 its place, the same shape as Logseq's own delete. Neither tool moves a block, edits a task, or
@@ -300,8 +319,9 @@ last child of that task instead, through the same path `append_progress` uses.
 
 `status` is one of `TODO` (the default), `DOING`, `LATER`, `NOW`, `WAITING` or `WAIT`; `DONE` and
 `CANCELED` are refused, because a task created already finished is almost always a mistake. The new
-block carries `id::` and nothing else; a retried call creates a second task, so the caller reads the
-page before retrying.
+block carries no `id::` and no other property; the answer's `id` is its `ephemeral:<uuid>`
+reference, which expires when the page's bytes change again. A retried call creates a second task,
+so the caller reads the page before retrying.
 
 ### `start_task` / `pause_task` — write (status only)
 
@@ -342,7 +362,7 @@ all `readOnlyHint: true`. `append_progress`:
 are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
 `ambiguous`, `wrong_target`, `no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
 and `structuredContent` as required by 2026-07-28. `create_task` answers `partial` when the block was
-written but its metadata was not, so a caller does not repeat a create that already happened. `server/discover` advertises only
+written but its reference was not read, so a caller does not repeat a create that already happened. `server/discover` advertises only
 `2026-07-28`; no `initialize` compatibility path.
 
 ## 5. Conflict and freshness model
@@ -380,7 +400,7 @@ stale-version retry;
   write is lost.
 - Smoke test: with the GUI running on a fixture graph, `logseq-todo --mcp-stdio` lists tasks,
   reads one context and appends a progress bullet; the bullet appears in the graph file as the
-  caller's text plus `id::`, and with no other property.
+  caller's text and nothing else.
 - `mise exec -- just check` passes (fmt, clippy, tests, build).
 - No changes to `src/ui/` rendering, locale files or `src/ui/tests/` expectations.
 

@@ -98,7 +98,7 @@ fn mcp_writes_dismiss_only_same_page_status_undo(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
-fn mcp_id_assignment_keeps_zoom_disclosure_and_completion_history(cx: &mut gpui::TestAppContext) {
+fn mcp_append_keeps_the_task_identity_and_the_unsaved_draft(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
     use serde_json::json;
 
@@ -134,7 +134,8 @@ fn mcp_id_assignment_keeps_zoom_disclosure_and_completion_history(cx: &mut gpui:
     window.update(|_, cx| {
         let app = view.read(cx);
         let task = &app.tasks[0];
-        assert_ne!(task.id(), &old);
+        // Appending a note grants no `id::`, so the task keeps the identity it was read with.
+        assert_eq!(task.id(), &old);
         assert_eq!(app.selected.as_ref(), Some(task.id()));
         let editor = app.editor.as_ref().unwrap();
         assert_eq!(&editor.task, task.id());

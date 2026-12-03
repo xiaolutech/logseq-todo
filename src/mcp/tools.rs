@@ -421,7 +421,11 @@ fn execute_tool(
                     let code = if error
                         .downcast_ref::<logseq_graph::engine::WriteError>()
                         .is_some()
-                    {
+                        || error
+                            .downcast_ref::<crate::tasks::BulletEditError>()
+                            .is_some_and(|error| {
+                                matches!(error, crate::tasks::BulletEditError::Stale)
+                            }) {
                         "stale"
                     } else {
                         "write"
@@ -744,7 +748,19 @@ mod tests {
             &args,
         ))
         .unwrap();
-        // A second call is a second note: the graph holds no key that would answer for the first.
+        // The first write changes the page revision, so the old ephemeral parent id expires.
+        assert_eq!(again["isError"], true);
+        assert_eq!(again["structuredContent"]["error"]["code"], "stale");
+        let fresh_tasks = store.list(today, true).unwrap();
+        let fresh_id = fresh_tasks[0].reference_id();
+        let again: Value = serde_json::from_str(&execute(
+            &mut store,
+            &fresh_tasks,
+            today,
+            "append_progress",
+            &json!({ "task_id": fresh_id, "text": "halfway there" }),
+        ))
+        .unwrap();
         assert_eq!(again["isError"], false);
         assert_ne!(
             first["structuredContent"]["id"],
@@ -1218,8 +1234,8 @@ mod tests {
             .unwrap()
             .to_owned();
         assert!(
-            id.starts_with("id:"),
-            "a task reference, not a bare block id: {id}"
+            id.starts_with("ephemeral:"),
+            "an ephemeral task reference, not a durable block id: {id}"
         );
 
         let started = call(
@@ -1427,6 +1443,75 @@ mod tests {
             text.contains("22222222-2222-4222-8222-222222222222"),
             "the block keeps its id: {text}"
         );
+    }
+
+    #[test]
+    fn an_appended_note_can_be_edited_through_its_ephemeral_id() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let appended = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({
+                "task_id": "id:11111111-1111-4111-8111-111111111111",
+                "text": "first draft",
+            }),
+        );
+        assert_eq!(appended["isError"], false, "{appended}");
+        let block_id = appended["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let version = appended["structuredContent"]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(block_id.starts_with("ephemeral:"), "{block_id}");
+
+        let edited = call(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            json!({ "block_id": block_id, "version": version, "text": "second draft" }),
+        );
+
+        // The write replaces the page's bytes, so the answer must be read from the new revision
+        // instead of reporting the caller's own edit as a conflict.
+        assert_eq!(edited["isError"], false, "{edited}");
+        assert_ne!(
+            edited["structuredContent"]["version"].as_str(),
+            Some(version.as_str()),
+            "editing advances the version token"
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("second draft"), "{text}");
+        assert!(!text.contains("first draft"), "{text}");
+        assert!(!text.contains("id:: 2222"), "{text}");
     }
 
     #[test]
