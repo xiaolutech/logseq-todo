@@ -26,7 +26,9 @@ pub(super) struct TaskMeta {
 
 impl TaskMeta {
     fn chip(&self, kind: PlanningKind, date: NaiveDate) -> DateChip {
-        let overdue = self.active && date < self.today;
+        // A deadline that is already today is urgent the same way an overdue one is.
+        let overdue = self.active
+            && (date < self.today || (kind == PlanningKind::Deadline && date == self.today));
         let tone = match (kind, overdue) {
             (_, true) => DateTone::Overdue,
             (PlanningKind::Scheduled, false) => DateTone::Planned,
