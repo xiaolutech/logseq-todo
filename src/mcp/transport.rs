@@ -15,6 +15,7 @@ use std::{
 use anyhow::{Context as _, Result};
 
 use super::protocol::{self, Envelope};
+use crate::config::Mcp;
 
 /// Bounds on what a local peer can hold open before and after it proves it knows the token.
 #[derive(Clone, Copy)]
@@ -36,24 +37,64 @@ pub fn endpoint_path() -> Option<PathBuf> {
 }
 
 /// Start the loopback socket. Each connection is relayed into `queue` and waits for one reply.
-pub fn start_server(queue: async_channel::Sender<Envelope>) -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").context("Cannot bind the MCP socket")?;
-    let address = listener.local_addr()?;
+///
+/// A server that is switched off in the settings does not listen, and leaves no endpoint file
+/// behind for a bridge to follow into a closed port.
+pub fn start_server(queue: async_channel::Sender<Envelope>, settings: &Mcp) -> Result<()> {
     let path = endpoint_path().context("No app config directory")?;
+    start_at(&path, queue, settings).map(|_| ())
+}
+
+fn start_at(
+    path: &std::path::Path,
+    queue: async_channel::Sender<Envelope>,
+    settings: &Mcp,
+) -> Result<Option<std::net::SocketAddr>> {
+    if !settings.enabled {
+        let _ = fs::remove_file(path);
+        return Ok(None);
+    }
+    let listener = bind(settings)?;
+    let address = listener.local_addr()?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    let mut file = fs::File::create(&path)?;
+    let token = settings
+        .token()
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+    write_endpoint(path, address, &token)?;
+    std::thread::spawn(move || serve(listener, token, queue, LIMITS));
+    Ok(Some(address))
+}
+
+/// The port the user chose, or a free one.
+///
+/// A chosen port can be taken by something else; a client listening somewhere unexpected is better
+/// than one not listening at all, so a failure falls back rather than closing the server.
+fn bind(settings: &Mcp) -> Result<TcpListener> {
+    let ephemeral = || TcpListener::bind("127.0.0.1:0").context("Cannot bind the MCP socket");
+    match settings.port() {
+        None => ephemeral(),
+        Some(port) => TcpListener::bind(("127.0.0.1", port)).or_else(|error| {
+            eprintln!("MCP port {port} is unavailable ({error}); listening on a free port instead");
+            ephemeral()
+        }),
+    }
+}
+
+fn write_endpoint(
+    path: &std::path::Path,
+    address: std::net::SocketAddr,
+    token: &str,
+) -> Result<()> {
+    let mut file = fs::File::create(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
     writeln!(file, "{}:{}", address.ip(), address.port())?;
     writeln!(file, "{token}")?;
-
-    std::thread::spawn(move || serve(listener, token, queue, LIMITS));
     Ok(())
 }
 
@@ -231,7 +272,7 @@ mod tests {
         time::Duration,
     };
 
-    use super::{Limits, protocol, serve};
+    use super::{Limits, Mcp, protocol, serve, start_at};
 
     const LIMITS: Limits = Limits {
         connections: 1,
@@ -342,6 +383,54 @@ mod tests {
         });
         assert!(closed(&stream));
         assert!(!sent_all.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_chosen_port_and_token_are_the_ones_clients_are_given() {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("mcp-endpoint");
+        let (queue, _incoming) = async_channel::unbounded::<super::Envelope>();
+        let settings = Mcp {
+            enabled: true,
+            port: Some(port),
+            token: Some("chosen-token".to_owned()),
+        };
+
+        let address = start_at(&file, queue, &settings).unwrap().unwrap();
+
+        assert_eq!(address.port(), port);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("127.0.0.1:{port}\nchosen-token\n")
+        );
+    }
+
+    #[test]
+    fn a_switched_off_server_leaves_no_endpoint_to_follow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("mcp-endpoint");
+        std::fs::write(&file, "127.0.0.1:1\nstale\n").unwrap();
+        let (queue, _incoming) = async_channel::unbounded::<super::Envelope>();
+
+        let started = start_at(
+            &file,
+            queue,
+            &Mcp {
+                enabled: false,
+                ..Mcp::default()
+            },
+        )
+        .unwrap();
+
+        assert!(started.is_none());
+        assert!(
+            !file.exists(),
+            "a stale endpoint would point at a dead port"
+        );
     }
 
     #[test]

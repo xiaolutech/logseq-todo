@@ -2,6 +2,7 @@ use gpui::Context;
 
 use super::TodoApp;
 use crate::update::{self, Release};
+use logseq_todo::config::Config;
 
 pub(super) struct Updates {
     pub(super) automatic: bool,
@@ -43,9 +44,9 @@ impl Status {
 }
 
 impl Updates {
-    pub(super) fn load() -> Self {
+    pub(super) fn load(config: &Config) -> Self {
         Self {
-            automatic: update::automatic(),
+            automatic: config.automatic_updates,
             status: Status::Idle,
         }
     }
@@ -59,11 +60,13 @@ impl TodoApp {
     }
 
     pub(super) fn toggle_automatic_updates(&mut self, cx: &mut Context<Self>) {
-        let enabled = !self.updates.automatic;
-        match update::save_automatic(enabled) {
-            Ok(()) => self.updates.automatic = enabled,
-            Err(error) => self.error = Some(self.locale.error("error-save-updates", error)),
-        }
+        self.set_automatic_updates(!self.updates.automatic, cx);
+    }
+
+    pub(super) fn set_automatic_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.updates.automatic = enabled;
+        self.config.automatic_updates = enabled;
+        self.save_config("error-save-updates");
         cx.notify();
     }
 

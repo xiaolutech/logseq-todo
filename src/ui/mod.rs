@@ -2,7 +2,6 @@
 
 mod activity;
 mod appearance;
-mod appearance_preferences;
 mod command;
 mod components;
 mod day;
@@ -11,6 +10,7 @@ mod events;
 mod filter;
 mod motion;
 mod session;
+mod settings_window;
 mod theme;
 mod updates;
 mod view;
@@ -28,13 +28,13 @@ use gpui::{
     Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, PathPromptOptions,
     Window, px,
 };
+use logseq_todo::config::{Config, Density, Theme};
 use logseq_todo::mcp;
 use logseq_todo::presentation::{CalendarMode, Group, work_status};
 use logseq_todo::tasks::{Change, Task, TaskId, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
-use appearance_preferences::AppearancePreferences;
 use command::Command;
 // Bound here rather than in each child, because `ui::appearance::*` reads them as `super::super::*`.
 use editor::Editor;
@@ -69,7 +69,9 @@ pub struct TodoApp {
     selected: Option<TaskId>,
     dark: bool,
     compact: bool,
-    preferences: AppearancePreferences,
+    config: Config,
+    config_file: Option<PathBuf>,
+    _appearance: gpui::Subscription,
     show_shortcuts: bool,
     activity: Activity,
     sync_dates: bool,
@@ -87,11 +89,17 @@ pub struct TodoApp {
 }
 
 impl TodoApp {
-    pub fn new(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_preferences(
+    pub fn new(
+        locale: Locale,
+        config: Config,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_config(
             locale,
             Local::now,
-            AppearancePreferences::for_user(),
+            config,
+            logseq_todo::paths::settings(),
             window,
             cx,
         )
@@ -104,17 +112,18 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with_preferences(locale, clock, AppearancePreferences::default(), window, cx)
+        Self::with_config(locale, clock, Config::default(), None, window, cx)
     }
 
-    fn with_preferences(
+    fn with_config(
         locale: Locale,
         clock: impl Fn() -> DateTime<Local> + 'static,
-        preferences: AppearancePreferences,
+        config: Config,
+        config_file: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let dark = preferences.dark();
+        let dark = config.theme.is_dark(system_dark(window));
         appearance::apply_theme(dark, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -122,10 +131,17 @@ impl TodoApp {
         let today = clock().date_naive();
         let (mcp_queue, mcp_incoming) = async_channel::unbounded::<mcp::Envelope>();
         if !cfg!(test)
-            && let Err(error) = mcp::start_server(mcp_queue)
+            && let Err(error) = mcp::start_server(mcp_queue, &config.mcp)
         {
             eprintln!("MCP server could not start: {error}");
         }
+        let _appearance = {
+            let this = cx.entity().downgrade();
+            window.observe_window_appearance(move |window, cx| {
+                this.update(cx, |app, cx| app.sync_system_theme(window, cx))
+                    .ok();
+            })
+        };
         let _mcp = cx.spawn(async move |this, cx| {
             while let Ok(envelope) = mcp_incoming.recv().await {
                 this.update(cx, |app, cx| {
@@ -140,6 +156,7 @@ impl TodoApp {
                 .ok();
             }
         });
+        let updates = updates::Updates::load(&config);
         Self {
             locale,
             store: None,
@@ -166,8 +183,10 @@ impl TodoApp {
             list: ListState::new(0, ListAlignment::Top, px(240.)),
             selected: None,
             dark,
-            compact: preferences.compact(),
-            preferences,
+            compact: config.density == Density::Compact,
+            config,
+            config_file,
+            _appearance,
             show_shortcuts: false,
             activity: Activity::default(),
             sync_dates: false,
@@ -181,7 +200,7 @@ impl TodoApp {
             external_anchor: None,
             external_draft: None,
             sync_title: false,
-            updates: updates::Updates::load(),
+            updates,
         }
     }
 
@@ -240,29 +259,66 @@ impl TodoApp {
         self.filters.input.update(cx, |input, cx| {
             input.set_placeholder(locale.text("search-tasks"), window, cx);
         });
-        self.error = self
-            .locale
-            .save()
-            .err()
-            .map(|error| self.locale.error("error-save-language", error));
+        self.config.language = Some(locale.code().to_owned());
+        self.save_config("error-save-language");
         cx.notify();
     }
 
     pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dark = !self.dark;
+        self.set_theme(
+            if self.dark { Theme::Light } else { Theme::Dark },
+            window,
+            cx,
+        );
+    }
+
+    /// Set the theme the window paints, following the system when the setting asks for it.
+    pub(super) fn set_theme(&mut self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.theme = theme;
+        self.dark = theme.is_dark(system_dark(window));
         appearance::apply_theme(self.dark, window, cx);
-        if let Err(error) = self.preferences.save_theme(self.dark) {
-            self.error = Some(self.locale.error("error-save-theme", error));
-        }
+        self.save_config("error-save-theme");
         cx.notify();
     }
 
     pub(super) fn toggle_density(&mut self, cx: &mut Context<Self>) {
-        self.compact = !self.compact;
-        if let Err(error) = self.preferences.save_density(self.compact) {
-            self.error = Some(self.locale.error("error-save-density", error));
-        }
+        self.set_density(
+            if self.compact {
+                Density::Comfortable
+            } else {
+                Density::Compact
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
+        self.config.density = density;
+        self.compact = density == Density::Compact;
+        self.save_config("error-save-density");
         cx.notify();
+    }
+
+    /// Keep a failed write visible without undoing the change the user just made.
+    fn save_config(&mut self, error_key: &str) {
+        if let Some(file) = self.config_file.as_deref()
+            && let Err(error) = self.config.save_to(file)
+        {
+            self.error = Some(self.locale.error(error_key, error));
+        }
+    }
+
+    /// Follow the system's light or dark when the settings ask for it.
+    fn sync_system_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.theme != Theme::System {
+            return;
+        }
+        let dark = system_dark(window);
+        if dark != self.dark {
+            self.dark = dark;
+            appearance::apply_theme(dark, window, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn key_down(
@@ -356,6 +412,14 @@ impl TodoApp {
         }
         cx.stop_propagation();
     }
+}
+
+/// Whether the operating system asks this window for dark colours.
+fn system_dark(window: &Window) -> bool {
+    matches!(
+        window.appearance(),
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    )
 }
 
 #[cfg(test)]

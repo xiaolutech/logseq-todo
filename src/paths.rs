@@ -55,6 +55,11 @@ pub fn activity(root: &Path) -> Option<PathBuf> {
     )
 }
 
+/// The file holding every setting the settings window offers.
+pub fn settings() -> Option<PathBuf> {
+    Some(dirs()?.config_dir().join("config.json"))
+}
+
 /// The file holding the chosen language.
 pub fn language() -> Option<PathBuf> {
     Some(dirs()?.config_dir().join("language"))

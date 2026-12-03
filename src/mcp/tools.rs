@@ -5,8 +5,8 @@ use logseq_graph::domain::{PlanningKind, TaskMarker, page_name_key};
 use serde_json::{Value, json};
 
 use crate::{
-    presentation::task_hierarchy,
-    tasks::{Task, TaskStore, View, status_group},
+    presentation::{task_hierarchy, work_status},
+    tasks::{Change, Task, TaskStore, View, status_group},
 };
 
 fn ok(data: Value) -> Value {
@@ -366,6 +366,42 @@ fn execute_tool(
                 }
             }
         }
+        "start_task" | "pause_task" => {
+            let id = match required_string(args, "task_id") {
+                Ok(id) => id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let resolved = store.resolve_id(&id);
+            let Some((_, task)) = find_task(tasks, &resolved) else {
+                return tool_error("not_found", format!("No task with id {id}"));
+            };
+            let current = task.status;
+            // The app's own start/pause shortcut is one toggle; the two tools are its directions.
+            let Some(next) = work_status(current) else {
+                return tool_error(
+                    "wrong_status",
+                    format!("{} has no start or pause step", current.as_str()),
+                );
+            };
+            let starts = name == "start_task";
+            let forward = matches!(next, TaskMarker::Doing | TaskMarker::Now);
+            if starts != forward {
+                return ok(json!({
+                    "id": task.reference_id(),
+                    "status": current.as_str(),
+                    "changed": false,
+                }));
+            }
+            match store.edit(task, Change::Status(next)) {
+                Ok(_) => ok(json!({
+                    "id": task.reference_id(),
+                    "status": next.as_str(),
+                    "previous_status": current.as_str(),
+                    "changed": true,
+                })),
+                Err(error) => tool_error("write", error),
+            }
+        }
         other => tool_error("unknown_tool", format!("Unknown tool: {other}")),
     }
 }
@@ -483,6 +519,67 @@ mod tests {
             std::fs::read_to_string(&file)
                 .unwrap()
                 .contains("source:: agent")
+        );
+    }
+
+    #[test]
+    fn start_and_pause_are_one_toggle_in_two_directions() {
+        fn call(store: &mut TaskStore, today: NaiveDate, name: &str, id: &str) -> Value {
+            let tasks = store.list(today, false).unwrap();
+            let out = execute(store, &tasks, today, name, &json!({ "task_id": id }));
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- TODO Ship MCP\n  id:: 11111111-1111-4111-8111-111111111111\n- DONE Old work\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let id = "id:11111111-1111-4111-8111-111111111111";
+
+        let started = call(&mut store, today, "start_task", id);
+        assert_eq!(started["isError"], false);
+        assert_eq!(started["structuredContent"]["status"], "DOING");
+        assert_eq!(started["structuredContent"]["changed"], true);
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("DOING Ship MCP")
+        );
+
+        let again = call(&mut store, today, "start_task", id);
+        assert_eq!(again["isError"], false);
+        assert_eq!(again["structuredContent"]["changed"], false);
+        assert_eq!(again["structuredContent"]["status"], "DOING");
+
+        let paused = call(&mut store, today, "pause_task", id);
+        assert_eq!(paused["structuredContent"]["status"], "TODO");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("TODO Ship MCP")
+        );
+
+        let missing = call(&mut store, today, "start_task", "ephemeral:none");
+        assert_eq!(missing["isError"], true);
+        assert_eq!(missing["structuredContent"]["error"]["code"], "not_found");
+        let unfinished = store.list(today, true).unwrap();
+        let done_id = unfinished
+            .iter()
+            .find(|task| task.title_text() == "Old work")
+            .map(Task::reference_id)
+            .unwrap();
+        let refused = call(&mut store, today, "start_task", &done_id);
+        assert_eq!(refused["isError"], true);
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"],
+            "wrong_status"
         );
     }
 

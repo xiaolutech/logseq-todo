@@ -164,6 +164,22 @@ fn tool_definitions() -> Value {
                     "op_id": { "type": "string", "description": "Optional idempotency key; without it every call appends a new bullet." }
                 }, "required": ["task_id", "text"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
+            },
+            {
+                "name": "start_task",
+                "description": "Start a task: TODO becomes DOING, LATER becomes NOW. Already started tasks are left as they are.",
+                "inputSchema": { "type": "object", "properties": {
+                    "task_id": { "type": "string" }
+                }, "required": ["task_id"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+            },
+            {
+                "name": "pause_task",
+                "description": "Put a started task back: DOING becomes TODO, NOW becomes LATER. Tasks that are not started are left as they are.",
+                "inputSchema": { "type": "object", "properties": {
+                    "task_id": { "type": "string" }
+                }, "required": ["task_id"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
             }
         ]
     })
@@ -193,7 +209,7 @@ mod tests {
     fn direct_results_carry_the_protocol_result_type() {
         let result = direct_result(RequestKind::ListTools);
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(result["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(result["tools"].as_array().unwrap().len(), 8);
     }
 
     #[test]

@@ -152,3 +152,36 @@ weekday-name = { $weekday ->
     }
 month-long-name = { $month }
 month-short-name = { $month }
+
+# 设置窗口
+settings-open = 设置…
+settings-subtitle = 应用在两次启动之间记住的所有选项。
+settings-appearance = 外观
+settings-theme = 主题
+settings-theme-light = 浅色
+settings-theme-dark = 深色
+settings-theme-system = 跟随系统
+settings-density = 密度
+settings-language = 语言
+settings-updates = 更新
+settings-updates-hint = 启动时检查 GitHub Releases。
+settings-graph = 图谱
+settings-graph-none = 未选择
+settings-graph-choose = 选择…
+settings-graph-clear = 清除
+settings-graph-hint = 启动时优先打开，取代上次打开的图谱。
+settings-mcp = MCP 服务
+settings-mcp-enabled = 启用
+settings-mcp-hint = 只监听本机，通过 --mcp-stdio 桥接访问。
+settings-mcp-port = 端口
+settings-mcp-port-hint = 留空则自动分配空闲端口。下次启动生效。
+settings-mcp-token = Token
+settings-mcp-token-hint = 留空则每次启动随机生成。下次启动生效。
+settings-mcp-current = 当前监听
+mcp-port-placeholder = 任意空闲端口
+mcp-token-placeholder = 每次启动生成
+mcp-not-listening = 未监听
+settings-about = 关于
+settings-on = 开
+settings-off = 关
+error-save-settings = 无法保存设置：{ $detail }
