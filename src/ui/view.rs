@@ -162,7 +162,7 @@ impl TodoApp {
             {
                 continue;
             }
-            let key = task_group(self.view, before.unwrap_or(task), self.today);
+            let key = task_group(self.view, before.unwrap_or(task));
             let page = (key == Group::Page).then(|| task.page());
             let group = positions.entry((key, page)).or_insert_with(|| {
                 groups.push((key, Vec::new()));

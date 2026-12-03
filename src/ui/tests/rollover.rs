@@ -43,7 +43,7 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
     window.update(|_, cx| {
         let app = view.read(cx);
         assert_eq!(app.today, after.date_naive());
-        assert_eq!(counts().map(|kind| app.view_count(kind)), [3, 1, 2, 0]);
+        assert_eq!(counts().map(|kind| app.view_count(kind)), [1, 1, 2, 0]);
         let due = app
             .tasks
             .iter()

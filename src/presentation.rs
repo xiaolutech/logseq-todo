@@ -113,7 +113,6 @@ pub const STATUS_ORDER: [TaskMarker; 8] = [
 pub enum Group {
     Working,
     Today,
-    Overdue,
     Date(NaiveDate),
     Month(NaiveDate),
     Page,
@@ -121,10 +120,9 @@ pub enum Group {
 }
 
 /// The group `task` is shown in while `view` is selected.
-pub fn task_group(view: View, task: &Task, today: NaiveDate) -> Group {
+pub fn task_group(view: View, task: &Task) -> Group {
     match view {
         View::Today if task.is_working() => Group::Working,
-        View::Today if View::Overdue.matches_date(task, today) => Group::Overdue,
         View::Today => Group::Today,
         View::Upcoming => task.effective_date().map_or(Group::Page, Group::Date),
         View::Someday => task
@@ -322,12 +320,12 @@ mod tests {
     }
 
     #[test]
-    fn today_groups_put_working_first_and_overdue_last() {
+    fn today_groups_put_working_tasks_before_the_days_tasks() {
         let (_graph, tasks) = load(include_str!("../fixtures/demo/pages/Studio.md"));
         let mut grouped = tasks
             .into_iter()
             .filter(|task| View::Today.includes(task, today()))
-            .map(|task| (task_group(View::Today, &task, today()), task.title))
+            .map(|task| (task_group(View::Today, &task), task.title))
             .collect::<Vec<_>>();
         grouped.sort_by_key(|(group, _)| *group);
         assert_eq!(
@@ -339,7 +337,6 @@ mod tests {
                 (Group::Working, "Review the onboarding copy"),
                 (Group::Today, "Send the homepage mockups"),
                 (Group::Today, "Water the studio plants"),
-                (Group::Overdue, "Book a room for the design review"),
             ]
         );
     }
@@ -371,14 +368,14 @@ mod tests {
         };
 
         assert_eq!(views("undated page task"), [View::Anytime]);
-        assert_eq!(views("yesterday"), [View::Today, View::Overdue]);
+        assert_eq!(views("yesterday"), [View::Overdue]);
         assert_eq!(views("today"), [View::Today]);
         assert_eq!(views("upcoming"), [View::Upcoming]);
         assert_eq!(views("working ahead"), [View::Today, View::Upcoming]);
         assert_eq!(views("someday"), [View::Someday]);
         assert_eq!(views("rescheduled"), [View::Upcoming]);
         // A deadline no longer overrides the journal day: the task belongs to where it was written.
-        assert_eq!(views("deadline only"), [View::Today, View::Overdue]);
+        assert_eq!(views("deadline only"), [View::Overdue]);
         assert!(views("finished").is_empty());
 
         let todays_task = task(&tasks, "today");
@@ -389,15 +386,13 @@ mod tests {
             Some(day(2026, 11, 30))
         );
         for (view, title, group) in [
-            (View::Today, "yesterday", Group::Overdue),
             (View::Today, "today", Group::Today),
-            (View::Today, "deadline only", Group::Overdue),
             (View::Today, "working ahead", Group::Working),
             (View::Upcoming, "upcoming", Group::Date(day(2026, 12, 3))),
             (View::Upcoming, "rescheduled", Group::Date(day(2026, 12, 5))),
             (View::Someday, "someday", Group::Month(day(2026, 12, 1))),
         ] {
-            assert_eq!(task_group(view, task(&tasks, title), today()), group);
+            assert_eq!(task_group(view, task(&tasks, title)), group);
         }
     }
 
@@ -613,12 +608,7 @@ mod tests {
         let mut grouped = tasks
             .iter()
             .filter(|task| View::Upcoming.includes(task, today()))
-            .map(|task| {
-                (
-                    task_group(View::Upcoming, task, today()),
-                    task.title.as_str(),
-                )
-            })
+            .map(|task| (task_group(View::Upcoming, task), task.title.as_str()))
             .collect::<Vec<_>>();
         grouped.sort();
         assert_eq!(
@@ -642,12 +632,7 @@ mod tests {
         let mut grouped = tasks
             .iter()
             .filter(|task| View::Someday.includes(task, today()))
-            .map(|task| {
-                (
-                    task_group(View::Someday, task, today()),
-                    task.title.as_str(),
-                )
-            })
+            .map(|task| (task_group(View::Someday, task), task.title.as_str()))
             .collect::<Vec<_>>();
         grouped.sort();
         assert_eq!(
@@ -663,18 +648,18 @@ mod tests {
     fn task_group_falls_back_to_the_page_without_a_planning_date() {
         let (_graph, tasks) = load("- TODO undated\n");
         let undated = &tasks[0];
-        assert_eq!(task_group(View::Upcoming, undated, today()), Group::Page);
-        assert_eq!(task_group(View::Someday, undated, today()), Group::Page);
-        assert_eq!(task_group(View::Overdue, undated, today()), Group::Page);
-        assert_eq!(task_group(View::Anytime, undated, today()), Group::Page);
+        assert_eq!(task_group(View::Upcoming, undated), Group::Page);
+        assert_eq!(task_group(View::Someday, undated), Group::Page);
+        assert_eq!(task_group(View::Overdue, undated), Group::Page);
+        assert_eq!(task_group(View::Anytime, undated), Group::Page);
         assert_eq!(
-            task_group(View::Status(TaskMarker::Todo), undated, today()),
+            task_group(View::Status(TaskMarker::Todo), undated),
             Group::Page
         );
     }
 
     #[test]
-    fn today_puts_working_tasks_before_dated_ones_and_overdue_last() {
+    fn today_puts_working_tasks_before_the_days_tasks_and_drops_overdue() {
         let (_graph, tasks) = load(concat!(
             "- TODO dated today\n",
             "  SCHEDULED: <2026-12-01 Tue>\n",
@@ -683,19 +668,16 @@ mod tests {
             "  DEADLINE: <2026-11-30 Mon>\n",
         ));
         assert_eq!(
-            task_group(View::Today, task(&tasks, "working"), today()),
+            task_group(View::Today, task(&tasks, "working")),
             Group::Working
         );
         assert_eq!(
-            task_group(View::Today, task(&tasks, "dated today"), today()),
+            task_group(View::Today, task(&tasks, "dated today")),
             Group::Today
         );
-        assert_eq!(
-            task_group(View::Today, task(&tasks, "overdue"), today()),
-            Group::Overdue
-        );
+        // Overdue work belongs to the Overdue view, so Today does not list it at all.
+        assert!(!View::Today.includes(task(&tasks, "overdue"), today()));
         assert!(Group::Working < Group::Today);
-        assert!(Group::Today < Group::Overdue);
     }
 
     #[test]
