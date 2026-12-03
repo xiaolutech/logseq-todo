@@ -56,9 +56,11 @@ GUI process: MCP server ──Command::Mcp──▶ one command queue ──▶ 
                                                     └── file watcher / Logseq / git / iCloud
 ```
 
-- The GUI client opens a loopback TCP socket at startup, on an ephemeral port. A per-install
-  random token and the address are written to `mcp-endpoint` in the app's config dir with `0600`
-  permissions; the bridge reads it and sends the token before any request. Only local processes
+- The GUI client opens a loopback TCP socket at startup, on an ephemeral port. The address, a
+  per-launch salt and an HMAC-SHA256 proof of the token under that salt are written to
+  `mcp-endpoint` in the app's config dir with `0600` permissions; the bridge sends the proof
+  before any request. The token itself never reaches that file, so a credential captured from a
+  stale endpoint names a launch that has ended and cannot open the next one. Only local processes
   can connect, and only ones that can read the user's config.
 - `logseq-todo --mcp-stdio` is the bridge: no GPUI window, no graph logic. It reads one JSON-RPC
   message per stdin line, forwards it over the socket, and writes each response as one stdout
