@@ -123,3 +123,26 @@ stability is bought with a re-list instead.
 `edit_bullet` reads its answer back at the block's preorder on the page rather than through the
 caller's selector, because replacing the page's bytes re-mints every ephemeral id on it. That is why
 a successful edit is not reported as a conflict.
+
+## Amendment (2026-12-03, a reference names its block)
+
+The paragraph above that made an ephemeral reference expire on any write to its page no longer
+describes the library. `logseq-graph` now decides identity per block, inside one pair of sibling
+lists and inside subtrees that read identically and uniquely (ADR-0019 there), so a reference expires
+when *its own block* changes, is deleted, or falls into an edit the page cannot resolve — not because
+a neighbour was written.
+
+For this tool surface that removes the re-list between writes: `append_progress` can be called twice
+on one task reference, and a note it just appended stays addressable for the next call, without
+listing the page again. `stale` keeps its meaning and gets wider use: it is now also the answer when
+the graph refuses a write because the page moved on underneath the caller (a stale page, not a stale
+block), so a caller that sees `stale` still lists again — the code says "your view is out of date",
+not "your id was wrong".
+
+An ephemeral reference is a handle on a block, not on its subtree. A task whose own text is unchanged
+keeps its id even when its children change, so a caller that acts on a whole subtree must read that
+subtree again rather than trust the id alone.
+
+`edit_bullet` still reads its answer back by preorder, for a different reason than before: the write
+changes the block's own text, and a block whose own text changed is a different block under the new
+rule, so its ephemeral id is replaced and the new one is what the caller gets back.

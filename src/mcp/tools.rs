@@ -59,6 +59,18 @@ fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// Whether the failure is the graph refusing a write whose page moved on.
+///
+/// The refusal can sit anywhere in the error chain: a writer that adds context keeps the cause, and
+/// a caller acts on the reason, not on which layer wrapped it.
+fn is_stale_write(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<logseq_graph::engine::WriteError>()
+            .is_some()
+    })
+}
+
 /// The code a bullet write failure answers with, so the caller can act on it.
 fn bullet_error_code(error: &anyhow::Error) -> &'static str {
     match error.downcast_ref::<BulletEditError>() {
@@ -67,13 +79,13 @@ fn bullet_error_code(error: &anyhow::Error) -> &'static str {
         Some(BulletEditError::IsTask) => "wrong_target",
         Some(BulletEditError::InvalidText) => "invalid_arguments",
         Some(BulletEditError::Stale) => "stale",
-        None if error
-            .downcast_ref::<logseq_graph::engine::WriteError>()
-            .is_some() =>
-        {
-            "stale"
-        }
-        None => "write",
+        None => match error.downcast_ref::<crate::tasks::TaskEditError>() {
+            Some(crate::tasks::TaskEditError::Stale) => "stale",
+            Some(crate::tasks::TaskEditError::InvalidTitle) => "invalid_arguments",
+            Some(crate::tasks::TaskEditError::Metadata) => "wrong_target",
+            None if is_stale_write(error) => "stale",
+            None => "write",
+        },
     }
 }
 
@@ -417,21 +429,7 @@ fn execute_tool(
                     "parent_id": append.parent_id,
                     "task_id": id,
                 })),
-                Err(error) => {
-                    let code = if error
-                        .downcast_ref::<logseq_graph::engine::WriteError>()
-                        .is_some()
-                        || error
-                            .downcast_ref::<crate::tasks::BulletEditError>()
-                            .is_some_and(|error| {
-                                matches!(error, crate::tasks::BulletEditError::Stale)
-                            }) {
-                        "stale"
-                    } else {
-                        "write"
-                    };
-                    tool_error(code, error)
-                }
+                Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
         "edit_bullet" => {
@@ -511,7 +509,7 @@ fn execute_tool(
                         "changed": true,
                     }))
                 }
-                Err(error) => tool_error("write", error),
+                Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
         "create_task" => {
@@ -588,7 +586,7 @@ fn execute_tool(
                     let code = if error.downcast_ref::<PartialCreate>().is_some() {
                         "partial"
                     } else {
-                        "write"
+                        bullet_error_code(&error)
                     };
                     tool_error(code, error)
                 }
@@ -637,7 +635,7 @@ fn execute_tool(
                         "recurring": status != TaskMarker::Done,
                     }))
                 }
-                Err(error) => tool_error("write", error),
+                Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
         other => tool_error("unknown_tool", format!("Unknown tool: {other}")),
@@ -748,24 +746,28 @@ mod tests {
             &args,
         ))
         .unwrap();
-        // The first write changes the page revision, so the old ephemeral parent id expires.
-        assert_eq!(again["isError"], true);
-        assert_eq!(again["structuredContent"]["error"]["code"], "stale");
-        let fresh_tasks = store.list(today, true).unwrap();
-        let fresh_id = fresh_tasks[0].reference_id();
-        let again: Value = serde_json::from_str(&execute(
-            &mut store,
-            &fresh_tasks,
-            today,
-            "append_progress",
-            &json!({ "task_id": fresh_id, "text": "halfway there" }),
-        ))
-        .unwrap();
+        // The write leaves the parent's own text and its place among its siblings alone, so the
+        // reference the caller already holds still names it: an agent can keep writing without
+        // listing the page again (logseq-graph ADR-0019).
         assert_eq!(again["isError"], false);
         assert_ne!(
             first["structuredContent"]["id"],
             again["structuredContent"]["id"]
         );
+
+        // A reference whose block is gone names nothing: the block that now stands in its place is
+        // a different block, whatever it reads.
+        std::fs::write(&file, "- TODO another task entirely\n").unwrap();
+        let gone: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &args,
+        ))
+        .unwrap();
+        assert_eq!(gone["isError"], true);
+        assert_eq!(gone["structuredContent"]["error"]["code"], "stale");
         let written = std::fs::read_to_string(&file).unwrap();
         assert!(!written.contains("source::"), "{written}");
         assert!(!written.contains("op::"), "{written}");

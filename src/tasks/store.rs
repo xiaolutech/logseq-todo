@@ -72,10 +72,8 @@ pub struct TaskStore {
 /// One page's ancestors and nested bullets, kept between listings.
 ///
 /// The key is folded by [`page_name_key`], and every entry is only reused while the page still
-/// answers the same identity marker, so a rewrite that moves a block is never mistaken for a cache
-/// hit.
+/// answers the same revision, so a rewrite of any of its blocks is never mistaken for a cache hit.
 struct PageCache {
-    revision_marker: Option<EphemeralId>,
     revision: u64,
     titles: HashMap<u32, Arc<[String]>>,
     children: HashMap<u32, Arc<[ChildBullet]>>,
@@ -84,18 +82,8 @@ struct PageCache {
 }
 
 impl PageCache {
-    fn matches(
-        &self,
-        marker: Option<&EphemeralId>,
-        revision: u64,
-        tasks: &[Task],
-        indices: &[usize],
-    ) -> bool {
-        let same_page = match (self.revision_marker.as_ref(), marker) {
-            (Some(cached), Some(current)) => cached == current,
-            (None, None) => self.revision == revision,
-            _ => false,
-        };
+    fn matches(&self, revision: u64, tasks: &[Task], indices: &[usize]) -> bool {
+        let same_page = self.revision == revision;
         same_page
             && indices.iter().all(|&index| {
                 let preorder = tasks[index].block.preorder();
@@ -234,8 +222,15 @@ impl TaskStore {
         let mut reads = self.graph.reads(Freshness::LastScan);
         let pages = reads.pages()?;
         let revision = pages.meta().revision();
+        // The page's own revision is the cache's freshness token. A block's id cannot be one: an
+        // edit to a neighbour leaves an unchanged block's id alone (logseq-graph ADR-0012), while
+        // the ancestors and children a cached entry answers for it may have changed.
+        let pages = pages.into_value();
+        let revisions: HashMap<_, _> = pages
+            .iter()
+            .map(|page| (page.name().to_owned(), page.revision()))
+            .collect();
         let journals: HashMap<_, _> = pages
-            .into_value()
             .into_iter()
             .filter_map(|page| Some((page.name().to_owned(), page.journal_date()?)))
             .collect();
@@ -256,15 +251,9 @@ impl TaskStore {
             .retain(|page, _| tasks_by_page.contains_key(page));
         let mut misses = Vec::new();
         for (key, (page, indices)) in tasks_by_page {
-            // Logseq Graph replaces a page's ephemeral selectors when its source bytes change,
-            // including parent-only rewrites. Durable IDs alone cannot validate this cache, so a
-            // page with no ephemeral block falls back to the graph revision it was read at.
-            let revision_marker = indices
-                .iter()
-                .find_map(|&index| tasks[index].block.selector().ephemeral_id())
-                .cloned();
+            let page_revision = revisions.get(&page).copied().unwrap_or(revision);
             if let Some(cached) = self.pages.get(&key)
-                && cached.matches(revision_marker.as_ref(), revision, &tasks, &indices)
+                && cached.matches(page_revision, &tasks, &indices)
             {
                 for index in indices {
                     let task = &mut tasks[index];
@@ -277,9 +266,9 @@ impl TaskStore {
                 continue;
             }
             self.pages.remove(&key);
-            misses.push((key, page, indices, revision_marker));
+            misses.push((key, page, indices, page_revision));
         }
-        for (key, page, indices, revision_marker) in misses {
+        for (key, page, indices, page_revision) in misses {
             let positions: HashSet<_> = indices
                 .iter()
                 .map(|&index| tasks[index].block.preorder())
@@ -386,8 +375,7 @@ impl TaskStore {
             self.pages.insert(
                 key,
                 PageCache {
-                    revision_marker,
-                    revision,
+                    revision: page_revision,
                     titles,
                     children,
                     outlines,

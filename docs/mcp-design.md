@@ -137,8 +137,10 @@ Output: an array of:
 ```
 
 `id` is the task block's reference: `id:<uuid>` when the block states a durable `id::`,
-`ephemeral:<uuid>` when it does not. An ephemeral reference names the page revision it was read at,
-so it expires on the next write to that page; the caller lists again instead of reusing it.
+`ephemeral:<uuid>` when it does not. An ephemeral reference names its block, not the page it was read
+from: writing to other blocks, reading again and restarting leave it valid, and it expires only when
+that block's own text changes, the block is deleted, or an edit makes the page's alignment ambiguous
+(logseq-graph ADR-0019). A caller that gets `stale` lists again rather than reusing the reference.
 
 Membership: `View::Today.includes(task, today) || View::Overdue.includes(task, today)`, using the
 app's clock and its existing view policy (`src/tasks/view.rs`). `View::Today` already includes all
@@ -214,8 +216,9 @@ Output: fields from `list_current_tasks`, plus:
 - `outline` — the source-ordered child blocks from `Task::outline()`, each with its text, nesting
   level and `version` token, its `block_id` when the block states a durable `id::`, and, for nested
   tasks, its `task_id` and status. A note the app appended carries no `id::`; it is addressed by
-  the `ephemeral:<uuid>` reference its write answered, which holds until that page's bytes change —
-  reads, restarts and writes to other pages leave it valid;
+  the `ephemeral:<uuid>` reference its write answered, which holds across reads, restarts and writes
+  to other blocks, and expires when that block itself changes or the page's alignment becomes
+  ambiguous;
 - `tags` from `Task::tags()`;
 - when `include_references` is true: `[[page]]` refs and `((uuid))` block refs from the task text
   and its outline bullets via `content_links()`, each block ref resolved with
@@ -244,8 +247,9 @@ Input:
 ```
 
 `task_id` is a task reference in either spelling: `id:<uuid>` for a task whose block states a
-durable `id::`, `ephemeral:<uuid>` for one that does not. An ephemeral reference names the page
-revision it was read at, so it expires on the next write to that page.
+durable `id::`, `ephemeral:<uuid>` for one that does not. An ephemeral reference names its block:
+a write to a neighbouring block leaves it valid, and it expires when that block itself changes or is
+deleted.
 
 `text` is one line. There is no idempotency key: a repeated call is a repeated note, and the caller
 is expected to read the outline before retrying. A call that still passes the retired `op_id` is
@@ -265,8 +269,9 @@ Behaviour:
    return a conflict result with `isError: true`. Never silently drop a write.
 4. Return the new child's reference as `ephemeral:<uuid>` — the projection-scoped identity of the
    revision this write committed (ADR-0012 in `logseq-graph`) — and `parent_id`, the parent's
-   reference in the same spelling. An ephemeral reference names its block only until the page's
-   bytes change again; after any later write the caller lists again rather than reusing it.
+   reference in the same spelling. An ephemeral reference names its block until that block is edited
+   or deleted, or an ambiguous edit expires it; a note the caller appended stays addressable while
+   the caller keeps working, without listing the page again.
 
 The tool never edits the parent's text, status, dates or any other block. `edit_bullet` and
 `delete_bullet` below are the only tools that touch an existing bullet, and both refuse task
