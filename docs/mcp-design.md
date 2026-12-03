@@ -214,7 +214,8 @@ Output: fields from `list_current_tasks`, plus:
 - `outline` — the source-ordered child blocks from `Task::outline()`, each with its text, nesting
   level and `version` token, its `block_id` when the block states a durable `id::`, and, for nested
   tasks, its `task_id` and status. A note the app appended carries no `id::`; it is addressed by
-  the `ephemeral:<uuid>` reference its write answered, until the page's bytes change again;
+  the `ephemeral:<uuid>` reference its write answered, which holds until that page's bytes change —
+  reads, restarts and writes to other pages leave it valid;
 - `tags` from `Task::tags()`;
 - when `include_references` is true: `[[page]]` refs and `((uuid))` block refs from the task text
   and its outline bullets via `content_links()`, each block ref resolved with

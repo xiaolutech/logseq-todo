@@ -100,8 +100,15 @@ graph" amendment: a property the user did not write is not the tool's to add.
 
 What the caller gets back instead is an `ephemeral:<uuid>` reference — the projection-scoped
 identity of the revision the write committed, from ADR-0012 in `logseq-graph`. It names that block
-only until the page's bytes change again; after any later write to the page the caller must list
-again and use the fresh reference. `parent_id` is the parent task's reference in the same spelling.
+only until that page's bytes change again; after any later write to the same page the caller must
+list again and use the fresh reference. `parent_id` is the parent task's reference in the same
+spelling.
+
+The expiry is per page, and it is not per read: the projection reuses the ids a page's rows already
+hold while that page's content fingerprint is unchanged, so an id survives any number of reads, a
+restart, and a write to a different page. What expires it is a write to its own page, because
+replacing those bytes re-mints every ephemeral id on it — the library's granularity, not this
+tool's choice.
 
 `edit_bullet` and `delete_bullet` accept both spellings: `id:<uuid>` for a block that states a
 durable `id::` (Logseq's own), and `ephemeral:<uuid>` for one that does not. A missing ephemeral
