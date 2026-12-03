@@ -67,6 +67,9 @@ impl TodoApp {
         if view == View::Calendar && self.view != view {
             self.calendar_anchor = self.today;
         }
+        if self.view != view {
+            self.list_expansion.clear();
+        }
         self.view = view;
         self.calendar_popup = None;
         self.motion = None;

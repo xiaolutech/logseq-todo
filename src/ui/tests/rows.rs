@@ -7,6 +7,29 @@ use gpui::IntoElement as _;
 use super::*;
 
 #[gpui::test]
+fn switching_lists_resets_local_note_disclosure(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    use logseq_graph::domain::TaskMarker;
+
+    let source = "- DOING Parent\n  - Note\n    - Nested note\n";
+    let (graph, view, window) = open_rooted_graph(cx, source);
+    assert!(window.debug_bounds("task-children").is_some());
+    let toggle = window.debug_bounds("toggle-subtasks").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-children").is_none());
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Doing), window, cx)
+        });
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-children").is_some());
+    window.update(|_, cx| assert!(view.read(cx).list_expansion.is_empty()));
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+}
+
+#[gpui::test]
 fn returning_from_a_hidden_subtask_keeps_the_list_selection(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
     use logseq_graph::domain::TaskMarker;
