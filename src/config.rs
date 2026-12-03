@@ -46,6 +46,12 @@ pub enum Density {
     Compact,
 }
 
+/// The port the server listens on when the settings name none.
+///
+/// A fixed default is what lets a client be configured once; a taken port falls back to a free one
+/// rather than leaving the app without a server.
+pub const DEFAULT_PORT: u16 = 41234;
+
 /// The embedded MCP server's settings.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -69,9 +75,14 @@ impl Default for Mcp {
 }
 
 impl Mcp {
-    /// The configured port, treating `0` as "let the system choose".
+    /// The port to listen on: the configured one, `0` for whatever the system gives us, or the
+    /// default when nothing was chosen.
     pub fn port(&self) -> Option<u16> {
-        self.port.filter(|port| *port != 0)
+        match self.port {
+            Some(0) => None,
+            Some(port) => Some(port),
+            None => Some(DEFAULT_PORT),
+        }
     }
 
     /// The configured token, treating blank as "mint one".
@@ -123,14 +134,29 @@ impl Config {
             // A file written before the token could be set is world-readable; the next save fixes
             // it, and so does opening the app.
             restrict(&file);
-            return Self::load_from(&file);
+            let mut config = Self::load_from(&file);
+            if config.mint_token() {
+                let _ = config.save_to(&file);
+            }
+            return config;
         }
         let legacy = Legacy::for_user();
-        let config = Self::from_legacy(&legacy);
+        let mut config = Self::from_legacy(&legacy);
+        config.mint_token();
         if config.save_to(&file).is_ok() {
             legacy.remove();
         }
         config
+    }
+
+    /// Mint the token once, on first run, so the endpoint a client is configured with does not
+    /// change at the next launch. Returns whether one was minted.
+    pub fn mint_token(&mut self) -> bool {
+        if self.mcp.token.is_some() {
+            return false;
+        }
+        self.mcp.token = Some(uuid::Uuid::new_v4().to_string());
+        true
     }
 
     /// A missing or unreadable file is the defaults, never a failure: the app still opens.
@@ -374,6 +400,35 @@ mod tests {
         assert_eq!(config.theme, Theme::Dark);
         assert!(config.automatic_updates, "update checks stay on");
         assert_eq!(config.mcp, Mcp::default());
+    }
+
+    #[test]
+    fn a_server_without_a_port_listens_on_the_default_one() {
+        let unset = Mcp::default();
+        assert_eq!(unset.port(), Some(DEFAULT_PORT));
+
+        let chosen = Mcp {
+            port: Some(41999),
+            ..Mcp::default()
+        };
+        assert_eq!(chosen.port(), Some(41999));
+
+        let any = Mcp {
+            port: Some(0),
+            ..Mcp::default()
+        };
+        assert_eq!(any.port(), None, "zero asks the system for a free port");
+    }
+
+    #[test]
+    fn a_token_is_minted_once_and_then_kept() {
+        let mut config = Config::default();
+        assert!(config.mint_token());
+        let minted = config.mcp.token.clone().unwrap();
+        assert!(!minted.is_empty());
+
+        assert!(!config.mint_token(), "an existing token is not replaced");
+        assert_eq!(config.mcp.token.as_deref(), Some(minted.as_str()));
     }
 
     #[test]
