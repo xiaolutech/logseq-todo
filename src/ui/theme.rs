@@ -33,19 +33,19 @@ impl Palette {
     pub(in crate::ui) fn new(dark: bool) -> Self {
         if dark {
             Self {
-                canvas: 0x17202d,
-                rail: 0x121a26,
-                panel: 0x1d2939,
-                line: 0x2d3b4d,
-                ink: 0xe5ecf6,
-                muted: 0xa5b4c8,
-                faint: 0x93a4bb,
-                hover: 0x1f2c3e,
-                selected: 0x243956,
-                rail_ink: 0xbdcbe0,
-                rail_line: 0x253246,
-                rail_selected: 0x263c5c,
-                rail_selected_ink: 0xc8ddff,
+                canvas: 0x1c1c1e,
+                rail: 0x252529,
+                panel: 0x2c2c2e,
+                line: 0x3a3a3e,
+                ink: 0xf2f2f7,
+                muted: 0xaeaeb2,
+                faint: 0x98989e,
+                hover: 0x29292c,
+                selected: 0x203655,
+                rail_ink: 0xe5e5ea,
+                rail_line: 0x3a3a3e,
+                rail_selected: 0x0a64e6,
+                rail_selected_ink: 0xffffff,
                 blue: 0x8db6ff,
                 blue_tint: 0x263c5c,
                 blue_ink: 0xc8ddff,
@@ -61,29 +61,29 @@ impl Palette {
         } else {
             Self {
                 canvas: 0xffffff,
-                rail: 0xf2f5fa,
-                panel: 0xf7f9fc,
-                line: 0xe2e8f0,
-                ink: 0x202c40,
-                muted: 0x65758b,
-                faint: 0x6b7b90,
-                hover: 0xf4f7fc,
-                selected: 0xeaf1ff,
-                rail_ink: 0x475973,
-                rail_line: 0xe2e8f0,
-                rail_selected: 0xe1eaff,
-                rail_selected_ink: 0x2855b0,
-                blue: 0x3568d4,
-                blue_tint: 0xeaf1ff,
-                blue_ink: 0x2855b0,
+                rail: 0xf0f1f6,
+                panel: 0xf5f5f7,
+                line: 0xe5e5ea,
+                ink: 0x1d1d1f,
+                muted: 0x6e6e73,
+                faint: 0x8e8e93,
+                hover: 0xf6f6f7,
+                selected: 0xe7effc,
+                rail_ink: 0x1d1d1f,
+                rail_line: 0xd8d8de,
+                rail_selected: 0x0a64e6,
+                rail_selected_ink: 0xffffff,
+                blue: 0x0a64e6,
+                blue_tint: 0xe7effc,
+                blue_ink: 0x0a64e6,
                 button_ink: 0xffffff,
-                red: 0xc34148,
-                priority_a: 0xc34148,
-                priority_c: 0x3568d4,
-                link: 0x3568d4,
-                green: 0x258477,
-                amber: 0xb87512,
-                warning_ink: 0x975b09,
+                red: 0xc9302c,
+                priority_a: 0xc9302c,
+                priority_c: 0x0a64e6,
+                link: 0x0a64e6,
+                green: 0x2e8b57,
+                amber: 0xb8530a,
+                warning_ink: 0xb8530a,
             }
         }
     }
@@ -102,18 +102,6 @@ impl Palette {
             TaskMarker::Done => self.green,
             TaskMarker::Wait | TaskMarker::Waiting => self.amber,
             _ => self.faint,
-        }
-    }
-
-    pub(in crate::ui) fn pill_border(self, status: TaskMarker) -> u32 {
-        match status {
-            TaskMarker::Doing
-            | TaskMarker::InProgress
-            | TaskMarker::Waiting
-            | TaskMarker::Wait
-            | TaskMarker::Done => mixed_color(self.canvas, self.status(status), 0.4),
-            TaskMarker::Now => mixed_color(self.canvas, self.blue, 0.1),
-            _ => self.line,
         }
     }
 }

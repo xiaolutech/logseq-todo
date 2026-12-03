@@ -48,7 +48,12 @@ impl RenderOnce for StatusCircle {
             .map_or(mixed_color(p.canvas, p.muted, 0.5), |priority| {
                 p.priority(priority)
             });
-        let checked = p.green;
+        let checked = p.muted;
+        let circle = circle.when(
+            self.status != TaskMarker::Done
+                && work_status(self.status).is_some_and(|next| next == TaskMarker::Todo),
+            |el| el.child(div().size(px(8.)).rounded_full().bg(rgb(ring))),
+        );
         let check = |progress: f32| {
             div().w(px(12. * progress)).overflow_hidden().child(glyph(
                 "icons/check.svg",
@@ -92,7 +97,7 @@ impl RenderOnce for StatusCircle {
     }
 }
 
-/// The Logseq marker pill (`TODO`, `DOING`, ...); clicking it toggles between TODO and DOING.
+/// The plain Logseq marker (`TODO`, `DOING`, ...); clicking toggles between TODO and DOING.
 /// `before` animates the tone change from a previous status.
 #[derive(IntoElement)]
 pub(super) struct StatusPill {
@@ -110,18 +115,10 @@ impl RenderOnce for StatusPill {
             .id("row-status")
             .mt(px(2.))
             .flex_shrink_0()
-            .rounded(px(4.))
-            .border_1()
-            .px(px(5.))
-            .line_height(px(17.))
-            .text_size(px(10.))
-            .bg(rgb(mixed_color(p.canvas, p.status(status), 0.1)))
-            .font_family("monospace")
+            .min_w(px(44.))
+            .line_height(px(20.))
+            .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
-            .when(status == TaskMarker::Later, |el| el.border_dashed())
-            .when(status == TaskMarker::Now, |el| {
-                el.bg(rgb(mixed_color(p.canvas, p.blue, 0.1)))
-            })
             .when(status_group(status) == TaskMarker::Canceled, |el| {
                 el.line_through()
             })
@@ -132,23 +129,16 @@ impl RenderOnce for StatusPill {
                     .on_click(self.on_change.listener(TaskAction::Status(next)))
             });
         let tone = p.status(status);
-        let border = p.pill_border(status);
         if let Some(before) = self.before {
             let previous = p.status(before);
-            let previous_border = p.pill_border(before);
             pill.with_animation(
                 "pill-tone",
                 Animation::new(STATUS_ANIMATION).with_easing(ease_out),
-                move |el, delta| {
-                    el.border_color(mix(previous_border, border, delta))
-                        .text_color(mix(previous, tone, delta))
-                },
+                move |el, delta| el.text_color(mix(previous, tone, delta)),
             )
             .into_any_element()
         } else {
-            pill.border_color(rgb(border))
-                .text_color(rgb(tone))
-                .into_any_element()
+            pill.text_color(rgb(tone)).into_any_element()
         }
     }
 }

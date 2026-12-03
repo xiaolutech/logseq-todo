@@ -8,7 +8,7 @@ use logseq_graph::domain::Priority;
 use super::{TaskAction, menu::priority_menu};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::Palette;
 
 /// The `#A` tag: the chip in a task row and the tag at the head of each priority menu row, so the
 /// trigger and the menu it opens share one look. `None` is the "no priority" tag, tinted muted.
@@ -24,12 +24,7 @@ pub(super) fn priority_tag(
         .flex_shrink_0()
         .w(px(24.))
         .h(px(20.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(rgb(mixed_color(palette.canvas, tone, 0.32)))
-        .bg(rgb(mixed_color(palette.canvas, tone, 0.1)))
-        .text_size(px(10.5))
-        .font_family("monospace")
+        .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(tone))
         .child(priority.map_or_else(
