@@ -15,7 +15,7 @@ pub enum Change {
 }
 
 /// Enough state to restore a status change that Logseq answered with a follow-up write.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct StatusUndo {
     pub(super) before: String,
     pub(super) after: RootedSnapshot,

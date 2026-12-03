@@ -3,7 +3,7 @@
 use super::*;
 
 #[gpui::test]
-fn folding_dismisses_status_undo_before_changing_its_page_version(cx: &mut gpui::TestAppContext) {
+fn folding_dismisses_status_undo_when_its_page_version_changes(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
     let (graph, view, window) = open_graph(cx, "- DOING Parent\n  - Note\n    - Leaf\n");
@@ -19,7 +19,6 @@ fn folding_dismisses_status_undo_before_changing_its_page_version(cx: &mut gpui:
             let parent = &app.tasks[0];
             let fold = parent.outline()[0].fold().clone();
             app.queue_edit(parent.id().clone(), Change::FoldBlock(fold, true), cx);
-            assert!(app.undo.is_none());
         });
     });
     window.run_until_parked();
@@ -31,6 +30,92 @@ fn folding_dismisses_status_undo_before_changing_its_page_version(cx: &mut gpui:
     assert_eq!(
         std::fs::read_to_string(page_path(&graph)).unwrap(),
         "- TODO Parent\n  - Note\n    collapsed:: true\n    - Leaf\n"
+    );
+}
+
+#[gpui::test]
+fn non_writing_edits_keep_status_undo(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
+        });
+    });
+    window.run_until_parked();
+    for change in [
+        Change::Status(TaskMarker::Todo),
+        Change::Title("alpha".into()),
+        Change::Title(String::new()),
+    ] {
+        let shown = window.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                let shown = app.undo.as_ref().unwrap().shown;
+                app.update_graph(Some((0, change)), cx);
+                shown
+            })
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            assert_eq!(view.read(cx).undo.as_ref().unwrap().shown, shown);
+        });
+    }
+    window.update(|_, cx| view.update(cx, |app, cx| app.undo_status(cx)));
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING alpha\n"
+    );
+    window.update(|_, cx| assert!(view.read(cx).error.is_none()));
+}
+
+#[gpui::test]
+fn folding_another_page_keeps_status_undo(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    let other = graph_root(&graph).join("pages/Other.md");
+    std::fs::write(&other, "- DOING beta\n  - Note\n").unwrap();
+    window.update(|_, cx| view.update(cx, |app, cx| app.update_graph(None, cx)));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let index = app
+                .tasks
+                .iter()
+                .position(|task| task.title == "alpha")
+                .unwrap();
+            app.update_graph(Some((index, Change::Status(TaskMarker::Todo))), cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let other = app.tasks.iter().find(|task| task.title == "beta").unwrap();
+            app.queue_edit(
+                other.id().clone(),
+                Change::FoldBlock(other.fold().clone(), true),
+                cx,
+            );
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            assert!(app.undo.is_some());
+            assert!(app.error.is_none(), "{:?}", app.error);
+            app.undo_status(cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING alpha\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(other).unwrap(),
+        "- DOING beta\n  collapsed:: true\n  - Note\n"
     );
 }
 

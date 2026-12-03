@@ -319,20 +319,26 @@ impl TodoApp {
         let today = (self.clock)().date_naive();
         let before = target.clone();
         let saving_title = matches!(change, Change::Title(_));
-        self.undo = None;
+        let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let operation = cx.background_executor().spawn(async move {
             let (edited, error) = match store.edit(&target, change) {
                 Ok(undo) => (Some((target, undo)), None),
                 Err(error) => (None, Some(error)),
             };
             let tasks = store.list(today, error.is_some());
-            (store, tasks, edited, error)
+            let undo_current = pending_undo
+                .as_ref()
+                .is_none_or(|undo| store.status_undo_is_current(undo));
+            (store, tasks, edited, error, undo_current)
         });
         cx.spawn(async move |this, cx| {
-            let (store, tasks, edited, edit_error) = operation.await;
+            let (store, tasks, edited, edit_error, undo_current) = operation.await;
             this.update(cx, |app, cx| {
                 app.in_flight = false;
                 app.store = Some(store);
+                if !undo_current {
+                    app.undo = None;
+                }
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));

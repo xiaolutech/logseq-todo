@@ -477,6 +477,14 @@ impl TaskStore {
         )
     }
 
+    pub fn status_undo_is_current(&mut self, undo: &StatusUndo) -> bool {
+        self.graph
+            .page_versions(undo.after.page())
+            .ok()
+            .and_then(|versions| versions.into_value())
+            .is_some_and(|versions| versions.disk() == Some(undo.after.version()))
+    }
+
     fn status_snapshot(
         &mut self,
         selector: &logseq_graph::domain::BlockSelector,
