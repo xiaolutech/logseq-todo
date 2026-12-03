@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Div, MouseButton, Render, WeakEntity, Window, deferred, div, list,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Render, WeakEntity, Window,
+    deferred, div, list, prelude::*, px, rgb,
 };
 use gpui_component::{
     Icon, InteractiveElementExt as _, Sizable,
@@ -325,6 +325,17 @@ impl Render for TodoApp {
             .size_full()
             .flex()
             .flex_col()
+            // The system UI font covers Latin; without a CJK fallback the platform picks a serif
+            // face for Chinese, which reads as a different app.
+            .font(Font {
+                fallbacks: Some(FontFallbacks::from_fonts(vec![
+                    "PingFang SC".to_owned(),
+                    "Hiragino Sans GB".to_owned(),
+                    "Microsoft YaHei".to_owned(),
+                    "Noto Sans CJK SC".to_owned(),
+                ])),
+                ..Default::default()
+            })
             .bg(rgb(p.canvas))
             .text_color(rgb(p.ink))
             .text_sm()
