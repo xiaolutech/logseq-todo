@@ -5,13 +5,13 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
     Backlink, BlockId, BlockSelector, EphemeralId, JournalDate, PageCommit, PageOperation,
     QueryContext, QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
 };
-use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions, WriteError};
+use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -661,7 +661,7 @@ impl TaskStore {
             .unwrap_or_else(|| id.to_owned())
     }
 
-    /// Append one progress child to a task, replaying once if the page changed underneath.
+    /// Append one progress note after validating every caller-controlled field.
     pub fn append_child(
         &mut self,
         task_id: &str,
@@ -669,15 +669,24 @@ impl TaskStore {
         op_id: Option<&str>,
         today: NaiveDate,
     ) -> Result<AppendResult> {
+        ensure!(
+            !text.contains(['\n', '\r']) && !text.trim().is_empty(),
+            "Progress must be one nonempty line"
+        );
+        let facts = editable_facts(text);
+        ensure!(
+            facts.blocks().len() == 1
+                && facts.blocks()[0].task_marker().is_none()
+                && !facts.blocks()[0].editable_text().trim().is_empty(),
+            "Progress must be a note, not a task or property"
+        );
+        let op_id = op_id.map(str::trim);
+        ensure!(
+            op_id.is_none_or(|op| !op.is_empty() && !op.contains(['\n', '\r'])),
+            "Operation key must be one nonempty line"
+        );
         let resolved = self.resolve_id(task_id);
-        for attempt in 0..2 {
-            match self.append_child_once(&resolved, text, op_id, today, attempt > 0) {
-                Ok(append) => return Ok(append),
-                Err(error) if attempt == 0 && error.downcast_ref::<WriteError>().is_some() => {}
-                Err(error) => return Err(error),
-            }
-        }
-        bail!("append_child exhausted its retries")
+        self.append_child_once(&resolved, text, op_id, today)
     }
 
     fn append_child_once(
@@ -686,17 +695,12 @@ impl TaskStore {
         text: &str,
         op_id: Option<&str>,
         today: NaiveDate,
-        refresh: bool,
     ) -> Result<AppendResult> {
-        let tasks = self.list(today, refresh)?;
+        let tasks = self.list(today, false)?;
         let task = tasks
             .iter()
             .find(|task| task.id().as_ref() == task_id)
             .context("Task not found")?;
-        ensure!(
-            !text.contains('\n') && !text.contains('\r'),
-            "Progress must be one line"
-        );
         let (selector, parent_id) = match task.block.selector().durable_id() {
             Some(id) => (BlockSelector::Durable(id.clone()), task.id().to_string()),
             None => {

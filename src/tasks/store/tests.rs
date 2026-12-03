@@ -761,6 +761,35 @@ fn completing_closes_the_clock_and_unchecking_respects_preferred_workflow() {
 }
 
 #[test]
+fn mcp_rejects_task_content_and_invalid_operation_keys_before_any_write() {
+    let (_tmp, mut store, file) = fixture();
+    for source in [
+        "- DOING Parent\n",
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n",
+    ] {
+        fs::write(&file, source).unwrap();
+        let id = store.list(date(1), true).unwrap()[0].id().to_string();
+        let mut invalid: Vec<_> = TaskMarker::ALL
+            .into_iter()
+            .map(|marker| (format!("{} Injected task", marker.as_str()), None))
+            .collect();
+        invalid.extend([
+            ("Progress".into(), Some("operation\nsecond line")),
+            ("Progress".into(), Some("operation\rsecond line")),
+            ("Progress".into(), Some(" ")),
+            ("source:: caller".into(), None),
+        ]);
+        for (text, op) in invalid {
+            assert!(
+                store.append_child(&id, &text, op, date(1)).is_err(),
+                "{text:?}"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), source);
+        }
+    }
+}
+
+#[test]
 fn mcp_append_child_marks_provenance_and_dedups_by_op_id() {
     let (_tmp, mut store, file) = fixture();
     fs::write(
