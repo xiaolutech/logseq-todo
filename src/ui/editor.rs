@@ -47,11 +47,15 @@ impl TodoApp {
                 .soft_wrap(true)
                 .default_value(title)
         });
-        let mut subscriptions = vec![cx.subscribe_in(&input, window, |app, _, event, _, cx| {
-            if matches!(event, InputEvent::Blur) {
-                app.save_editor(cx);
-            }
-        })];
+        let mut subscriptions = vec![
+            // Auto-grow geometry must reflow the zoom even before the title receives focus.
+            cx.observe(&input, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&input, window, |app, _, event, _, cx| {
+                if matches!(event, InputEvent::Blur) {
+                    app.save_editor(cx);
+                }
+            }),
+        ];
         let dates = [PlanningKind::Scheduled, PlanningKind::Deadline].map(|kind| {
             let day = self.tasks[index].date(kind);
             let picker = cx.new(|cx| {

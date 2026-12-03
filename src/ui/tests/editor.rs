@@ -3,6 +3,30 @@
 use super::*;
 
 #[gpui::test]
+fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
+    let source = format!(
+        "- DOING {}\n",
+        "Review onboarding copy 中文检查 with accessibility and localized privacy notes ".repeat(4)
+    );
+    let (_graph, view, window) = open_rooted_graph(cx, &source);
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let input = window.update(|_, cx| view.read(cx).editor.as_ref().unwrap().input.clone());
+    let before = window.update(|_, cx| input.read(cx).input_bounds().size.height);
+    window.update(|window, cx| input.update(cx, |input, cx| input.focus(window, cx)));
+    window.run_until_parked();
+    let after = window.update(|_, cx| input.read(cx).input_bounds().size.height);
+    assert!(
+        before >= px(64.),
+        "initial wrapped title height: {before:?}"
+    );
+    assert_eq!(
+        before, after,
+        "focusing must not reveal clipped title lines"
+    );
+}
+
+#[gpui::test]
 fn zoom_replaces_the_list_and_escape_saves_before_returning(cx: &mut gpui::TestAppContext) {
     let (graph, view, window) = open_rooted_graph(
         cx,
