@@ -512,6 +512,26 @@ impl TaskStore {
         (snapshot.version() == version.index()).then_some(snapshot)
     }
 
+    /// The snapshot every text write commits against, or `None` when the page moved on.
+    ///
+    /// The page's version and the block's own bytes are read as one pair, so a commit either lands
+    /// on the file the caller saw or is refused as stale. `edit_title` and the bullet tools share
+    /// this check; only the metadata rules after it differ.
+    fn current_snapshot(
+        &mut self,
+        page: &str,
+        selector: &BlockSelector,
+    ) -> Result<Option<RootedSnapshot>> {
+        let versions = self.graph.page_versions(page)?.into_value();
+        let snapshot = self.graph.block_snapshot(selector)?.into_value();
+        Ok(match (versions, snapshot) {
+            (Some(versions), Some(snapshot)) if snapshot.version() == versions.index() => {
+                Some(snapshot)
+            }
+            _ => None,
+        })
+    }
+
     fn edit_title(&mut self, task: &Task, title: &str) -> Result<()> {
         let title = title.trim();
         if title == task.editable_text() {
@@ -529,17 +549,9 @@ impl TaskStore {
             .into_value()
             .context(TaskEditError::Stale)?;
         ensure!(current.text() == task.block.text(), stale);
-        let versions = self
-            .graph
-            .page_versions(task.page())?
-            .into_value()
-            .context(TaskEditError::Stale)?;
         let snapshot = self
-            .graph
-            .block_snapshot(task.block.selector())?
-            .into_value()
+            .current_snapshot(task.page(), task.block.selector())?
             .context(TaskEditError::Stale)?;
-        ensure!(snapshot.version() == versions.index(), TaskEditError::Stale);
         let before = snapshot.root().text();
         ensure!(
             TaskMarker::leading(before) == Some(task.status),
@@ -759,20 +771,9 @@ impl TaskStore {
 
     /// The snapshot a note write commits against, checked so a concurrent edit is refused.
     fn bullet_snapshot(&mut self, target: &BulletTarget) -> Result<(RootedSnapshot, Vec<u32>)> {
-        let versions = self
-            .graph
-            .page_versions(&target.page)?
-            .into_value()
-            .context(BulletEditError::Stale)?;
         let snapshot = self
-            .graph
-            .block_snapshot(&target.selector)?
-            .into_value()
+            .current_snapshot(&target.page, &target.selector)?
             .context(BulletEditError::Stale)?;
-        ensure!(
-            snapshot.version() == versions.index(),
-            BulletEditError::Stale
-        );
         // Re-check on the bytes being committed, not on the earlier view: a task bullet never
         // reaches a note write even when the id resolved to one a moment ago.
         ensure!(
