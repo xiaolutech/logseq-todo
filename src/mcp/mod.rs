@@ -3,10 +3,12 @@
 //! Each concern lives in its own module. The app only sees the facade: parse a request, enqueue it
 //! as a command, and answer through the reply channel.
 
+mod dev;
 mod protocol;
 mod tools;
 mod transport;
 
+pub use dev::run as run_headless;
 pub use protocol::{
     Envelope, Request, RequestKind, direct_response, failure, graph_changed, no_graph, parse,
     success,

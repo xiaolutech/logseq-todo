@@ -58,3 +58,13 @@ They write status and nothing else, through the same `Change::Status` path the `
 the single queue, so conflict checks and undo invalidation are unchanged. Any marker the toggle
 cannot reach is refused with `wrong_status` instead of guessed at. Text, dates, priority,
 properties, task creation, deletion and movement remain outside the surface.
+
+## Amendment (2026-12-03, development server)
+
+A second binary, `mcp-dev`, serves the same tool surface headlessly for development. It reads the
+same settings, binds the same port with the same token and writes the same endpoint file, so the
+existing bridge reaches it unchanged; the release bundles still ship only the app.
+
+It is not a second product. It refuses to start while the app is serving — one index, one graph,
+one writer — and it answers through `mcp::execute` directly instead of the GUI's command queue, so
+what it does not exercise is the queue and the app's post-write refresh.
