@@ -10,7 +10,7 @@ use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
 use crate::locale::Locale;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, mixed_color};
 use crate::ui::widgets::glyph;
 
 impl TodoApp {
@@ -241,17 +241,28 @@ impl TodoApp {
             .border_color(rgb(p.line))
             .flex()
             .items_center()
-            .gap_2()
-            .text_size(px(13.))
+            .gap(px(7.))
+            .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(tone))
-            .child(glyph(icon, 14., tone))
-            .child(div().flex_1().child(label))
+            .child(glyph(icon, 13., tone))
             .child(
                 div()
-                    .text_size(px(11.))
-                    .text_color(rgb(p.faint))
-                    .child(count.to_string()),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().child(label))
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(999.))
+                            .bg(rgb(mixed_color(p.canvas, p.line, 0.55)))
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(rgb(p.faint))
+                            .child(count.to_string()),
+                    ),
             )
     }
 }

@@ -130,12 +130,11 @@ impl TodoApp {
             Entry::Task { index } => self.task_row(index, p, cx),
             Entry::Completed(count) => div()
                 .id("completed")
-                .mt_10()
+                .mt_6()
                 .py_2()
                 .px_3()
-                .border_t_1()
-                .border_color(rgb(p.line))
-                .text_color(rgb(p.muted))
+                .rounded(px(6.))
+                .text_color(rgb(p.faint))
                 .text_xs()
                 .cursor_pointer()
                 .flex()
@@ -151,6 +150,7 @@ impl TodoApp {
                     p.muted,
                 ))
                 .child(lang.count("completed-count", count))
+                .hover(move |el| el.bg(rgb(p.hover)))
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.toggle_completed(cx);
                 }))

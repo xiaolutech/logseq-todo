@@ -1,22 +1,23 @@
 use chrono::{DateTime, Local, NaiveDate};
-use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, App, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb, rgba,
+};
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::deadline_soon;
 
 use crate::locale::Locale;
 use crate::ui::theme::{Palette, mixed_color};
 use crate::ui::widgets::glyph;
 
-/// The line under a task title: its page, SCHEDULED/DEADLINE chips, parent-block breadcrumb and,
-/// in activity views, when it last changed.
+/// The line under a task title: its page, labelled SCHEDULED/DEADLINE capsules, the source block
+/// number, the parent-block breadcrumb and, in activity views, when it last changed.
 #[derive(IntoElement)]
 pub(super) struct TaskMeta {
     pub page: Option<String>,
     pub scheduled: Option<NaiveDate>,
     pub deadline: Option<NaiveDate>,
     pub active: bool,
-    pub highlight_due_soon: bool,
     pub ancestors: Vec<String>,
+    pub block: u64,
     pub activity_time: Option<i64>,
     pub today: NaiveDate,
     pub locale: Locale,
@@ -24,34 +25,27 @@ pub(super) struct TaskMeta {
 }
 
 impl TaskMeta {
-    fn chip(&self, kind: PlanningKind, date: NaiveDate) -> Option<PlanningChip> {
-        let due_soon = self.highlight_due_soon
-            && self.active
-            && kind == PlanningKind::Deadline
-            && deadline_soon(date, self.today);
-        if kind == PlanningKind::Deadline && !due_soon && self.scheduled == Some(date) {
-            return None;
-        }
-        let tone = if due_soon {
-            PlanningTone::DueSoon
-        } else if self.active && date == self.today {
-            PlanningTone::Today
-        } else if self.active && date < self.today {
-            PlanningTone::Overdue
-        } else {
-            PlanningTone::Plain
+    fn chip(&self, kind: PlanningKind, date: NaiveDate) -> DateChip {
+        let overdue = self.active && date < self.today;
+        let tone = match (kind, overdue) {
+            (_, true) => DateTone::Overdue,
+            (PlanningKind::Scheduled, false) => DateTone::Planned,
+            (PlanningKind::Deadline, false) => DateTone::Due,
         };
-        Some(PlanningChip {
+        DateChip {
             kind,
-            label: self.locale.task_date(date, self.today),
+            date,
             tone,
+            today: self.today,
+            locale: self.locale,
             palette: self.palette,
-        })
+        }
     }
 }
 
 impl RenderOnce for TaskMeta {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let p = self.palette;
         let lang = self.locale;
         let ancestors = self
             .ancestors
@@ -76,13 +70,61 @@ impl RenderOnce for TaskMeta {
                     local.format("%H:%M")
                 )
             });
-        let chips: Vec<_> = [
+        let dates = [
             (PlanningKind::Scheduled, self.scheduled),
             (PlanningKind::Deadline, self.deadline),
         ]
         .into_iter()
-        .filter_map(|(kind, date)| self.chip(kind, date?))
-        .collect();
+        .filter_map(|(kind, date)| Some(self.chip(kind, date?)))
+        .collect::<Vec<_>>();
+
+        let mut groups = Vec::new();
+        if let Some(page) = self.page {
+            groups.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .min_w_0()
+                    .child(glyph("icons/file-text.svg", 11., p.faint))
+                    .child(div().min_w_0().max_w_full().truncate().child(page))
+                    .into_any_element(),
+            );
+        }
+        if !dates.is_empty() {
+            groups.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(dates)
+                    .into_any_element(),
+            );
+        }
+        if self.block > 0 {
+            groups.push(div().child(format!("#{}", self.block)).into_any_element());
+        }
+        if !ancestors.is_empty() {
+            groups.push(
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .truncate()
+                    .child(ancestors)
+                    .into_any_element(),
+            );
+        }
+        if let Some(time) = activity_time {
+            groups.push(div().max_w_full().truncate().child(time).into_any_element());
+        }
+
+        let mut parts = Vec::new();
+        for (index, group) in groups.into_iter().enumerate() {
+            if index > 0 {
+                parts.push(separator(p));
+            }
+            parts.push(group);
+        }
         div()
             .flex()
             .flex_wrap()
@@ -90,64 +132,72 @@ impl RenderOnce for TaskMeta {
             .items_center()
             .gap(px(6.))
             .text_size(px(11.))
-            .text_color(rgb(self.palette.faint))
-            .when_some(self.page, |el, page| {
-                el.child(div().min_w_0().max_w_full().truncate().child(page))
-            })
-            .children(chips)
-            .when(!ancestors.is_empty(), |el| {
-                el.child(div().min_w_0().max_w_full().truncate().child(ancestors))
-            })
-            .when_some(activity_time, |el, time| {
-                el.child(div().max_w_full().truncate().child(time))
-            })
+            .text_color(rgb(p.faint))
+            .children(parts)
     }
 }
 
-#[derive(Clone, Copy)]
-enum PlanningTone {
-    DueSoon,
-    Today,
-    Overdue,
-    Plain,
+fn separator(p: Palette) -> AnyElement {
+    div()
+        .size(px(3.))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(rgb(p.line))
+        .into_any_element()
 }
 
-/// A SCHEDULED or DEADLINE date, tinted by how urgent it is.
+#[derive(Clone, Copy)]
+enum DateTone {
+    Planned,
+    Due,
+    Overdue,
+}
+
+/// A SCHEDULED or DEADLINE date as a labelled capsule, tinted by how urgent it is.
 #[derive(IntoElement)]
-struct PlanningChip {
+struct DateChip {
     kind: PlanningKind,
-    label: String,
-    tone: PlanningTone,
+    date: NaiveDate,
+    tone: DateTone,
+    today: NaiveDate,
+    locale: Locale,
     palette: Palette,
 }
 
-impl RenderOnce for PlanningChip {
+impl RenderOnce for DateChip {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
-        let colors = match self.tone {
-            PlanningTone::DueSoon => Some((p.warning_ink, mixed_color(p.canvas, p.amber, 0.16))),
-            PlanningTone::Today => Some((p.blue_ink, p.blue_tint)),
-            PlanningTone::Overdue => Some((p.red, mixed_color(p.canvas, p.red, 0.1))),
-            PlanningTone::Plain => None,
+        let (ink, bg) = match self.tone {
+            DateTone::Planned => (p.blue_ink, p.blue_tint),
+            DateTone::Due => (p.warning_ink, mixed_color(p.canvas, p.amber, 0.16)),
+            DateTone::Overdue => (p.red, mixed_color(p.canvas, p.red, 0.1)),
+        };
+        let label = match self.kind {
+            PlanningKind::Scheduled => self.locale.text("scheduled-label"),
+            PlanningKind::Deadline => self.locale.text("deadline-label"),
         };
         div()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_1()
-            .rounded(px(6.))
-            .px(px(6.))
-            .py(px(2.))
-            .when_some(colors, |el, (ink, bg)| el.bg(rgb(bg)).text_color(rgb(ink)))
-            .child(glyph(
-                if self.kind == PlanningKind::Scheduled {
-                    "icons/calendar.svg"
-                } else {
-                    "icons/calendar-clock.svg"
-                },
-                12.,
-                colors.map_or(p.muted, |(ink, _)| ink),
-            ))
-            .child(self.label)
+            .gap(px(4.))
+            .h(px(18.))
+            .px(px(5.))
+            .rounded(px(4.))
+            .bg(rgb(bg))
+            .text_color(rgb(ink))
+            .child(
+                div()
+                    .text_size(px(9.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgba((ink << 8) | 0xC0))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.locale.task_date(self.date, self.today)),
+            )
     }
 }
