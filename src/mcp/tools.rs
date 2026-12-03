@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     presentation::{task_hierarchy, work_status},
-    tasks::{Change, Task, TaskStore, View, status_group},
+    tasks::{Change, NewTaskParent, Task, TaskStore, View, status_group},
 };
 
 fn ok(data: Value) -> Value {
@@ -402,6 +402,77 @@ fn execute_tool(
                 Err(error) => tool_error("write", error),
             }
         }
+        "create_task" => {
+            let title = match required_string(args, "title") {
+                Ok(title) => title,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let page = args
+                .get("page")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|page| !page.is_empty());
+            let parent_id = args
+                .get("parent_task_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty());
+            // Exactly one place: naming both would leave this tool choosing for the caller.
+            let target = match (page, parent_id) {
+                (Some(_), Some(_)) => {
+                    return tool_error(
+                        "invalid_arguments",
+                        "Pass a page or a parent_task_id, not both",
+                    );
+                }
+                (None, None) => {
+                    return tool_error(
+                        "invalid_arguments",
+                        "A page or a parent_task_id is required",
+                    );
+                }
+                (Some(page), None) => match NaiveDate::parse_from_str(page, "%Y-%m-%d") {
+                    Ok(day) => NewTaskParent::Journal(day),
+                    Err(_) => NewTaskParent::Page(page),
+                },
+                (None, Some(id)) => {
+                    let resolved = store.resolve_id(id);
+                    if find_task(tasks, &resolved).is_none() {
+                        return tool_error("not_found", format!("No task with id {id}"));
+                    }
+                    NewTaskParent::Task(id)
+                }
+            };
+            let marker = match args.get("status").and_then(Value::as_str) {
+                None => TaskMarker::Todo,
+                Some(word) => match TaskMarker::parse_dsl(word.trim()) {
+                    Some(
+                        marker @ (TaskMarker::Todo
+                        | TaskMarker::Doing
+                        | TaskMarker::Later
+                        | TaskMarker::Now
+                        | TaskMarker::Waiting
+                        | TaskMarker::Wait),
+                    ) => marker,
+                    _ => {
+                        return tool_error(
+                            "invalid_arguments",
+                            format!("{word} is not a status a new task can start in"),
+                        );
+                    }
+                },
+            };
+            let op_id = args.get("op_id").and_then(Value::as_str);
+            match store.create_task(target, &title, marker, op_id, today) {
+                Ok(created) => ok(json!({
+                    "id": created.id,
+                    "page": created.page,
+                    "parent_id": created.parent_id,
+                    "status": marker.as_str(),
+                })),
+                Err(error) => tool_error("write", error),
+            }
+        }
         "complete_task" => {
             let id = match required_string(args, "task_id") {
                 Ok(id) => id,
@@ -615,6 +686,104 @@ mod tests {
         assert_eq!(
             refused["structuredContent"]["error"]["code"],
             "wrong_status"
+        );
+    }
+
+    #[test]
+    fn create_writes_to_a_page_a_journal_day_and_under_a_task() {
+        fn call(store: &mut TaskStore, tasks: &[Task], today: NaiveDate, args: Value) -> Value {
+            let out = execute(store, tasks, today, "create_task", &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::create_dir_all(root.join("journals")).unwrap();
+        let page = root.join("pages/Studio.md");
+        std::fs::write(
+            &page,
+            "- TODO Existing\n  id:: 44444444-4444-4444-8444-444444444444\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let created = call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "New on the page", "page": "Studio" }),
+        );
+        assert_eq!(created["isError"], false);
+        assert_eq!(created["structuredContent"]["status"], "TODO");
+        assert_eq!(created["structuredContent"]["parent_id"], Value::Null);
+        let text = std::fs::read_to_string(&page).unwrap();
+        assert!(text.contains("TODO New on the page"));
+        assert!(text.contains("source:: agent"));
+
+        // The page name is the graph's own, and the file exists, once the day is written to.
+        let journal = call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Journal task", "page": "2026-12-05", "status": "DOING" }),
+        );
+        assert_eq!(journal["isError"], false);
+        let journal_page = journal["structuredContent"]["page"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // The day is not named here: the graph's journal format decides the page name.
+        let day = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        assert!(
+            store
+                .pages()
+                .unwrap()
+                .iter()
+                .any(|page| page.journal_date == Some(day) && page.name == journal_page),
+            "the created page maps back to the day it was asked for"
+        );
+        let written = std::fs::read_dir(root.join("journals"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                std::fs::read_to_string(entry.path())
+                    .unwrap_or_default()
+                    .contains("DOING Journal task")
+            })
+            .count();
+        assert_eq!(written, 1, "the journal file holds the new task");
+
+        let child = call(
+            &mut store,
+            &tasks,
+            today,
+            json!({
+                "title": "Child task",
+                "parent_task_id": "id:44444444-4444-4444-8444-444444444444",
+            }),
+        );
+        assert_eq!(child["isError"], false);
+        assert_eq!(
+            child["structuredContent"]["parent_id"],
+            "id:44444444-4444-4444-8444-444444444444"
+        );
+        assert!(std::fs::read_to_string(&page).unwrap().lines().any(|line| {
+            line.trim_start().starts_with("- TODO Child task") && line.starts_with("  ")
+        }));
+
+        let both = call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Nowhere", "page": "Studio", "parent_task_id": "id:44444444-4444-4444-8444-444444444444" }),
+        );
+        assert_eq!(both["isError"], true);
+        assert_eq!(
+            both["structuredContent"]["error"]["code"],
+            "invalid_arguments"
         );
     }
 

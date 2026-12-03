@@ -606,6 +606,23 @@ pub struct AppendResult {
     pub parent_id: String,
 }
 
+/// Where a new task belongs.
+#[derive(Clone, Copy, Debug)]
+pub enum NewTaskParent<'a> {
+    /// On a page, addressed by name.
+    Page(&'a str),
+    /// On a journal day, whose page name the graph decides.
+    Journal(NaiveDate),
+    /// Under an existing task, as its last child.
+    Task(&'a str),
+}
+
+pub struct CreateResult {
+    pub id: String,
+    pub page: String,
+    pub parent_id: Option<String>,
+}
+
 impl TaskStore {
     /// Pages known to the graph, including pages that only exist as link targets.
     pub fn pages(&mut self) -> Result<Vec<PageInfo>> {
@@ -686,10 +703,150 @@ impl TaskStore {
             "Operation key must be one nonempty line"
         );
         let resolved = self.resolve_id(task_id);
-        self.append_child_once(&resolved, text, op_id, today)
+        self.insert_under_task(&resolved, text, op_id, today)
     }
 
-    fn append_child_once(
+    /// Create one task on a page, on a journal day, or under an existing task.
+    ///
+    /// The page is created when the graph has no such page yet, and a journal day gets the graph's
+    /// own journal file name rather than a guessed one. The new block always carries `id::` and
+    /// `source:: agent`, plus `op::` when the caller supplies a key, so a retried call can be
+    /// recognised instead of duplicated.
+    pub fn create_task(
+        &mut self,
+        parent: NewTaskParent<'_>,
+        title: &str,
+        marker: TaskMarker,
+        op_id: Option<&str>,
+        today: NaiveDate,
+    ) -> Result<CreateResult> {
+        let title = title.trim();
+        ensure!(
+            !title.is_empty() && !title.contains(['\n', '\r']),
+            "A task title must be one nonempty line"
+        );
+        let text = format!("{} {title}", marker.as_str());
+        let facts = editable_facts(&text);
+        ensure!(
+            facts.blocks().len() == 1
+                && facts.blocks()[0].task_marker() == Some(marker)
+                && !facts.blocks()[0].editable_text().trim().is_empty(),
+            "The title must not begin with a task marker"
+        );
+        let op_id = op_id.map(str::trim);
+        ensure!(
+            op_id.is_none_or(|op| !op.is_empty() && !op.contains(['\n', '\r'])),
+            "Operation key must be one nonempty line"
+        );
+        if let NewTaskParent::Task(id) = parent {
+            let resolved = self.resolve_id(id);
+            let insert = self.insert_under_task(&resolved, &text, op_id, today)?;
+            let page = self
+                .list(today, false)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|task| task.reference_id() == insert.id)
+                .map_or_else(String::new, |task| task.page().to_owned());
+            return Ok(CreateResult {
+                id: insert.id,
+                page,
+                parent_id: Some(insert.parent_id),
+            });
+        }
+        let page = match parent {
+            NewTaskParent::Page(name) => self.ensure_page(Some(name), None)?,
+            NewTaskParent::Journal(date) => self.ensure_page(None, Some(date))?,
+            NewTaskParent::Task(_) => unreachable!("handled above"),
+        };
+        if let Some(op) = op_id
+            && let Some(id) = self.page_block_with_op(&page, op)?
+        {
+            return Ok(CreateResult {
+                id,
+                page,
+                parent_id: None,
+            });
+        }
+        self.graph.append_block(&page, &text)?;
+        let blocks = self
+            .graph
+            .reads(Freshness::LastScan)
+            .page_blocks(&page)?
+            .into_value()
+            .unwrap_or_default();
+        let last = blocks
+            .iter()
+            .rev()
+            .find(|block| block.parent_preorder().is_none())
+            .context("The new task is not on its page after the write")?;
+        let ensured = self.graph.ensure_block_id(last.selector())?.into_value();
+        let durable = ensured.block.selector().clone();
+        self.graph
+            .upsert_block_property(&durable, "source", "agent")?;
+        if let Some(op) = op_id {
+            self.graph.upsert_block_property(&durable, "op", op)?;
+        }
+        Ok(CreateResult {
+            id: ensured.id.to_string(),
+            page,
+            parent_id: None,
+        })
+    }
+
+    /// The page a new task goes on, creating it when the graph has none.
+    fn ensure_page(&mut self, name: Option<&str>, date: Option<NaiveDate>) -> Result<String> {
+        let pages = self.pages()?;
+        if let Some(date) = date {
+            if let Some(page) = pages.iter().find(|page| page.journal_date == Some(date)) {
+                return Ok(page.name.clone());
+            }
+            let created = self
+                .graph
+                .create_journal(
+                    JournalDate::new(i64::from(date.year()), date.month(), date.day())
+                        .context("Journal date is outside the supported calendar")?,
+                )?
+                .into_value();
+            return Ok(created.name().to_owned());
+        }
+        let name = name.context("A page name or a journal date is required")?;
+        if let Some(page) = pages
+            .iter()
+            .find(|page| page_name_key(&page.name) == page_name_key(name))
+        {
+            return Ok(page.name.clone());
+        }
+        let created = self.graph.create_page(name)?.into_value();
+        Ok(created.name().to_owned())
+    }
+
+    /// The block on `page` that already carries `op:: op`, if the caller retried a create.
+    fn page_block_with_op(&mut self, page: &str, op: &str) -> Result<Option<String>> {
+        let blocks = self
+            .graph
+            .reads(Freshness::LastScan)
+            .page_blocks(page)?
+            .into_value()
+            .unwrap_or_default();
+        let marker = format!("op:: {op}");
+        for block in &blocks {
+            if block.text().lines().any(|line| line.trim() == marker) {
+                let id = match block.durable_id() {
+                    Some(id) => id.to_string(),
+                    None => self
+                        .graph
+                        .ensure_block_id(block.selector())?
+                        .into_value()
+                        .id
+                        .to_string(),
+                };
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    fn insert_under_task(
         &mut self,
         task_id: &str,
         text: &str,

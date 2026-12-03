@@ -182,6 +182,18 @@ fn tool_definitions() -> Value {
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
             },
             {
+                "name": "create_task",
+                "description": "Create one task on a page, on a journal day, or under an existing task.",
+                "inputSchema": { "type": "object", "properties": {
+                    "title": { "type": "string", "description": "One line, without a task marker." },
+                    "page": { "type": "string", "description": "Page name, or an ISO journal date such as 2026-12-03." },
+                    "parent_task_id": { "type": "string", "description": "Nest under this task instead of naming a page." },
+                    "status": { "type": "string", "description": "TODO (default), DOING, LATER, NOW or WAITING." },
+                    "op_id": { "type": "string", "description": "Optional idempotency key." }
+                }, "required": ["title"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+            },
+            {
                 "name": "complete_task",
                 "description": "Mark a task DONE. Tasks already done, and canceled tasks, are left as they are.",
                 "inputSchema": { "type": "object", "properties": {
@@ -217,7 +229,7 @@ mod tests {
     fn direct_results_carry_the_protocol_result_type() {
         let result = direct_result(RequestKind::ListTools);
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(result["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(result["tools"].as_array().unwrap().len(), 10);
     }
 
     #[test]

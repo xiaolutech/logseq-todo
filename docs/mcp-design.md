@@ -27,23 +27,23 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
-| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `start_task`, `pause_task`, `complete_task` only |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `start_task`, `pause_task`, `complete_task` only |
 | Provenance | `id::`, `source:: agent`, `op::` written as data on agent-created children; informational, not a UI feature |
 
 ### Non-goals
 
-DB graphs, page creation, **task creation**, deleting/moving blocks, replacing any existing text,
-changing dates, arbitrary properties, network transports, a second Markdown parser, and a
-server that runs when the app is closed. These are deferred because neither use case needs them; in
-particular, "record progress as a child bullet" is additive and never has to overwrite user prose.
-When a task is missing, the AI **advises** it this round; `create_task` is a later decision that
-will amend ADR-0003, not a hidden extension of `append_progress`.
+DB graphs, deleting/moving existing blocks, replacing any existing text, changing dates, arbitrary
+properties, network transports, a second Markdown parser, and a server that runs when the app is
+closed. Progress notes stay additive and never overwrite user prose.
 
-Starting and pausing are the one status change the surface allows, because a task an agent works on
-has to look started to the user. `start_task` and `pause_task` are the two directions of the app's
-single start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and `LATER`↔`NOW`. Every
-other marker is refused with `wrong_status` rather than guessed at, and a task already in the
-requested direction answers `changed: false` instead of writing.
+Creation is now in scope, one block at a time: a page, a journal day, or a child of an existing
+task. It amends ADR-0003, which had reserved task and subtask creation to Logseq, because an agent
+that can start and finish a task but not record one it found missing leaves the user to retype it.
+
+Status changes are limited to the app's own transitions: `TODO`↔`DOING` and `LATER`↔`NOW` through
+`presentation::work_status`, plus completion. Any other marker is refused with `wrong_status`
+rather than guessed at, and a task already in the requested direction answers `changed: false`
+instead of writing.
 
 ## 3. Architecture
 
@@ -96,8 +96,8 @@ context: `keywords: string[]` with AND matching across title/page/tags/outline f
 tools, and base task context (fields + `ancestors` + `outline` + `tags`) for `get_task_context`.
 
 Phase 2 is evidence-driven, not built up front: typed keyword syntax (`#tag`, `[[page]]`, quoted
-phrases), page `keywords::` / `alias::` property matching, turning the enrichment flags on by
-default, and `create_task`. Phase 1 defines the flags (`search_pages.include_backlinks`,
+phrases), page `keywords::` / `alias::` property matching, and turning the enrichment flags on by
+default. Phase 1 defines the flags (`search_pages.include_backlinks`,
 `get_task_context.include_references`, `include_backlinks`, `include_siblings`) but leaves all of
 them `false`, so the code path exists without injecting the context. Each phase-2 item needs a test showing the AI actually needs it; none changes the storage
 format, so enabling one later is additive.
@@ -245,7 +245,23 @@ Behaviour:
    the store also keeps a process-local remap so a retry with the old hash id still resolves.
 
 The tool never edits the parent's text, status, dates or any other block. There is deliberately no
-`set_status`, `set_property`, `set_title`, `delete`, `move` or `create_task` tool.
+`set_status`, `set_property`, `set_title`, `delete` or `move` tool.
+
+### `create_task` — write (new block)
+
+Input: `title` (required), then exactly one of `page` or `parent_task_id`, plus optional `status`
+and `op_id`.
+
+`page` accepts a page name or an ISO date. A date is resolved to the page the graph already keeps
+for that day, or the day's journal file is created through `Graph::create_journal`, so the file
+name comes from `:journal/page-title-format` rather than a guess; a page name is created through
+`Graph::create_page` when the graph has no such page yet. `parent_task_id` inserts the task as the
+last child of that task instead, through the same path `append_progress` uses.
+
+`status` is one of `TODO` (the default), `DOING`, `LATER`, `NOW`, `WAITING` or `WAIT`; `DONE` and
+`CANCELED` are refused, because a task created already finished is almost always a mistake. The new
+block carries `id::` and `source:: agent`, and `op::` when `op_id` is given, so a retried call
+answers with the block it already created instead of a duplicate.
 
 ### `start_task` / `pause_task` — write (status only)
 
@@ -275,7 +291,8 @@ being revived. Only a task that is neither is written, which keeps a retried cal
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and `get_task_context` are
 all `readOnlyHint: true`. `append_progress`:
 `destructiveHint: false`, `idempotentHint: true` when `op_id` is supplied. `start_task` and
-`pause_task`, `complete_task`: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`. Tool failures
+`pause_task`, `complete_task`: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`;
+`create_task` is the same but `idempotentHint: true` only with `op_id`. Tool failures
 are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
 `no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
 and `structuredContent` as required by 2026-07-28. `server/discover` advertises only
@@ -301,7 +318,7 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
   amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
   `Command::Mcp`. No other ADR changes.
-- The nine tools are exposed over stdio through the bridge and answer `server/discover`,
+- The ten tools are exposed over stdio through the bridge and answer `server/discover`,
   `tools/list` and `tools/call` with 2026-07-28-shaped results.
 - Unit tests: tool input validation; "current" membership uses the app's view policy; context
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;
