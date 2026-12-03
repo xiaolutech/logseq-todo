@@ -263,6 +263,14 @@ impl Task {
         &self.id
     }
 
+    /// An opaque graph reference: idless references expire instead of aliasing shifted blocks.
+    pub fn reference_id(&self) -> String {
+        match self.block.selector() {
+            BlockSelector::Durable(_) => self.id.to_string(),
+            BlockSelector::Ephemeral(id) => format!("ephemeral:{id}"),
+        }
+    }
+
     pub fn activity_key(&self) -> String {
         self.id.0.clone()
     }

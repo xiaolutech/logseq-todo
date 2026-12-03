@@ -699,8 +699,8 @@ impl TaskStore {
         let tasks = self.list(today, false)?;
         let task = tasks
             .iter()
-            .find(|task| task.id().as_ref() == task_id)
-            .context("Task not found")?;
+            .find(|task| task.reference_id() == task_id)
+            .context("Task reference expired; list tasks again")?;
         let (selector, parent_id) = match task.block.selector().durable_id() {
             Some(id) => (BlockSelector::Durable(id.clone()), task.id().to_string()),
             None => {
@@ -709,8 +709,7 @@ impl TaskStore {
                     .ensure_block_id(task.block.selector())?
                     .into_value();
                 let parent_id = TaskId::durable(&ensured.id).to_string();
-                self.id_remap
-                    .insert(task.id().to_string(), parent_id.clone());
+                self.id_remap.insert(task.reference_id(), parent_id.clone());
                 (ensured.block.selector().clone(), parent_id)
             }
         };

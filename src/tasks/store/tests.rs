@@ -768,7 +768,7 @@ fn mcp_rejects_task_content_and_invalid_operation_keys_before_any_write() {
         "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n",
     ] {
         fs::write(&file, source).unwrap();
-        let id = store.list(date(1), true).unwrap()[0].id().to_string();
+        let id = store.list(date(1), true).unwrap()[0].reference_id();
         let mut invalid: Vec<_> = TaskMarker::ALL
             .into_iter()
             .map(|marker| (format!("{} Injected task", marker.as_str()), None))
@@ -813,6 +813,44 @@ fn mcp_append_child_marks_provenance_and_dedups_by_op_id() {
         .unwrap();
     assert_eq!(first.id, second.id);
     assert_eq!(store.list(date(1), false).unwrap()[0].outline().len(), 1);
+}
+
+#[test]
+fn mcp_stale_references_never_alias_identical_shifted_tasks() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(&file, "- DOING Same\n- DOING Same\n- DOING Same\n").unwrap();
+    let before = store.list(date(1), true).unwrap();
+    let references: Vec<_> = before.iter().map(Task::reference_id).collect();
+    store
+        .append_child(&references[0], "First progress", Some("first"), date(1))
+        .unwrap();
+    let written = fs::read_to_string(&file).unwrap();
+    for reference in &references[1..] {
+        assert!(
+            store
+                .append_child(reference, "Stale progress", None, date(1))
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), written);
+    }
+    let after = store.list(date(1), false).unwrap();
+    assert_eq!(
+        after[1].id(),
+        before[2].id(),
+        "position hashes really do alias"
+    );
+    assert!(!references.contains(&after[1].reference_id()));
+    store
+        .append_child(&after[1].reference_id(), "Second progress", None, date(1))
+        .unwrap();
+    let after = store.list(date(1), false).unwrap();
+    assert_eq!(after[0].outline()[0].bullet().text(), "First progress");
+    assert_eq!(after[1].outline()[0].bullet().text(), "Second progress");
+    assert!(after[2].outline().is_empty());
+    let repeated = store
+        .append_child(&references[0], "First progress", Some("first"), date(1))
+        .unwrap();
+    assert_eq!(repeated.parent_id, after[0].reference_id());
 }
 
 #[test]
