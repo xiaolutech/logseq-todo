@@ -1,5 +1,6 @@
 use chrono::{DateTime, Local, NaiveDate};
 use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui_component::progress::ProgressCircle;
 use logseq_graph::domain::PlanningKind;
 
 use crate::locale::Locale;
@@ -46,9 +47,24 @@ impl RenderOnce for TaskMeta {
             .when_some(self.page, |el, page| {
                 el.child(div().max_w(px(110.)).truncate().child(page))
             })
-            .when_some(self.progress, |el, (done, total)| {
-                el.child(div().child(format!("{done}/{total}")))
-            })
+            .when_some(
+                self.progress.filter(|(_, total)| *total > 0),
+                |el, (done, total)| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                ProgressCircle::new("child-progress")
+                                    .size(px(12.))
+                                    .color(rgb(p.muted))
+                                    .value(done as f32 / total as f32 * 100.),
+                            )
+                            .child(format!("{done}/{total}")),
+                    )
+                },
+            )
             .children(
                 [
                     (PlanningKind::Scheduled, self.scheduled),
