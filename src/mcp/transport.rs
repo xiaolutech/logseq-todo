@@ -51,6 +51,8 @@ fn claim_at(path: &std::path::Path, exclusive: bool) -> Result<Option<fs::File>>
     let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
+        // Some file systems (NFSv4) grant a shared lock only to a readable handle.
+        .read(true)
         .write(true)
         .open(path)
         .with_context(|| format!("Cannot open {}", path.display()))?;
