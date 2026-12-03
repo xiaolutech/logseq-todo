@@ -315,7 +315,7 @@ impl TaskStore {
             // Task blocks still open, innermost last: a block belongs to the nearest one, and a
             // nested task starts its own list instead of extending its ancestors'.
             let mut open: Vec<OpenTask> = Vec::new();
-            for block in &blocks {
+            for (index, block) in blocks.iter().enumerate() {
                 let depth = block.depth();
                 while open.last().is_some_and(|task| task.depth >= depth) {
                     if let Some(task) = open.pop() {
@@ -324,11 +324,17 @@ impl TaskStore {
                     }
                 }
                 stack.truncate(depth as usize);
-                if let Some(task) = open.last_mut() {
+                let text = preview_text(block.text());
+                if let Some(task) = open.last_mut()
+                    && (text.is_some()
+                        || blocks
+                            .get(index + 1)
+                            .is_some_and(|next| next.depth() > depth))
+                {
                     task.outline.push(OutlineEntry {
                         fold: BlockFold::new(block.selector().clone(), folds[&block.preorder()]),
                         bullet: ChildBullet {
-                            text: preview_text(block.text()).unwrap_or_default(),
+                            text: text.unwrap_or_default(),
                             level: depth - task.depth,
                         },
                         task: identities.get(&block.preorder()).cloned(),
