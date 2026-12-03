@@ -6,6 +6,7 @@ mod highlight;
 mod marker;
 mod menu;
 mod meta;
+mod outline;
 mod priority;
 mod row;
 mod source;
@@ -16,6 +17,7 @@ use logseq_graph::domain::{Priority, TaskMarker};
 pub(in crate::ui) use details::{TaskDetails, TaskDetailsEvent};
 #[cfg(test)]
 pub(in crate::ui) use menu::task_menu_item;
+pub(in crate::ui) use outline::OutlineRow;
 pub(in crate::ui) use row::{RowMotion, TaskRow, TaskRowEvent};
 
 /// An edit a task control asks for; the caller decides which task it applies to.

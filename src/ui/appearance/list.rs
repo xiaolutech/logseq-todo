@@ -309,7 +309,9 @@ impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_editor(window, cx);
         let p = Palette::new(self.dark);
-        let content = if self.view == View::Calendar {
+        let content = if let Some(editor) = &self.editor {
+            self.details(editor, p, cx)
+        } else if self.view == View::Calendar {
             self.entries.clear();
             self.calendar(p, cx).into_any_element()
         } else {
@@ -367,11 +369,8 @@ impl Render for TodoApp {
                             .when_some(self.undo_toast(p, cx), |el, toast| {
                                 el.child(deferred(toast).with_priority(2))
                             })
-                            .child(self.theme_toolbar(cx)),
-                    )
-                    .when_some(self.editor.as_ref(), |el, editor| {
-                        el.child(self.details(editor, p, cx))
-                    }),
+                            .when(self.editor.is_none(), |el| el.child(self.theme_toolbar(cx))),
+                    ),
             )
     }
 }

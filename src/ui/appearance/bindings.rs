@@ -1,13 +1,16 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 use logseq_todo::{
     presentation::calendar_buckets,
-    tasks::{TaskId, View},
+    tasks::{Task, TaskId, View},
 };
 
 use super::super::components::task::{
-    RowMotion, TaskDetails, TaskDetailsEvent, TaskRow, TaskRowEvent,
+    OutlineRow, RowMotion, TaskDetails, TaskDetailsEvent, TaskRow, TaskRowEvent,
 };
 use super::super::events::EventHandler;
 use super::super::{Editor, TodoApp};
@@ -79,6 +82,8 @@ impl TodoApp {
         TaskDetails {
             task: task.clone(),
             page: page_label(task, self.locale),
+            view: self.locale.view(self.view),
+            outline: outline_rows(task, &self.tasks),
             input: editor.input.clone(),
             dates: editor.dates.clone(),
             locale: self.locale,
@@ -90,6 +95,8 @@ impl TodoApp {
                 TaskDetailsEvent::Edit(change) => ViewAction::EditTask(id.clone(), change),
                 TaskDetailsEvent::Close => ViewAction::CloseDetails,
                 TaskDetailsEvent::OpenSource => ViewAction::OpenSource(id.clone()),
+                TaskDetailsEvent::Select(task) => ViewAction::SelectTask(task),
+                TaskDetailsEvent::EditSubtask(task, action) => ViewAction::EditTask(task, action),
             }),
         }
         .into_any_element()
@@ -229,6 +236,30 @@ impl TodoApp {
 }
 
 /// The keys `TodoApp::key_down` binds, in legend order.
+fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
+    let tasks: HashMap<_, _> = tasks.iter().map(|task| (task.id(), task)).collect();
+    let mut pending = task
+        .outline()
+        .iter()
+        .rev()
+        .map(|entry| (entry, 0))
+        .collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    while let Some((entry, offset)) = pending.pop() {
+        let task = entry.task().and_then(|id| tasks.get(id)).copied();
+        let level = offset + entry.bullet().level();
+        rows.push(OutlineRow {
+            text: entry.bullet().text().to_owned(),
+            level,
+            task: task.cloned(),
+        });
+        if let Some(task) = task {
+            pending.extend(task.outline().iter().rev().map(|entry| (entry, level)));
+        }
+    }
+    rows
+}
+
 fn shortcuts(lang: Locale) -> Vec<Shortcut> {
     [
         ("j / k", lang.text("shortcut-move")),

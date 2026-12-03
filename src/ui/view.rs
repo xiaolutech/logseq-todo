@@ -61,6 +61,9 @@ impl TodoApp {
     }
 
     pub(super) fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() {
+            self.close_editor(window, cx);
+        }
         if view == View::Calendar && self.view != view {
             self.calendar_anchor = self.today;
         }

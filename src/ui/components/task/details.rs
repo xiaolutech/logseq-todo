@@ -9,31 +9,38 @@ use gpui_component::{
     date_picker::{DatePicker, DatePickerState, DateRangePreset},
     input::{Textarea, TextareaState},
 };
+use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::Task;
+use logseq_todo::tasks::TaskId;
 
 use super::TaskAction;
+use super::marker::StatusCircle;
 use super::menu::{priority_menu, status_menu};
+use super::outline::{OutlineRow, TaskOutline};
+use super::priority::priority_tag;
 use super::source::TaskSource;
 use crate::locale::Locale;
 use crate::ui::day::to_civil;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::glyph;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::ui) enum TaskDetailsEvent {
     Edit(TaskAction),
     Close,
     OpenSource,
+    Select(TaskId),
+    EditSubtask(TaskId, TaskAction),
 }
 
-/// The right-side pane that edits one task: its text, status, priority and planning dates, with
-/// where it lives in the graph. The text and date inputs are owned by the caller's editor.
+/// The full-width task zoom. The caller owns the draft, planning inputs and resolved outline.
 #[derive(IntoElement)]
 pub(in crate::ui) struct TaskDetails {
     pub task: Task,
     /// The page or journal label for the source breadcrumb.
     pub page: String,
+    pub view: String,
+    pub outline: Vec<OutlineRow>,
     pub input: Entity<TextareaState>,
     /// SCHEDULED, then DEADLINE.
     pub dates: [Entity<DatePickerState>; 2],
@@ -46,63 +53,80 @@ pub(in crate::ui) struct TaskDetails {
 }
 
 impl RenderOnce for TaskDetails {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
         let source = TaskSource {
+            view: self.view.clone(),
             page: self.page.clone(),
             ancestors: self.task.ancestors().to_vec(),
-            block_position: self.task.block_position(),
-            title: self.task.title_text().to_owned(),
             locale: self.locale,
             palette: p,
             on_open: self.on_event.map(|()| TaskDetailsEvent::OpenSource),
         };
+        let body = div()
+            .w_full()
+            .max_w(px(768.))
+            .px_6()
+            .pb_10()
+            .child(div().ml(px(32.)).mb_2().child(source))
+            .child(self.text())
+            .child(div().ml(px(32.)).child(self.planning()))
+            .child(div().ml(px(32.)).mt_3().child(TaskOutline {
+                rows: std::mem::take(&mut self.outline),
+                busy: self.busy,
+                palette: p,
+                on_event: self.on_event.clone(),
+            }));
         div()
             .id("task-details")
-            .w(relative(0.40))
-            .max_w(px(348.))
-            .h_full()
-            .overflow_y_scroll()
-            .flex_shrink_0()
-            .border_l_1()
-            .border_color(rgb(p.line))
-            .bg(rgb(p.panel))
-            .p_6()
+            .debug_selector(|| "task-zoom".into())
+            .size_full()
             .flex()
             .flex_col()
-            .gap_6()
+            .bg(rgb(p.canvas))
             .child(self.header())
-            .child(self.text())
-            .child(self.planning())
-            .child(source)
+            .child(
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "task-zoom-{}",
+                        self.task.id()
+                    )))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .justify_center()
+                    .child(body),
+            )
     }
 }
 
 impl TaskDetails {
     fn header(&self) -> Div {
-        let (lang, p) = (self.locale, self.palette);
+        let lang = self.locale;
         div()
             .flex()
             .items_center()
             .justify_between()
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .pb_3()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(p.ink))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(lang.text("task-details")),
-            )
+            .h(px(52.))
+            .px_5()
+            .flex_shrink_0()
             .child(
                 Button::new("close-details")
                     .small()
                     .ghost()
-                    .icon(Icon::empty().path("icons/close.svg"))
-                    .accessibility_label(lang.text("close-details"))
-                    .tooltip(lang.text("close-details"))
+                    .icon(Icon::empty().path("icons/chevron-left.svg"))
+                    .label(self.view.clone())
+                    .accessibility_label(lang.text("back-to-list"))
+                    .tooltip(lang.text("back-to-list"))
                     .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
+            )
+            .child(
+                Button::new("open-in-logseq")
+                    .small()
+                    .ghost()
+                    .label(lang.text("open-in-logseq"))
+                    .on_click(self.on_event.listener(TaskDetailsEvent::OpenSource)),
             )
     }
 
@@ -111,29 +135,46 @@ impl TaskDetails {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_1()
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(p.muted))
-                    .child(lang.text("task-text")),
-            )
-            .child(
-                Textarea::new(&self.input)
-                    .appearance(false)
-                    .h(px(112.))
-                    .p_3()
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(rgb(p.line))
-                    .bg(rgb(p.canvas))
-                    .text_size(px(16.)),
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .child(StatusCircle {
+                        status: self.task.status,
+                        priority: self.task.priority(),
+                        before: None,
+                        enabled: !self.busy,
+                        palette: p,
+                        on_change: self.on_event.map(TaskDetailsEvent::Edit),
+                    })
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Textarea::new(&self.input)
+                                .appearance(false)
+                                .bordered(false)
+                                .aria_label(lang.text("task-text"))
+                                .px_0()
+                                .py_0()
+                                .text_size(px(24.))
+                                .line_height(px(32.))
+                                .font_weight(FontWeight::BOLD),
+                        ),
+                    ),
             )
             .when_some(self.error.clone(), |el, error| {
-                el.child(div().text_xs().text_color(rgb(p.red)).child(error))
+                el.child(
+                    div()
+                        .ml(px(32.))
+                        .text_xs()
+                        .text_color(rgb(p.red))
+                        .child(error),
+                )
             })
             .child(
                 div()
+                    .ml(px(32.))
                     .text_xs()
                     .text_color(rgb(p.faint))
                     .child(if self.busy {
@@ -151,7 +192,7 @@ impl TaskDetails {
             self.task.status,
             Button::new("detail-status")
                 .small()
-                .outline()
+                .ghost()
                 .label(format!("{}  ▾", self.task.status.as_str()))
                 .disabled(self.busy),
             &on_change,
@@ -160,88 +201,109 @@ impl TaskDetails {
             self.task.priority(),
             Button::new("detail-priority")
                 .small()
-                .outline()
-                .label(self.task.priority().map_or_else(
-                    || format!("{}  ▾", lang.text("no-priority")),
-                    |priority| format!("⚑ {}  ▾", priority.as_str()),
-                ))
+                .ghost()
+                .child(priority_tag(self.task.priority(), p))
                 .disabled(self.busy),
             self.locale,
             &on_change,
         );
         let field = |label: String| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(div().text_xs().text_color(rgb(p.muted)).child(label))
+            div().min_w_0().flex().items_center().gap_2().child(
+                div()
+                    .w(px(64.))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(rgb(p.muted))
+                    .child(label),
+            )
         };
         let dates = self
             .dates
             .iter()
-            .zip([
-                (lang.text("scheduled"), "icons/calendar.svg"),
-                (lang.text("deadline"), "icons/calendar-clock.svg"),
-            ])
-            .map(|(state, (label, icon))| self.date_field(state, label, icon));
+            .zip([lang.text("scheduled"), lang.text("deadline")])
+            .map(|(state, label)| {
+                field(label).child(div().min_w_0().flex_1().child(self.date_field(state)))
+            });
+        let total = self.outline.iter().filter(|row| row.task.is_some()).count();
+        let completed = self
+            .outline
+            .iter()
+            .filter(|row| {
+                row.task
+                    .as_ref()
+                    .is_some_and(|task| task.status == TaskMarker::Done)
+            })
+            .count();
         div()
-            .border_t_1()
+            .mt_3()
+            .border_b_1()
             .border_color(rgb(p.line))
-            .pt_3()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .gap_5()
-                    .child(field(lang.text("status")).child(status))
-                    .child(field(lang.text("priority")).child(priority)),
-            )
+            .pb_4()
+            .grid()
+            .grid_cols(2)
+            .gap_x_5()
+            .gap_y_2()
+            .child(field(lang.text("status")).child(status))
+            .child(field(lang.text("priority")).child(priority))
             .children(dates)
+            .child(
+                field(lang.text("page")).child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .child(self.page.clone()),
+                ),
+            )
+            .when(total > 0, |el| {
+                el.child(
+                    field(lang.text("progress")).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(64.))
+                                    .h(px(4.))
+                                    .rounded_full()
+                                    .bg(rgb(p.line))
+                                    .child(
+                                        div()
+                                            .w(relative(completed as f32 / total as f32))
+                                            .h_full()
+                                            .rounded_full()
+                                            .bg(rgb(p.muted)),
+                                    ),
+                            )
+                            .child(format!("{completed}/{total}")),
+                    ),
+                )
+            })
     }
 
-    fn date_field(
-        &self,
-        state: &Entity<DatePickerState>,
-        label: String,
-        icon: &'static str,
-    ) -> Div {
-        let (lang, p, today) = (self.locale, self.palette, self.today);
+    fn date_field(&self, state: &Entity<DatePickerState>) -> Div {
+        let (lang, today) = (self.locale, self.today);
         let next_week = today + Days::new(7 - u64::from(today.weekday().num_days_from_monday()));
         let presets = [
             (lang.text("today"), today),
             (lang.text("tomorrow"), today + Days::new(1)),
             (lang.text("next-week"), next_week),
         ];
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(rgb(p.muted))
-                    .child(glyph(icon, 14., p.muted))
-                    .child(label),
-            )
-            .child(
-                DatePicker::new(state)
-                    .w_full()
-                    .placeholder(lang.text("no-date"))
-                    .cleanable(true)
-                    .disabled(self.busy)
-                    .presets(
-                        presets
-                            .into_iter()
-                            .map(|(label, day)| DateRangePreset::single(label, to_civil(day)))
-                            .collect(),
-                    ),
-            )
+        div().min_w_0().child(
+            DatePicker::new(state)
+                .small()
+                .appearance(false)
+                .w_full()
+                .placeholder(lang.text("no-date"))
+                .cleanable(true)
+                .disabled(self.busy)
+                .presets(
+                    presets
+                        .into_iter()
+                        .map(|(label, day)| DateRangePreset::single(label, to_civil(day)))
+                        .collect(),
+                ),
+        )
     }
 }
