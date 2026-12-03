@@ -80,6 +80,7 @@ impl TodoApp {
             close_after_save: false,
             _subscriptions: subscriptions,
         });
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
