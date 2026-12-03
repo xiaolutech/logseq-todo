@@ -2,8 +2,11 @@
 
 use std::{path::PathBuf, time::Duration};
 
+use async_channel::Sender;
+use chrono::NaiveDate;
 use gpui::Context;
 use logseq_graph::engine::WriteError;
+use logseq_todo::mcp::{self, Request};
 use logseq_todo::tasks::{
     Change, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View,
 };
@@ -77,6 +80,107 @@ impl TodoApp {
                     self.in_flight = true;
                     self.spawn_refresh(store, changes, cx);
                 }
+                Command::Mcp { request, reply } => match &request.kind {
+                    mcp::RequestKind::Call { .. } => {
+                        let Some(store) = self.store.take() else {
+                            let _ = reply.try_send(mcp::no_graph(&request.id));
+                            continue;
+                        };
+                        let tasks = self.tasks.clone();
+                        let today = (self.clock)().date_naive();
+                        self.in_flight = true;
+                        self.spawn_mcp(store, tasks, today, request, reply, cx);
+                    }
+                    _ => {
+                        let _ = reply.try_send(mcp::direct_response(&request));
+                    }
+                },
+            }
+        }
+    }
+
+    fn spawn_mcp(
+        &mut self,
+        mut store: TaskStore,
+        tasks: Vec<Task>,
+        today: NaiveDate,
+        request: Request,
+        reply: Sender<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = request.id.clone();
+        let operation = cx.background_executor().spawn(async move {
+            let mut remap = None;
+            let response = match request.kind {
+                mcp::RequestKind::Call { name, arguments } => {
+                    let result = mcp::execute(&mut store, &tasks, today, &name, &arguments);
+                    let result: serde_json::Value =
+                        serde_json::from_str(&result).unwrap_or_default();
+                    if name == "append_progress"
+                        && result.get("isError") == Some(&serde_json::json!(false))
+                    {
+                        let old = arguments
+                            .get("task_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        let new = result
+                            .get("structuredContent")
+                            .and_then(|value| value.get("parent_id"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        remap = old.zip(new);
+                    }
+                    serde_json::to_string(&mcp::success(&id, result)).unwrap_or_default()
+                }
+                _ => mcp::direct_response(&request),
+            };
+            // The watcher cannot see an index update from our own write as a file change, so the
+            // list has to be refreshed here or tool calls would keep answering stale ids.
+            let refreshed = store.list(today, false).unwrap_or(tasks);
+            (store, response, refreshed, remap)
+        });
+        cx.spawn(async move |this, cx| {
+            let (store, response, refreshed, remap) = operation.await;
+            let _ = reply.send(response).await;
+            this.update(cx, |app, cx| {
+                app.in_flight = false;
+                app.store = Some(store);
+                if let Some((old, new)) = remap {
+                    app.remap_task_id(&old, &new);
+                }
+                app.tasks = refreshed;
+                app.sync_dates = true;
+                app.pump(cx);
+                app.refresh_day(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// An MCP write may turn a hash `TaskId` into a durable one; move held ids and queued work.
+    fn remap_task_id(&mut self, old: &str, new: &str) {
+        let old = TaskId::from_stored(old);
+        let new = TaskId::from_stored(new);
+        if self.selected.as_ref() == Some(&old) {
+            self.selected = Some(new.clone());
+        }
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.task == old) {
+            editor.task = new.clone();
+        }
+        for command in &mut self.pending {
+            match command {
+                Command::Edit { id, .. } | Command::Jump(id) if *id == old => *id = new.clone(),
+                Command::Mcp { request, .. } => {
+                    if let mcp::RequestKind::Call { arguments, .. } = &mut request.kind
+                        && arguments.get("task_id").and_then(serde_json::Value::as_str)
+                            == Some(old.as_ref())
+                    {
+                        arguments["task_id"] = serde_json::json!(new.as_ref());
+                    }
+                }
+                _ => {}
             }
         }
     }

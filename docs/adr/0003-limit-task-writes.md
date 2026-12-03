@@ -18,3 +18,9 @@ Single-task pages may persist folds on existing task and note blocks; list discl
 ## Consequences
 
 Scheduled and deadline fields can be cleared independently. Changing a date preserves the existing time range and repeater. Conflicting writes are reported instead of silently overwriting external changes.
+
+## Amendment (2026-12-03)
+
+ADR-0011 permits the embedded MCP server to append one child bullet under an existing task. The
+write is additive, conflict-checked and carries provenance. Text replacement, arbitrary property
+writes and task creation remain outside the app.

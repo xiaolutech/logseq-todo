@@ -15,3 +15,4 @@ Use the title, status, date, context, decision, and consequences format below.
 | [0009](0009-build-a-component-based-ui.md) | Build a component-based UI | Accepted |
 | [0010](0010-date-a-task-by-its-journal-page.md) | Date a task by its journal page | Accepted |
 | [0011](0011-separate-list-disclosure-from-graph-folding.md) | Separate list disclosure from graph folding | Accepted |
+| [0012](0012-mcp-in-the-gui-client.md) | Embed an MCP server in the GUI client | Accepted |

@@ -1,0 +1,499 @@
+//! Tool execution over the app's loaded task model and its single-writer store.
+
+use chrono::{Datelike as _, NaiveDate};
+use logseq_graph::domain::{PlanningKind, TaskMarker, page_name_key};
+use serde_json::{Value, json};
+
+use crate::{
+    presentation::task_hierarchy,
+    tasks::{Task, TaskStore, View, status_group},
+};
+
+fn ok(data: Value) -> Value {
+    let text = serde_json::to_string(&data).unwrap_or_default();
+    json!({
+        "resultType": "complete",
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": data,
+        "isError": false,
+    })
+}
+
+fn tool_error(code: &str, message: impl std::fmt::Display) -> Value {
+    let data = json!({ "error": { "code": code, "message": message.to_string() } });
+    let text = serde_json::to_string(&data).unwrap_or_default();
+    json!({
+        "resultType": "complete",
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": data,
+        "isError": true,
+    })
+}
+
+fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
+    match args.get(key) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(values)) => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("{key} must be an array of strings"))
+            })
+            .collect(),
+        Some(_) => Err(format!("{key} must be an array of strings")),
+    }
+}
+
+fn required_string(args: &Value, key: &str) -> Result<String, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{key} is required"))
+}
+
+fn flag(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Fold separators so a repo name can find a page named with spaces.
+fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| {
+            if matches!(c, '-' | '_' | '/' | '.') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn matches(haystack: &str, keywords: &[String]) -> bool {
+    let haystack = normalize(haystack);
+    keywords
+        .iter()
+        .all(|word| haystack.contains(&normalize(word)))
+}
+
+fn task_fields(task: &Task, today: NaiveDate) -> Value {
+    let views: Vec<_> = [View::Today, View::Overdue]
+        .into_iter()
+        .filter(|view| view.includes(task, today))
+        .map(|view| view.label())
+        .collect();
+    json!({
+        "id": task.id().to_string(),
+        "title": task.title_text(),
+        "status": task.status.as_str(),
+        "priority": task.priority().map(|priority| priority.as_str()),
+        "page": task.page(),
+        "journal_date": task.journal_date().map(|day| day.to_string()),
+        "scheduled": task.date(PlanningKind::Scheduled).map(|day| day.to_string()),
+        "deadline": task.date(PlanningKind::Deadline).map(|day| day.to_string()),
+        "views": views,
+        "child_count": task.outline().len(),
+    })
+}
+
+fn current(tasks: &[Task], today: NaiveDate, keywords: &[String]) -> Vec<usize> {
+    (0..tasks.len())
+        .filter(|&index| {
+            let task = &tasks[index];
+            (View::Today.includes(task, today) || View::Overdue.includes(task, today))
+                && (keywords.is_empty()
+                    || matches(&format!("{} {}", task.title_text(), task.page()), keywords))
+        })
+        .collect()
+}
+
+fn active(task: &Task, include_done: bool) -> bool {
+    include_done
+        || !matches!(
+            status_group(task.status),
+            TaskMarker::Done | TaskMarker::Canceled
+        )
+}
+
+fn haystack(task: &Task) -> String {
+    let mut parts = vec![task.title_text().to_owned(), task.page().to_owned()];
+    parts.extend(task.tags().iter().map(|tag| tag.name.clone()));
+    parts.extend(
+        task.outline()
+            .iter()
+            .map(|entry| entry.bullet().text().to_owned()),
+    );
+    parts.join("\n")
+}
+
+fn snippet(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= 120 {
+        return trimmed.to_owned();
+    }
+    let mut out: String = trimmed.chars().take(117).collect();
+    out.push('…');
+    out
+}
+
+fn page_match(page: &str, input: &str) -> bool {
+    if NaiveDate::parse_from_str(input, "%Y-%m-%d").is_ok() {
+        return page == input || normalize(page).contains(&normalize(input));
+    }
+    normalize(page) == normalize(input)
+        || page_name_key(page) == page_name_key(input)
+        || date_alias(page, input)
+}
+
+fn date_alias(page: &str, input: &str) -> bool {
+    let Ok(date) = NaiveDate::parse_from_str(input, "%Y-%m-%d") else {
+        return false;
+    };
+    let folded = normalize(page);
+    let day = format!("{:04} {:02} {:02}", date.year(), date.month(), date.day());
+    folded == day
+}
+
+fn find_task<'a>(tasks: &'a [Task], id: &str) -> Option<(usize, &'a Task)> {
+    tasks
+        .iter()
+        .enumerate()
+        .find(|(_, task)| task.id().as_ref() == id)
+}
+
+/// Execute one tool call and return one `tools/call` result as a JSON string.
+pub fn execute(
+    store: &mut TaskStore,
+    tasks: &[Task],
+    today: NaiveDate,
+    name: &str,
+    args: &Value,
+) -> String {
+    serde_json::to_string(&execute_tool(store, tasks, today, name, args)).unwrap_or_default()
+}
+
+fn execute_tool(
+    store: &mut TaskStore,
+    tasks: &[Task],
+    today: NaiveDate,
+    name: &str,
+    args: &Value,
+) -> Value {
+    match name {
+        "list_current_tasks" => match strings(args, "keywords") {
+            Err(error) => tool_error("invalid_arguments", error),
+            Ok(keywords) => ok(json!(
+                current(tasks, today, &keywords)
+                    .into_iter()
+                    .map(|index| task_fields(&tasks[index], today))
+                    .collect::<Vec<_>>()
+            )),
+        },
+        "list_page_tasks" => {
+            let page = match required_string(args, "page") {
+                Ok(page) => page,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let include_done = flag(args, "include_done");
+            let indices: Vec<usize> = tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, task)| active(task, include_done) && page_match(task.page(), &page))
+                .map(|(index, _)| index)
+                .collect();
+            let hierarchy = task_hierarchy(tasks, &indices);
+            let rows: Vec<Value> = indices
+                .into_iter()
+                .map(|index| {
+                    let mut row = task_fields(&tasks[index], today);
+                    row["depth"] =
+                        json!(hierarchy.get(&index).map(|entry| entry.depth).unwrap_or(0));
+                    row
+                })
+                .collect();
+            ok(json!(rows))
+        }
+        "search_tasks" => match strings(args, "keywords") {
+            Err(error) => tool_error("invalid_arguments", error),
+            Ok(keywords) if keywords.is_empty() => {
+                tool_error("invalid_arguments", "keywords is required")
+            }
+            Ok(keywords) => {
+                let include_done = flag(args, "include_done");
+                let rows: Vec<Value> = tasks
+                    .iter()
+                    .filter(|task| active(task, include_done))
+                    .filter_map(|task| {
+                        let text = haystack(task);
+                        matches(&text, &keywords).then(|| {
+                            let mut row = task_fields(task, today);
+                            row["snippet"] = json!(snippet(&text));
+                            row
+                        })
+                    })
+                    .collect();
+                ok(json!(rows))
+            }
+        },
+        "search_pages" => match strings(args, "keywords") {
+            Err(error) => tool_error("invalid_arguments", error),
+            Ok(keywords) if keywords.is_empty() => {
+                tool_error("invalid_arguments", "keywords is required")
+            }
+            Ok(keywords) => {
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(20)
+                    .min(100) as usize;
+                let pages = match store.pages() {
+                    Ok(pages) => pages,
+                    Err(error) => return tool_error("graph", error),
+                };
+                let include_backlinks = flag(args, "include_backlinks");
+                let rows: Vec<Value> = pages
+                    .into_iter()
+                    .filter(|page| {
+                        matches(&page.name, &keywords)
+                            || page
+                                .journal_date
+                                .is_some_and(|day| matches(&day.to_string(), &keywords))
+                    })
+                    .take(limit)
+                    .map(|page| {
+                        let mut row = json!({
+                            "name": page.name,
+                            "journal_date": page.journal_date.map(|day| day.to_string()),
+                            "block_count": page.block_count,
+                        });
+                        if include_backlinks {
+                            let backlinks = store
+                                .backlinks(&page.name)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .take(3)
+                                .map(|link| json!({ "page": link.page, "text": link.text }))
+                                .collect::<Vec<_>>();
+                            row["backlinks"] = json!(backlinks);
+                        }
+                        row
+                    })
+                    .collect();
+                ok(json!(rows))
+            }
+        },
+        "get_task_context" => {
+            let id = match required_string(args, "task_id") {
+                Ok(id) => id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let resolved = store.resolve_id(&id);
+            let Some((_, task)) = find_task(tasks, &resolved) else {
+                return tool_error("not_found", format!("No task with id {id}"));
+            };
+            let mut row = task_fields(task, today);
+            row["ancestors"] = json!(task.ancestors());
+            row["outline"] = json!(
+                task.outline()
+                    .iter()
+                    .map(|entry| {
+                        json!({
+                            "text": entry.bullet().text(),
+                            "level": entry.bullet().level(),
+                            "task_id": entry.task().map(ToString::to_string),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            );
+            row["tags"] = json!(task.tags().iter().map(|tag| &tag.name).collect::<Vec<_>>());
+            if flag(args, "include_references") {
+                row["references"] = json!(references(store, task));
+            }
+            if flag(args, "include_backlinks") {
+                row["backlinks"] = json!(
+                    store
+                        .backlinks(task.page())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|link| json!({ "page": link.page, "text": link.text }))
+                        .collect::<Vec<_>>()
+                );
+            }
+            if flag(args, "include_siblings") {
+                row["siblings"] = json!(
+                    tasks
+                        .iter()
+                        .filter(|other| other.page() == task.page() && other.id() != task.id())
+                        .map(|other| {
+                            json!({
+                                "id": other.id().to_string(),
+                                "title": other.title_text(),
+                                "status": other.status.as_str(),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                );
+            }
+            ok(row)
+        }
+        "append_progress" => {
+            let id = match required_string(args, "task_id") {
+                Ok(id) => id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let text = match required_string(args, "text") {
+                Ok(text) => text,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            if text.contains('\n') || text.contains('\r') {
+                return tool_error("invalid_text", "Progress text must be one line.");
+            }
+            let op_id = args.get("op_id").and_then(Value::as_str).map(str::to_owned);
+            match store.append_child(&id, &text, op_id.as_deref(), today) {
+                Ok(append) => ok(json!({
+                    "id": append.id,
+                    "parent_id": append.parent_id,
+                    "task_id": id,
+                })),
+                Err(error) => {
+                    let code = if error
+                        .downcast_ref::<logseq_graph::engine::WriteError>()
+                        .is_some()
+                    {
+                        "stale"
+                    } else {
+                        "write"
+                    };
+                    tool_error(code, error)
+                }
+            }
+        }
+        other => tool_error("unknown_tool", format!("Unknown tool: {other}")),
+    }
+}
+
+fn references(store: &mut TaskStore, task: &Task) -> Vec<Value> {
+    use logseq_graph::document::PageFacts;
+
+    let mut page_refs = Vec::new();
+    let mut block_refs = Vec::new();
+    for text in std::iter::once(task.block_text())
+        .chain(task.outline().iter().map(|entry| entry.bullet().text()))
+    {
+        let source = format!("- {}\n", text.replace('\n', "\n  "));
+        let facts = PageFacts::extract(&logseq_graph::document::PageDocument::parse(&source));
+        if let Some(block) = facts.blocks().first() {
+            let links = block.content_links();
+            page_refs.extend(links.page_refs().iter().cloned());
+            block_refs.extend(links.block_refs().iter().cloned());
+        }
+    }
+    let mut out: Vec<Value> = page_refs
+        .into_iter()
+        .map(|page| json!({ "kind": "page", "target": page }))
+        .collect();
+    for id in block_refs {
+        let resolved = store.resolve_ref(&id).unwrap_or_default();
+        out.push(json!({ "kind": "block", "target": id, "resolved": resolved }));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyword_matching_folds_repo_separators() {
+        let words = vec!["logseq-todo".to_owned()];
+        assert!(matches("Logseq Todo", &words));
+        assert!(!matches("Logseq Notes", &words));
+        assert!(matches(
+            "MCP stdio",
+            &["mcp".to_owned(), "stdio".to_owned()]
+        ));
+    }
+
+    #[test]
+    fn tools_read_and_append_against_a_fixture_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(&file, "- TODO [#A] Ship MCP #mcp\n  - first note\n").unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let found: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "search_tasks",
+            &json!({ "keywords": ["mcp"] }),
+        ))
+        .unwrap();
+        assert_eq!(found["isError"], false);
+        let rows = found["structuredContent"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        let id = rows[0]["id"].as_str().unwrap().to_owned();
+
+        let context: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "get_task_context",
+            &json!({ "task_id": id }),
+        ))
+        .unwrap();
+        assert_eq!(context["isError"], false);
+        assert_eq!(context["structuredContent"]["tags"][0], "mcp");
+        assert_eq!(
+            context["structuredContent"]["outline"][0]["text"],
+            "first note"
+        );
+        assert!(context["structuredContent"].get("references").is_none());
+
+        let args = json!({
+            "task_id": id,
+            "text": "halfway there",
+            "op_id": "step-1",
+        });
+        let first: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &args,
+        ))
+        .unwrap();
+        assert_eq!(first["isError"], false);
+        let again: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &args,
+        ))
+        .unwrap();
+        assert_eq!(
+            first["structuredContent"]["id"],
+            again["structuredContent"]["id"]
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("source:: agent")
+        );
+    }
+
+    #[test]
+    fn page_lookup_accepts_names_and_journal_days() {
+        assert!(page_match("Logseq Todo", "logseq-todo"));
+        assert!(page_match("2026-12-03", "2026-12-03"));
+        assert!(!page_match("Studio", "2026-12-03"));
+    }
+}

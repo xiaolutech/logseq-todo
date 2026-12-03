@@ -28,6 +28,7 @@ use gpui::{
     Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, PathPromptOptions,
     Window, px,
 };
+use logseq_todo::mcp;
 use logseq_todo::presentation::{CalendarMode, Group, work_status};
 use logseq_todo::tasks::{Change, Task, TaskId, TaskStore, View};
 
@@ -57,6 +58,7 @@ pub struct TodoApp {
     clock: Box<dyn Fn() -> DateTime<Local>>,
     _day_timer: gpui::Task<()>,
     _day_activation: gpui::Subscription,
+    _mcp: gpui::Task<()>,
     pending: VecDeque<Command>,
     in_flight: bool,
     error: Option<String>,
@@ -118,6 +120,26 @@ impl TodoApp {
         focus.focus(window, cx);
         let (_day_timer, _day_activation) = day::observe(window, cx);
         let today = clock().date_naive();
+        let (mcp_queue, mcp_incoming) = async_channel::unbounded::<mcp::Envelope>();
+        if !cfg!(test)
+            && let Err(error) = mcp::start_server(mcp_queue)
+        {
+            eprintln!("MCP server could not start: {error}");
+        }
+        let _mcp = cx.spawn(async move |this, cx| {
+            while let Ok(envelope) = mcp_incoming.recv().await {
+                this.update(cx, |app, cx| {
+                    app.enqueue(
+                        Command::Mcp {
+                            request: envelope.request,
+                            reply: envelope.reply,
+                        },
+                        cx,
+                    );
+                })
+                .ok();
+            }
+        });
         Self {
             locale,
             store: None,
@@ -134,6 +156,7 @@ impl TodoApp {
             clock: Box::new(clock),
             _day_timer,
             _day_activation,
+            _mcp,
             pending: VecDeque::new(),
             in_flight: false,
             error: None,

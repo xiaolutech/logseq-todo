@@ -1,0 +1,36 @@
+# ADR-0012: Embed an MCP server in the GUI client
+
+Status: Accepted
+Date: 2026-12-03
+
+## Context
+
+A local AI assistant needs to read the tasks the user currently has to do and to write stage
+completions back as child bullets while working on a task. Giving the assistant raw file access
+would create a second writer, and a separate server process would duplicate the app's graph index
+and conflict handling.
+
+## Decision
+
+The GUI client hosts the MCP server itself and exposes it on a loopback socket protected by a
+per-install token. `logseq-todo --mcp-stdio` is a stdin/stdout relay to that socket; it contains no
+graph logic. The client speaks only MCP 2026-07-28.
+
+Every MCP request becomes a `Command::Mcp` on the single queue from ADR-0005, so the app is the only
+writer and the assistant never edits Markdown directly. The tool surface is deliberately narrow:
+`list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context` and
+`append_progress`. Reads come from the app's loaded task model and the embedded library's fact
+reads; the only write appends one child bullet under an existing task, with `id::`, `source:: agent`
+and an optional `op::` idempotency key.
+
+Keywords are `string[]` with AND matching. Richer keyword syntax, page-property matching,
+link-heavy context and `create_task` are deferred until a test shows they are needed; enrichment
+flags ship disabled by default.
+
+## Consequences
+
+The assistant can align coding work with Logseq without a second writer or a second index. When
+the app is closed the MCP endpoint does not exist. Appending a child is allowed to come from MCP
+(amending ADR-0003); replacing text, creating tasks, deleting, moving and changing status or dates
+remain outside the MCP surface. Tool failures are reported with `isError` in the MCP result, not as
+protocol errors, so the assistant can correct itself.
