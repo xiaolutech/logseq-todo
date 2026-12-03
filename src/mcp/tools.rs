@@ -21,6 +21,17 @@ fn ok(data: Value) -> Value {
     })
 }
 
+/// `op_id` once made a retried write answer with the first block. A caller still sending it
+/// expects that, so it is refused rather than ignored into a duplicate.
+fn retired_op_id(args: &Value) -> Option<Value> {
+    args.get("op_id").map(|_| {
+        tool_error(
+            "invalid_arguments",
+            "op_id is no longer supported and a repeated call writes again; read the page before retrying.",
+        )
+    })
+}
+
 pub(super) fn tool_error(code: &str, message: impl std::fmt::Display) -> Value {
     let data = json!({ "error": { "code": code, "message": message.to_string() } });
     let text = serde_json::to_string(&data).unwrap_or_default();
@@ -385,6 +396,9 @@ fn execute_tool(
             ok(row)
         }
         "append_progress" => {
+            if let Some(error) = retired_op_id(args) {
+                return error;
+            }
             let id = match required_string(args, "task_id") {
                 Ok(id) => id,
                 Err(error) => return tool_error("invalid_arguments", error),
@@ -497,6 +511,9 @@ fn execute_tool(
             }
         }
         "create_task" => {
+            if let Some(error) = retired_op_id(args) {
+                return error;
+            }
             let title = match required_string(args, "title") {
                 Ok(title) => title,
                 Err(error) => return tool_error("invalid_arguments", error),
@@ -736,6 +753,43 @@ mod tests {
         let written = std::fs::read_to_string(&file).unwrap();
         assert!(!written.contains("source::"), "{written}");
         assert!(!written.contains("op::"), "{written}");
+    }
+
+    #[test]
+    fn a_retired_op_id_is_refused_before_anything_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        let original = "- TODO Ship MCP\n  id:: 55555555-5555-4555-8555-555555555555\n";
+        std::fs::write(&file, original).unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        for (name, args) in [
+            (
+                "append_progress",
+                json!({
+                    "task_id": "id:55555555-5555-4555-8555-555555555555",
+                    "text": "halfway there",
+                    "op_id": "progress-1",
+                }),
+            ),
+            (
+                "create_task",
+                json!({ "title": "Prepare release", "page": "Studio", "op_id": "release-prep" }),
+            ),
+        ] {
+            let out: Value =
+                serde_json::from_str(&execute(&mut store, &tasks, today, name, &args)).unwrap();
+            assert_eq!(out["isError"], true, "{name}");
+            assert_eq!(
+                out["structuredContent"]["error"]["code"], "invalid_arguments",
+                "{name}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
     }
 
     #[test]

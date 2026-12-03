@@ -77,7 +77,8 @@ task text only. Moving blocks, changing dates, priority and arbitrary properties
 ## Amendment (2026-12-03, no bookkeeping in the graph)
 
 The provenance and idempotency properties are withdrawn: `append_progress` and `create_task` write
-`id::` and nothing else, and neither tool takes an `op_id`.
+`id::` and nothing else, and neither tool takes an `op_id`. A call that still passes one is refused
+with `invalid_arguments` before anything is written, rather than ignored into a duplicate.
 
 The graph is the user's notes. `source:: agent` put a claim about the writer into every block an
 agent created, unconditionally and with no setting to turn it off, and `source::` already means a
