@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Build the app, install it over /Applications/Logseq Todo.app and reopen it.
+#
+# The single local entry point for "build it and run it as an app". It resolves the project
+# toolchain itself: a shell that exported RUSTUP_TOOLCHAIN to an older rustup build would
+# otherwise fail to compile gpui, which is exactly the trap that makes a hand-run build look
+# broken. It quits the running copy, swaps the bundle and launches the new one, so the app in
+# /Applications is never a stale build.
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+bundle_id="$(cat packaging/identifier)"
+built="target/release/Logseq Todo.app"
+dest="/Applications/Logseq Todo.app"
+
+# The destination is a fixed path; refuse anything that would delete outside /Applications.
+case "$dest" in
+    /Applications/*.app) ;;
+    *) echo "install-mac: refusing to write outside /Applications: $dest" >&2; exit 1 ;;
+esac
+
+find_tool() {
+    for candidate in "$@"; do
+        [ -n "$candidate" ] && [ -x "$candidate" ] && printf '%s\n' "$candidate" && return 0
+    done
+    return 1
+}
+
+mise=$(find_tool "${MISE:-}" "$HOME/.local/bin/mise" /opt/homebrew/bin/mise /usr/local/bin/mise "$(command -v mise 2>/dev/null || true)" || true)
+if [ -z "$mise" ]; then
+    echo "install-mac: mise not found; install it or set MISE" >&2
+    exit 1
+fi
+
+echo "Building Logseq Todo"
+"$mise" exec -- ./script/bundle-mac build
+./script/bundle-mac sign
+
+echo "Quitting the running copy"
+osascript -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1 || true
+for _ in $(seq 1 40); do
+    pgrep -f "$dest/Contents/MacOS/logseq-todo" >/dev/null || break
+    sleep 0.25
+done
+
+echo "Installing to $dest"
+stage="$(dirname "$dest")/.Logseq Todo.app.new"
+rm -rf "$stage"
+cp -R "$built" "$stage"
+rm -rf "$dest"
+mv "$stage" "$dest"
+
+echo "Opening $dest"
+open "$dest"

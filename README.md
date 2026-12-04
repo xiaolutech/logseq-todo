@@ -62,4 +62,12 @@ release binary in the installer, and needs the Inno Setup 6 compiler.
 mise exec -- just check
 ```
 
+Build, install into `/Applications` and reopen the app (replaces the running copy):
+
+```sh
+just install
+```
+
+Or run the working tree without packaging it: `just run [graph]`.
+
 See [AGENTS.md](AGENTS.md) and [docs/adr/](docs/adr/) for architecture decisions.

@@ -13,3 +13,12 @@ clean-cache:
 
 mcp-build:
     ./script/mcp-build
+
+# Build, install into /Applications and reopen the app.
+[macos]
+install:
+    ./script/install-mac
+
+# Run the working tree without packaging it: `just run [graph]`.
+run *args:
+    mise exec -- cargo run --release -- {{args}}
