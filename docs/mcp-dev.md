@@ -23,11 +23,11 @@ that is the only way its settings differ from the app's. See [Run it](#run-it).
 ## Run it
 
 ```bash
-cargo run --bin mcp-dev -- /path/to/graph
+cargo run --bin mcp-dev --features mcp-dev -- /path/to/graph
 # or
-LOGSEQ_GRAPH=/path/to/graph cargo run --bin mcp-dev
+LOGSEQ_GRAPH=/path/to/graph cargo run --bin mcp-dev --features mcp-dev
 # serve with MCP on and a chosen port, without touching the settings file
-cargo run --bin mcp-dev -- --mcp-enabled --mcp-port 41235 /path/to/graph
+cargo run --bin mcp-dev --features mcp-dev -- --mcp-enabled --mcp-port 41235 /path/to/graph
 ```
 
 `--mcp-enabled` and `--mcp-port <n>` are laid over the settings file after it is read and are never
@@ -36,6 +36,9 @@ wins over file, and a flag left out keeps the file's value. `--help` (or `-h`) p
 unknown option is an error rather than being taken as a graph path; a `--mcp-port` that is not a
 number is refused. The graph can be the positional argument or `LOGSEQ_GRAPH`, in either order with
 the flags.
+
+The `mcp-dev` feature exists so a release build leaves the binary out: maturin packages every
+binary of the crate, and this one is not for users.
 
 The graph falls back to the default graph in the settings. The server prints the address it bound
 and then serves until the process is stopped.

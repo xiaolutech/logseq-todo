@@ -41,6 +41,16 @@ gpui-base = { version = "=0.12.0", features = ["test-support"] }
 gpui-component = { version = "=0.12.0", features = ["test-support"] }
 tempfile = "=3.27.0"
 
+# Named in the manifest so a release build leaves it out: maturin packages every binary of the
+# crate, and ADR-0013 keeps this one out of shipped artifacts.
+[[bin]]
+name = "mcp-dev"
+path = "src/bin/mcp-dev.rs"
+required-features = ["mcp-dev"]
+
+[features]
+mcp-dev = []
+
 [[test]]
 name = "macos_text"
 harness = false

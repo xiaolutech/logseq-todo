@@ -20,8 +20,9 @@ owns, listing fresh before every call because nothing is watching the graph.
 
 It and the app never run together: one index, one graph, one writer. App processes hold a lock
 file shared and the dev server holds it exclusively, for the life of each process, so whichever
-starts second refuses. It is not in a
-release bundle — `script/bundle-*` ships the app only.
+starts second refuses. It is not in a release bundle — `script/bundle-*` ships the app only — and
+it sits behind the `mcp-dev` Cargo feature, so the wheel ADR-0014 publishes does not carry it
+either.
 
 ## Consequences
 

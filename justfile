@@ -1,7 +1,7 @@
 check:
     cargo fmt --all --check
-    cargo clippy --locked --all-targets -- -D warnings
-    cargo test --locked
+    cargo clippy --locked --all-targets --features mcp-dev -- -D warnings
+    cargo test --locked --features mcp-dev
     cargo build --locked
 
 # Delete the app's cache: per-graph SQLite indexes and nothing else. Derived from the Markdown

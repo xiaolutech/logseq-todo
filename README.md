@@ -34,13 +34,13 @@ The MCP tools — list, search, inspect, and write progress on tasks — run ove
 without the app:
 
 ```sh
-npx logseq-todo-mcp --graph ~/path/to/graph
+uvx logseq-todo --mcp-serve --graph ~/path/to/graph
 ```
 
 Without `--graph` it uses `LOGSEQ_GRAPH`, the default graph in the settings, or the graph the app
 opened last. If the app is running it relays to the app, so there is one writer; a graph named on
 the command line is served by the process itself. See [ADR-0014](docs/adr/0014-serve-mcp-over-stdio.md)
-for the rules and [packaging/npm](packaging/npm/) for what the package downloads.
+for the rules.
 
 ## Build from source
 

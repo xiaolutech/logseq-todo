@@ -1,0 +1,28 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "logseq-todo"
+version = "0.4.0"
+description = "A task manager for Logseq Markdown graphs, and an MCP server for them"
+readme = "README.md"
+requires-python = ">=3.9"
+keywords = ["logseq", "mcp", "model-context-protocol", "todo", "tasks"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Rust",
+  "Topic :: Office/Business :: Scheduling",
+]
+
+[project.urls]
+Homepage = "https://github.com/xiaolutech/logseq-todo"
+Issues = "https://github.com/xiaolutech/logseq-todo/issues"
+
+[tool.maturin]
+# Ship the app's own executable; the wheel is a carrier, not a second build.
+bindings = "bin"
+strip = true

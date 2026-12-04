@@ -31,9 +31,11 @@ Two rules keep the single writer that ADR-0012 wanted:
 - Without a named graph, a serving app answers instead: the process relays and never becomes a
   second writer.
 
-`packaging/npm` publishes this as `npx logseq-todo-mcp`. The package carries no binary: it downloads
-the release for its own version, takes the executable out of the app bundle and caches it, so the
-published artifact is the build the app ships rather than a second one to keep in step.
+`pyproject.toml` publishes this on PyPI as `logseq-todo`, so `uvx logseq-todo --mcp-serve` runs it.
+The wheel carries the executable maturin builds from this same crate — not a launcher that downloads
+one — so the version resolves through the package manager and nothing is unpacked at run time. The
+`mcp-dev` binary is behind a Cargo feature for the same reason ADR-0013 keeps it out of a release:
+maturin packages every binary of the crate.
 
 ## Consequences
 
@@ -42,5 +44,6 @@ ADR-0012 non-goal. What it gives up: the app's command queue and post-write refr
 here reaches the app only through the file watcher. Two processes opening the same graph are now
 ordinary rather than refused, so the graph lock, not the architecture, is what serialises them.
 
-Only Apple silicon macOS is published as an archive. Windows ships an installer and Linux builds do
-not ship, so those need the app installed and `LOGSEQ_TODO_BIN` pointing at its executable.
+The wheel is built per platform. macOS on Apple silicon is the one built and tested here; every
+other platform would need its own wheel, and until it has one, `uv` falls back to the source
+distribution and compiles it, which needs a Rust toolchain.
