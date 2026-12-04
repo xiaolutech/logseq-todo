@@ -15,7 +15,6 @@ decision the README, the code or another ADR already states is not repeated here
 | [0004](0004-keep-graph-logic-out-of-gpui.md) | Keep graph logic out of GPUI | Accepted |
 | [0005](0005-route-graph-work-through-a-command-queue.md) | Route graph work through a command queue | Accepted |
 | [0006](0006-identify-tasks-by-a-stable-id.md) | Identify tasks by a stable id | Accepted |
-| [0007](0007-update-from-github-releases.md) | Update from GitHub Releases | Accepted |
 | [0010](0010-date-a-task-by-its-journal-page.md) | Date a task by its journal page | Accepted |
 | [0011](0011-separate-list-disclosure-from-graph-folding.md) | Separate list disclosure from graph folding | Accepted |
 | [0012](0012-mcp-in-the-gui-client.md) | Embed an MCP server in the GUI client | Accepted |
