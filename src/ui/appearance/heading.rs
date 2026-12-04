@@ -65,18 +65,10 @@ impl TodoApp {
             .flex()
             .flex_col()
             .gap_1()
-            // The store leaves the app while a command runs on it, so a graph that is open stays
-            // open through its edits: only a first read is worth a full block.
-            .when(self.busy() && self.graph_open(), |el| {
-                el.child(
-                    div()
-                        .debug_selector(|| "graph-loading".into())
-                        .mt_6()
-                        .text_sm()
-                        .text_color(rgb(p.muted))
-                        .child(lang.text("loading")),
-                )
-            })
+            // A graph that is already open keeps its rows through every edit, so work in flight
+            // needs no loading line: one would only push the list down and back as it appears and
+            // disappears. Controls stay disabled via `busy()` while a command runs. Only a first
+            // read is worth a full block.
             .when(
                 self.busy() && !self.graph_open() && !calendar_with_graph,
                 |el| el.child(self.opening_graph(p)),

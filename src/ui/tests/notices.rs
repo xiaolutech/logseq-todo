@@ -29,8 +29,8 @@ fn an_edit_on_an_open_graph_never_looks_like_a_first_read(cx: &mut gpui::TestApp
         "an edit on an open graph rendered the first-read block"
     );
     assert!(
-        window.debug_bounds("graph-loading").is_some(),
-        "an edit on an open graph hid its loading line"
+        window.debug_bounds("graph-loading").is_none(),
+        "an edit on an open graph showed a loading line that shifts the list"
     );
     window.run_until_parked();
     // Retire the undo toast before drawing again: an explicit `VisualTestContext::draw` clears the
@@ -43,6 +43,25 @@ fn an_edit_on_an_open_graph_never_looks_like_a_first_read(cx: &mut gpui::TestApp
     assert_eq!(
         window.update(|_, cx| view.read(cx).tasks[0].status),
         TaskMarker::Done
+    );
+}
+
+/// An edit on an open graph keeps every row where it was: nothing appears above the list while a
+/// command runs, so the page never deforms and springs back.
+#[gpui::test]
+fn an_edit_on_an_open_graph_keeps_the_rows_in_place(cx: &mut gpui::TestAppContext) {
+    let (_graph, view, window) = open_graph(cx, &durable_page("alpha"));
+    let before = window
+        .debug_bounds("task-row-0")
+        .expect("the first task row is on screen");
+    window.update(|_, cx| view.update(cx, |app, _| app.in_flight = true));
+    draw(&view, window);
+    let during = window
+        .debug_bounds("task-row-0")
+        .expect("the first task row is still on screen while a command runs");
+    assert_eq!(
+        before.origin.y, during.origin.y,
+        "a command in flight pushed the task rows down"
     );
 }
 
