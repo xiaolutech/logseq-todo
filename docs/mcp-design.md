@@ -27,7 +27,7 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
-| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `start_task`, `complete_task` only |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `start_task`, `complete_task`, `claim_task`, `heartbeat_task`, `release_task` only |
 | References | `id:<uuid>` for a block that states a durable `id::` (Logseq's own), `ephemeral:<uuid>` for one that does not |
 | Provenance | None. No `source::`, no `op::`, no `id::`: the graph holds the task, not a record of who wrote it |
 
@@ -66,6 +66,16 @@ while the task still carries it. Two agents that both read `TODO` and both call
 marker spelling is case-insensitive (the library's `TaskMarker::parse_dsl`), and a status the tool
 has no step for is refused with `wrong_status`, which also carries `current_status`.
 
+Ownership sits on top of compare-and-set. `claim_task` takes a machine-local lease on one task and
+answers a `fencing_token`; `heartbeat_task` keeps it alive and `release_task` gives it back. While a
+lease is live, the three Markdown writes (`append_progress`, `start_task`, `complete_task`) refuse
+with `lease_held` unless the call carries the token, and a token that is not current refuses with
+`fencing_rejected`; a token supplied when no lease is live is ignored, so a client that never claims
+keeps the behaviour above. The lease lives in the sidecar ADR-0015 describes, never in the graph. It
+is bound to the task's reference, so a task whose reference no longer resolves — an idless block
+rewritten, moved or merged under the lease — answers `anchor_missing` instead of the write guessing
+which block took its place.
+
 ## 3. Architecture
 
 ```
@@ -91,7 +101,8 @@ GUI process: MCP server ──Command::Mcp──▶ one command queue ──▶ 
 - Code is layered by concern: `src/mcp/protocol.rs` (JSON-RPC framing and tool declarations),
   `src/mcp/tools.rs` (tool execution over the task model), `src/mcp/transport.rs` (socket and
   stdio bridge), `src/mcp/mod.rs` (facade), `src/ui/command.rs` + `src/ui/session.rs` (queue
-  integration) and `src/tasks/store.rs` (graph reads and the append write).
+  integration), `src/tasks/store.rs` (graph reads and the append write) and `src/sidecar.rs`
+  (leases and fencing beside the graph, ADR-0015).
 - Because the server lives in the GUI process, **all reads and writes go through the existing
   command queue** (`src/ui/command.rs`, `src/ui/session.rs`). There is no second `Graph`, no second
   writer and no cross-process lock to reason about. If the app is closed, the MCP endpoint simply
@@ -349,6 +360,46 @@ reports the status that was actually stored and sets `recurring: true`. A retry 
 caller read then answers `conflict_state` rather than completing the following occurrence, so a
 retried call can no longer finish two occurrences by accident.
 
+### `claim_task` — ownership (sidecar only)
+
+Input: `task_id`, `actor_id` and `pid` (required), optional `worktree` and `ttl_sec` (default 120
+seconds).
+
+The task is resolved the way `get_task_context` resolves one — the id against the list the read
+returned, with the app's recorded remaps — so a claim names a task the caller has actually seen. A
+`DONE` task is refused with `wrong_status`, because a finished task is nobody's to write.
+
+The claim writes no Markdown. It takes a lease in the graph's sidecar and answers
+`{lease_id, fencing_token, task_id, anchor, expires_at}`: the token every write to that task has to
+present while the lease is live, and `anchor`, the task's reference as the claim took it (the same
+string as `task_id` when the caller used the canonical spelling). A second claim on a live lease
+answers `lease_held` with `expires_at`; an expired lease is reclaimed by the next claim. The fencing
+counter never goes back — a late write from the old token stays rejected — and deleting the sidecar
+expires every lease, so a machine without that file stops being an authority (ADR-0015).
+
+### `heartbeat_task` — ownership (sidecar only)
+
+Input: `lease_id` and `fencing_token` (required), optional `ttl_sec`. Extends a live lease and
+answers `{lease_id, fencing_token, expires_at}`. A token that is not current, or a lease that
+already expired, answers `fencing_rejected` with `current`; an unknown lease answers `not_found`.
+Touches no Markdown.
+
+### `release_task` — ownership (sidecar only)
+
+Input: `lease_id`, `fencing_token` and `reason` (required). Deletes the lease and answers
+`{released: true}`. The reason is kept in the local audit, and the fencing counter is not
+decremented: the next claim takes the next token.
+
+### `fencing_token` on the Markdown writes
+
+`append_progress`, `start_task` and `complete_task` accept an optional `fencing_token`. With no live
+lease on the task the field is ignored and the write behaves exactly as documented above. With a
+live lease and no token the write answers `lease_held`; with a token that is not current it answers
+`fencing_rejected`; with the current token it proceeds. The anchor presented is the task's reference
+as the write resolves it now, so a task whose reference no longer resolves under the lease answers
+`anchor_missing` before any byte is written. Reads, `create_task`, and every other tool ignore
+ownership.
+
 ### Tool annotations and errors
 
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and
@@ -357,7 +408,10 @@ retried call can no longer finish two occurrences by accident.
 `readOnlyHint: false`,
 `destructiveHint: false`, `idempotentHint: true` — the hint is about the graph, and repeating a call
 writes nothing; the repeat answers `conflict_state` because the status it names is no longer there.
-`create_task` is the same but `idempotentHint: false`.
+`create_task` is the same but `idempotentHint: false`. `claim_task` and `release_task` are
+`readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`; `heartbeat_task` is the
+same with `idempotentHint: true`. The ownership tools change only machine-local lease state, never
+the graph.
 
 Tool failures are reported in `CallToolResult` with `isError: true` and a structured reason under
 `structuredContent.error`, which always carries `code` and `message` and, per code, the facts below.
@@ -367,12 +421,16 @@ without guessing from the message text.
 | Code | Meaning | What the caller does |
 | --- | --- | --- |
 | `conflict_state` | The task no longer has `expected_status`; nothing was written. Carries `current_status` and `expected_status`. | Re-read the task and decide; the same call fails the same way on purpose. |
-| `wrong_status` | The task has a status this tool has no step for (`LATER`/`NOW` for `start_task`, `CANCELED` for `complete_task`). Carries `current_status`. | Stop; this tool will never do it. |
+| `wrong_status` | The task has a status this tool has no step for (`LATER`/`NOW` for `start_task`, `CANCELED` for `complete_task`, `DONE` for `claim_task`). Carries `current_status`. | Stop; this tool will never do it. |
 | `stale` | An address expired: the task id names no task any more, or the page it addressed moved on under the write. | List again and retry against what the graph holds now. |
+| `lease_held` | A live lease on the task belongs to another claim, or the write carried no token while one is live; nothing was written. Carries `expires_at`, in Unix seconds. | Wait for it to expire, heartbeat your own lease, or claim after the holder releases. |
+| `fencing_rejected` | The token is not the current one, or a heartbeat found the lease expired; nothing was written. Carries `current`, the token now in force. | Stop writing; re-read the task and claim it again. |
+| `anchor_missing` | The block the lease was bound to was rewritten, moved or merged, so the task's reference no longer matches the anchor taken at claim time; nothing was written. | Stop; ask the user to re-bind the task, then claim what the graph holds now. |
+| `store` | The machine-local sidecar could not be opened, read or written, so ownership cannot be decided. | Stop and report; the configuration directory or state file is what to fix. |
 | `busy` | Another writer held the graph write lock for the whole wait budget, so nothing was read or written. | Retry the same call. |
 | `write` | A write failed in a way no retry fixes, or a read failed for a reason that is not a race. | Stop and report it. |
-| `invalid_arguments`, `invalid_text` | The call's inputs are unusable (a missing or unknown `expected_status`, both a page and a parent, a multi-line progress note, a marker where note text belongs). | Fix the call. |
-| `not_found` | The named task or page does not exist in the loaded set, or a durable `id::` names no block. | Re-read before naming it again. |
+| `invalid_arguments`, `invalid_text` | The call's inputs are unusable (a missing or unknown `expected_status`, both a page and a parent, a multi-line progress note, a marker where note text belongs, a missing `lease_id` or `fencing_token`). | Fix the call. |
+| `not_found` | The named task or page does not exist in the loaded set, a durable `id::` names no block, or a lease does not exist on this machine. | Re-read before naming it again. |
 | `partial` | `create_task` wrote the block but its reference was not read. | Do not repeat the create; inspect the page. |
 | `unknown_tool` | The client called a name this server does not serve (for example the removed `pause_task`). | Fix the call. |
 
@@ -401,6 +459,10 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
   caller that read `TODO` cannot finish a task another agent already started. This is a check at
   the tool layer, not a lock: a write that lands between the re-list and the commit is still caught
   by the library's page-version guard below, which is why the two layers both stay.
+- Ownership is the sidecar's, and it is checked before the graph is touched: a write under a live
+  lease must carry the current fencing token, and a task whose reference no longer matches the
+  anchor taken at claim time (rewritten, moved or merged) is refused with `anchor_missing` instead
+  of being guessed at. With no live lease the write path is the one above, unchanged.
 - `logseq-graph` guards each commit with the page version; a mismatch refuses the whole commit
   and carries the current snapshot, which is what makes the one bounded retry safe. MCP reports
   that refusal as `stale` (re-read), a held write lock as `busy` (retry), and every other failure
@@ -415,7 +477,7 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
   amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
   `Command::Mcp`. No other ADR changes.
-- The nine tools are exposed over stdio through the bridge and answer `server/discover`,
+- The twelve tools are exposed over stdio through the bridge and answer `server/discover`,
   `tools/list` and `tools/call` with 2026-07-28-shaped results.
 - Unit tests: tool input validation; "current" membership uses the app's view policy; context
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;
@@ -425,6 +487,10 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
   a marker-only progress note refused before any byte is written;
   stale-version retry; status compare-and-set (two callers that read the same status produce one
   write, the other `conflict_state` with the bytes unchanged; `pause_task` is not on the surface);
+  lease ownership (a second claim is `lease_held`, a write with no token while leased is
+  `lease_held`, a stale token is `fencing_rejected`, heartbeat then release then re-claim advances
+  the token, a rewritten task is `anchor_missing`, and a token with no lease is ignored — each
+  refusal leaves the bytes untouched);
   the failure-code mapping (`stale` / `busy` / `write`) with `write_state`; `graph_changed` reply
   instead of a dropped request; the withdrawn note tools (`get_bullet`, `edit_bullet`,
   `delete_bullet`) and `pause_task` absent from `tools/list`.

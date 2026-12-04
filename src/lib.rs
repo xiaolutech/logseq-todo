@@ -5,4 +5,5 @@ pub mod config;
 pub mod mcp;
 pub mod paths;
 pub mod presentation;
+pub mod sidecar;
 pub mod tasks;

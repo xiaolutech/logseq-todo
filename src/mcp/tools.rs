@@ -1,5 +1,7 @@
 //! Tool execution over the app's loaded task model and its single-writer store.
 
+use std::path::Path;
+
 use chrono::NaiveDate;
 use logseq_graph::{
     document::EditError,
@@ -11,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     presentation::task_hierarchy,
+    sidecar::{DEFAULT_TTL_SECS, Sidecar, SidecarError, now_secs},
     tasks::{
         Change, NewTaskParent, PartialCreate, StaleReference, Task, TaskEditError, TaskStore, View,
         status_group,
@@ -162,6 +165,190 @@ fn bullet_failure(error: anyhow::Error) -> Value {
     tool_error_with(code, error, details)
 }
 
+/// The tool result for a sidecar refusal.
+///
+/// Every variant gets its own code, because each one asks the caller for something different: wait
+/// for another holder, stop writing and re-claim, or leave the block to a human. `store` covers
+/// both ways the machine-local state can fail to answer (it cannot be opened, or SQLite refused).
+fn sidecar_failure(error: SidecarError) -> Value {
+    match error {
+        SidecarError::StoreUnavailable => tool_error(
+            "store",
+            "The machine-local leases are unavailable: there is no configuration directory for them",
+        ),
+        SidecarError::Sql(message) => tool_error(
+            "store",
+            format!("The machine-local leases could not be read or written: {message}"),
+        ),
+        SidecarError::LeaseHeld { expires_at } => tool_error_with(
+            "lease_held",
+            format!("The task is leased until {expires_at} (Unix seconds)"),
+            json!({ "expires_at": expires_at }),
+        ),
+        SidecarError::FencingRejected { current } => tool_error_with(
+            "fencing_rejected",
+            format!("The fencing token is not current; the current token is {current}"),
+            json!({ "current": current }),
+        ),
+        SidecarError::AnchorMissing => tool_error(
+            "anchor_missing",
+            "The block the lease was bound to was rewritten, moved or merged; nothing was written and a human has to re-bind it",
+        ),
+        SidecarError::NotFound => tool_error("not_found", "No such lease on this machine"),
+    }
+}
+
+/// The sidecar that holds this graph's leases.
+///
+/// Tests redirect it to a temporary file: a test run must never create the user's real state file,
+/// and each test owns its own lease table.
+fn open_sidecar(root: &Path) -> Result<Sidecar, SidecarError> {
+    #[cfg(test)]
+    {
+        let _ = root;
+        Sidecar::open_at(test_sidecar::path())
+    }
+    #[cfg(not(test))]
+    {
+        Sidecar::open(root)
+    }
+}
+
+/// Open a graph's sidecar for a tool, answering `store` when it cannot be reached.
+fn graph_sidecar(store: &TaskStore) -> Result<Sidecar, Value> {
+    open_sidecar(store.root()).map_err(sidecar_failure)
+}
+
+/// The anchor presented when the task a lease was bound to no longer resolves.
+///
+/// No task reference has this spelling, so [`Sidecar::check`] validates the fencing token first and
+/// then answers [`SidecarError::AnchorMissing`] for it, instead of this layer guessing which block
+/// took the old one's place.
+const MISSING_ANCHOR: &str = "anchor:missing";
+
+/// The anchor a leased write presents: the task's reference as the graph holds it now.
+fn fresh_anchor(store: &mut TaskStore, task_id: &str, today: NaiveDate) -> Result<String, Value> {
+    let resolved = store.resolve_id(task_id);
+    let listed = store.list(today, true).map_err(|error| {
+        tool_error(
+            failure_code(&error),
+            format!("The graph could not be read: {error}"),
+        )
+    })?;
+    Ok(listed
+        .into_iter()
+        .find(|task| task.reference_id() == resolved)
+        .map_or_else(|| MISSING_ANCHOR.to_owned(), |task| task.reference_id()))
+}
+
+/// Refuse a Markdown write that a live lease does not authorise, before the graph is touched.
+///
+/// Ownership is consulted only when a lease is live: a graph nobody claimed keeps the behaviour it
+/// had before leases existed, and a `fencing_token` sent there is ignored. `anchor` is called only
+/// for a leased task, because resolving the identity costs a fresh read.
+fn guard_write(
+    store: &mut TaskStore,
+    task_id: &str,
+    args: &Value,
+    anchor: impl FnOnce(&mut TaskStore) -> Result<String, Value>,
+) -> Result<(), Value> {
+    let sidecar = graph_sidecar(store)?;
+    let now = now_secs();
+    let Some(lease) = sidecar.lease_for(task_id, now).map_err(sidecar_failure)? else {
+        return Ok(());
+    };
+    let Some(token) = fencing_token(args)? else {
+        return Err(sidecar_failure(SidecarError::LeaseHeld {
+            expires_at: lease.expires_at,
+        }));
+    };
+    let anchor = anchor(store)?;
+    sidecar
+        .check(task_id, token, &anchor, now)
+        .map_err(sidecar_failure)
+}
+
+/// Follow a reference change caused by our own status write, so the lease keeps fencing the task.
+fn rekey_after_write(store: &TaskStore, old: &str, new: &str) -> Result<(), Value> {
+    if old == new {
+        return Ok(());
+    }
+    let mut sidecar = graph_sidecar(store)?;
+    sidecar
+        .rekey(old, new, now_secs())
+        .map(|_| ())
+        .map_err(sidecar_failure)
+}
+
+/// The optional fencing token a write carries while its task is leased.
+fn fencing_token(args: &Value) -> Result<Option<u64>, Value> {
+    optional_u64(args, "fencing_token").map_err(|error| tool_error("invalid_arguments", error))
+}
+
+fn optional_u64(args: &Value, key: &str) -> Result<Option<u64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("{key} must be a non-negative integer")),
+    }
+}
+
+fn required_u64(args: &Value, key: &str) -> Result<u64, String> {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("{key} is required and must be a non-negative integer"))
+}
+
+fn required_u32(args: &Value, key: &str) -> Result<u32, String> {
+    let value = args.get(key).ok_or_else(|| format!("{key} is required"))?;
+    let number = value
+        .as_u64()
+        .ok_or_else(|| format!("{key} must be a non-negative integer"))?;
+    u32::try_from(number).map_err(|_| format!("{key} must fit in an unsigned 32-bit integer"))
+}
+
+fn optional_string(args: &Value, key: &str) -> Result<Option<String>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => {
+            let value = value.trim();
+            Ok((!value.is_empty()).then(|| value.to_owned()))
+        }
+        Some(_) => Err(format!("{key} must be a string")),
+    }
+}
+
+#[cfg(test)]
+mod test_sidecar {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static SCRATCH: RefCell<Option<tempfile::TempDir>> = const { RefCell::new(None) };
+        static PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// This test's state file: one temporary directory per test thread, created on first use.
+    ///
+    /// Tests run in parallel and each has its own thread, so one test's lease cannot hide another
+    /// test's claim, and the user's real configuration directory is never opened.
+    pub(super) fn path() -> PathBuf {
+        if let Some(path) = PATH.with(|slot| slot.borrow().clone()) {
+            return path;
+        }
+        SCRATCH.with(|scratch| {
+            let mut scratch = scratch.borrow_mut();
+            let directory = scratch
+                .get_or_insert_with(|| tempfile::tempdir().expect("a temporary sidecar directory"));
+            let path = directory.path().join("state.sqlite");
+            PATH.with(|slot| *slot.borrow_mut() = Some(path.clone()));
+            path
+        })
+    }
+}
+
 fn required_string(args: &Value, key: &str) -> Result<String, String> {
     args.get(key)
         .and_then(Value::as_str)
@@ -299,7 +486,7 @@ fn addressed_task(
     store: &mut TaskStore,
     today: NaiveDate,
     args: &Value,
-) -> Result<(Task, TaskMarker), Value> {
+) -> Result<(String, Task, TaskMarker), Value> {
     let id =
         required_string(args, "task_id").map_err(|error| tool_error("invalid_arguments", error))?;
     let expected = required_string(args, "expected_status")
@@ -312,7 +499,8 @@ fn addressed_task(
                 )
             })
         })?;
-    Ok((fresh_task(store, &id, today)?, expected))
+    let task = fresh_task(store, &id, today)?;
+    Ok((id, task, expected))
 }
 
 /// Whether the task still carries the status the call was written against.
@@ -566,6 +754,11 @@ fn execute_tool(
             if text.contains('\n') || text.contains('\r') {
                 return tool_error("invalid_text", "Progress text must be one line.");
             }
+            if let Err(result) =
+                guard_write(store, &id, args, |store| fresh_anchor(store, &id, today))
+            {
+                return result;
+            }
             match store.append_child(&id, &text, today) {
                 Ok(append) => ok(json!({
                     "id": append.id,
@@ -576,7 +769,7 @@ fn execute_tool(
             }
         }
         "start_task" => {
-            let (task, expected) = match addressed_task(store, today, args) {
+            let (id, task, expected) = match addressed_task(store, today, args) {
                 Ok(addressed) => addressed,
                 Err(result) => return result,
             };
@@ -607,11 +800,18 @@ fn execute_tool(
                     }),
                 );
             }
+            if let Err(result) = guard_write(store, &id, args, |_| Ok(task.reference_id())) {
+                return result;
+            }
             match store.edit(&task, Change::Status(TaskMarker::Doing)) {
                 Ok(_) => {
-                    let id = store
+                    let current = store
                         .refresh_reference(&task, today)
                         .unwrap_or_else(|_| task.reference_id());
+                    if let Err(result) = rekey_after_write(store, &id, &current) {
+                        return result;
+                    }
+                    let id = current;
                     let status = stored_status(store, &id, today).unwrap_or(TaskMarker::Doing);
                     ok(json!({
                         "id": id,
@@ -703,7 +903,7 @@ fn execute_tool(
             }
         }
         "complete_task" => {
-            let (task, expected) = match addressed_task(store, today, args) {
+            let (id, task, expected) = match addressed_task(store, today, args) {
                 Ok(addressed) => addressed,
                 Err(result) => return result,
             };
@@ -730,11 +930,18 @@ fn execute_tool(
                     }),
                 );
             }
+            if let Err(result) = guard_write(store, &id, args, |_| Ok(task.reference_id())) {
+                return result;
+            }
             match store.edit(&task, Change::Complete) {
                 Ok(_) => {
-                    let id = store
+                    let current = store
                         .refresh_reference(&task, today)
                         .unwrap_or_else(|_| task.reference_id());
+                    if let Err(result) = rekey_after_write(store, &id, &current) {
+                        return result;
+                    }
+                    let id = current;
                     // A repeating task is advanced to its next occurrence instead of being left
                     // DONE, so the answer reports what was stored rather than what was asked for.
                     let status = stored_status(store, &id, today).unwrap_or(TaskMarker::Done);
@@ -747,6 +954,118 @@ fn execute_tool(
                     }))
                 }
                 Err(error) => write_failure(error),
+            }
+        }
+        "claim_task" => {
+            let task_id = match required_string(args, "task_id") {
+                Ok(task_id) => task_id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let actor_id = match required_string(args, "actor_id") {
+                Ok(actor_id) => actor_id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let pid = match required_u32(args, "pid") {
+                Ok(pid) => pid,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let worktree = match optional_string(args, "worktree") {
+                Ok(worktree) => worktree,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let ttl_secs = match optional_u64(args, "ttl_sec") {
+                Ok(ttl_secs) => ttl_secs.unwrap_or(DEFAULT_TTL_SECS),
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            // The same resolution `get_task_context` uses: the id against the list the read
+            // returned, so a claim names a task the caller has actually seen.
+            let resolved = store.resolve_id(&task_id);
+            let Some((_, task)) = find_task(tasks, &resolved) else {
+                return tool_error("not_found", format!("No task with id {task_id}"));
+            };
+            if status_group(task.status) == TaskMarker::Done {
+                return tool_error_with(
+                    "wrong_status",
+                    format!(
+                        "{} is DONE; a finished task cannot be claimed",
+                        task.reference_id()
+                    ),
+                    json!({
+                        "id": task.reference_id(),
+                        "current_status": task.status.as_str(),
+                    }),
+                );
+            }
+            let mut sidecar = match graph_sidecar(store) {
+                Ok(sidecar) => sidecar,
+                Err(result) => return result,
+            };
+            let anchor = task.reference_id();
+            match sidecar.claim(
+                &task_id,
+                &anchor,
+                &actor_id,
+                pid,
+                worktree.as_deref(),
+                ttl_secs,
+                now_secs(),
+            ) {
+                Ok(lease) => ok(json!({
+                    "lease_id": lease.lease_id,
+                    "fencing_token": lease.fencing_token,
+                    "task_id": lease.task_id,
+                    "anchor": lease.anchor,
+                    "expires_at": lease.expires_at,
+                })),
+                Err(error) => sidecar_failure(error),
+            }
+        }
+        "heartbeat_task" => {
+            let lease_id = match required_string(args, "lease_id") {
+                Ok(lease_id) => lease_id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let token = match required_u64(args, "fencing_token") {
+                Ok(token) => token,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let ttl_secs = match optional_u64(args, "ttl_sec") {
+                Ok(ttl_secs) => ttl_secs.unwrap_or(DEFAULT_TTL_SECS),
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let mut sidecar = match graph_sidecar(store) {
+                Ok(sidecar) => sidecar,
+                Err(result) => return result,
+            };
+            match sidecar.heartbeat(&lease_id, token, ttl_secs, now_secs()) {
+                Ok(lease) => ok(json!({
+                    "lease_id": lease.lease_id,
+                    "fencing_token": lease.fencing_token,
+                    "expires_at": lease.expires_at,
+                })),
+                Err(error) => sidecar_failure(error),
+            }
+        }
+        "release_task" => {
+            let lease_id = match required_string(args, "lease_id") {
+                Ok(lease_id) => lease_id,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let token = match required_u64(args, "fencing_token") {
+                Ok(token) => token,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let reason = match required_string(args, "reason") {
+                Ok(reason) => reason,
+                Err(error) => return tool_error("invalid_arguments", error),
+            };
+            let mut sidecar = match graph_sidecar(store) {
+                Ok(sidecar) => sidecar,
+                Err(result) => return result,
+            };
+            match sidecar.release(&lease_id, token, &reason, now_secs()) {
+                Ok(()) => ok(json!({ "released": true })),
+                Err(error) => sidecar_failure(error),
             }
         }
         other => tool_error("unknown_tool", format!("Unknown tool: {other}")),
@@ -1847,5 +2166,318 @@ mod tests {
                 .unwrap()
                 .contains("- Checks passed")
         );
+    }
+
+    /// Claim `id` as `actor`, the way a client starts a write session.
+    fn claim(
+        store: &mut TaskStore,
+        tasks: &[Task],
+        today: NaiveDate,
+        id: &str,
+        actor: &str,
+    ) -> Value {
+        call(
+            store,
+            tasks,
+            today,
+            "claim_task",
+            json!({
+                "task_id": id,
+                "actor_id": actor,
+                "pid": std::process::id(),
+            }),
+        )
+    }
+
+    #[test]
+    fn a_live_lease_keeps_a_second_claim_out_and_nothing_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = "id:11111111-1111-4111-8111-111111111111";
+        let before = std::fs::read(&file).unwrap();
+
+        let first = claim(&mut store, &tasks, today, id, "agent-a");
+        assert_eq!(first["isError"], false, "{first}");
+        assert_eq!(first["structuredContent"]["fencing_token"], 1);
+        assert_eq!(first["structuredContent"]["task_id"], id);
+        assert_eq!(first["structuredContent"]["anchor"], id);
+
+        let second = claim(&mut store, &tasks, today, id, "agent-b");
+        assert_eq!(second["isError"], true, "{second}");
+        let error = &second["structuredContent"]["error"];
+        assert_eq!(error["code"], "lease_held");
+        assert!(
+            error["expires_at"].as_u64().unwrap() > crate::sidecar::now_secs(),
+            "the refusal says when the lease ends: {second}"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "a claim never writes Markdown"
+        );
+    }
+
+    #[test]
+    fn a_write_without_a_token_is_refused_while_the_task_is_leased() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 22222222-2222-4222-8222-222222222222\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = "id:22222222-2222-4222-8222-222222222222";
+        let first = claim(&mut store, &tasks, today, id, "agent-a");
+        assert_eq!(first["isError"], false, "{first}");
+        let before = std::fs::read(&file).unwrap();
+
+        let refused = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "unclaimed note" }),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(refused["structuredContent"]["error"]["code"], "lease_held");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "an unleased write must not append a byte"
+        );
+
+        // The same write carrying the token is what the lease is for.
+        let allowed = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "claimed note", "fencing_token": 1 }),
+        );
+        assert_eq!(allowed["isError"], false, "{allowed}");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("- claimed note")
+        );
+    }
+
+    #[test]
+    fn a_stale_fencing_token_is_refused_before_the_note_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 33333333-3333-4333-8333-333333333333\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = "id:33333333-3333-4333-8333-333333333333";
+        let first = claim(&mut store, &tasks, today, id, "agent-a");
+        assert_eq!(first["isError"], false, "{first}");
+        let lease_id = first["structuredContent"]["lease_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Hand the lease over: the counter advances, so the first token is late from here on.
+        let released = call(
+            &mut store,
+            &tasks,
+            today,
+            "release_task",
+            json!({ "lease_id": &lease_id, "fencing_token": 1, "reason": "hand-off" }),
+        );
+        assert_eq!(released["isError"], false, "{released}");
+        assert_eq!(released["structuredContent"]["released"], true);
+        let second = claim(&mut store, &tasks, today, id, "agent-b");
+        assert_eq!(second["isError"], false, "{second}");
+        assert_eq!(second["structuredContent"]["fencing_token"], 2);
+        let before = std::fs::read(&file).unwrap();
+
+        let refused = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "late note", "fencing_token": 1 }),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        let error = &refused["structuredContent"]["error"];
+        assert_eq!(error["code"], "fencing_rejected");
+        assert_eq!(error["current"], 2);
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "a stale token must not append a byte"
+        );
+    }
+
+    #[test]
+    fn a_heartbeat_extends_the_lease_and_release_frees_it_for_the_next_claim() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 44444444-4444-4444-8444-444444444444\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = "id:44444444-4444-4444-8444-444444444444";
+        let first = claim(&mut store, &tasks, today, id, "agent-a");
+        assert_eq!(first["isError"], false, "{first}");
+        let lease_id = first["structuredContent"]["lease_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let claimed_expiry = first["structuredContent"]["expires_at"].as_u64().unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        let beat = call(
+            &mut store,
+            &tasks,
+            today,
+            "heartbeat_task",
+            json!({ "lease_id": &lease_id, "fencing_token": 1, "ttl_sec": 600 }),
+        );
+        assert_eq!(beat["isError"], false, "{beat}");
+        assert_eq!(beat["structuredContent"]["lease_id"], lease_id);
+        assert_eq!(beat["structuredContent"]["fencing_token"], 1);
+        assert!(
+            beat["structuredContent"]["expires_at"].as_u64().unwrap() > claimed_expiry,
+            "a heartbeat extends the same lease: {beat}"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "a heartbeat touches only the sidecar"
+        );
+
+        let released = call(
+            &mut store,
+            &tasks,
+            today,
+            "release_task",
+            json!({ "lease_id": &lease_id, "fencing_token": 1, "reason": "done" }),
+        );
+        assert_eq!(released["isError"], false, "{released}");
+        let next = claim(&mut store, &tasks, today, id, "agent-b");
+        assert_eq!(next["isError"], false, "{next}");
+        assert_eq!(
+            next["structuredContent"]["fencing_token"], 2,
+            "the counter advances across release"
+        );
+    }
+
+    #[test]
+    fn a_rewritten_task_loses_its_anchor_before_the_note_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        // No `id::`: the task is named by a projection-scoped reference, which a rewrite destroys.
+        let (mut store, file) = studio(&tmp, "- TODO Ship MCP\n");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = tasks[0].reference_id();
+        assert!(id.starts_with("ephemeral:"), "{id}");
+        let claimed = claim(&mut store, &tasks, today, &id, "agent-a");
+        assert_eq!(claimed["isError"], false, "{claimed}");
+
+        // A person rewrites the block in Logseq: the reference the lease was taken under is gone.
+        std::fs::write(&file, "- TODO Ship MCP, rewritten\n").unwrap();
+        let rewritten = std::fs::read(&file).unwrap();
+        let refused = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": &id, "text": "late note", "fencing_token": 1 }),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"],
+            "anchor_missing"
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            rewritten,
+            "an anchor that no longer matches must not append a byte"
+        );
+    }
+
+    #[test]
+    fn a_token_sent_without_a_lease_is_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 55555555-5555-4555-8555-555555555555\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        // Nothing was claimed, so the graph behaves exactly as it did before leases existed.
+        let appended = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({
+                "task_id": "id:55555555-5555-4555-8555-555555555555",
+                "text": "plain note",
+                "fencing_token": 7,
+            }),
+        );
+        assert_eq!(appended["isError"], false, "{appended}");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("- plain note")
+        );
+    }
+
+    #[test]
+    fn a_status_write_moves_the_lease_to_the_new_reference() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, _file) = studio(&tmp, "- TODO Ship MCP\n");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let old = tasks[0].reference_id();
+
+        let first = claim(&mut store, &tasks, today, &old, "agent-a");
+        let token = first["structuredContent"]["fencing_token"]
+            .as_u64()
+            .unwrap();
+        let started = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({
+                "task_id": old,
+                "expected_status": "TODO",
+                "fencing_token": token,
+            }),
+        );
+        assert_eq!(started["isError"], false, "{started}");
+        let current = started["structuredContent"]["id"].as_str().unwrap();
+        assert_ne!(current, old, "an idless task must get a new reference");
+
+        let tasks = store.list(today, true).unwrap();
+        let second = claim(&mut store, &tasks, today, current, "agent-b");
+        assert_eq!(second["structuredContent"]["error"]["code"], "lease_held");
+
+        let note = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({
+                "task_id": current,
+                "text": "still owned",
+                "fencing_token": token,
+            }),
+        );
+        assert_eq!(note["isError"], false, "{note}");
     }
 }

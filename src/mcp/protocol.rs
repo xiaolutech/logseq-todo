@@ -160,7 +160,8 @@ fn tool_definitions() -> Value {
                 "description": "Append one stage-completion bullet under an existing task.",
                 "inputSchema": { "type": "object", "properties": {
                     "task_id": { "type": "string" },
-                    "text": { "type": "string", "description": "One line of progress." }
+                    "text": { "type": "string", "description": "One line of progress." },
+                    "fencing_token": { "type": "integer", "description": "The token claim_task answered; required while a lease is live on the task." }
                 }, "required": ["task_id", "text"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             },
@@ -169,7 +170,8 @@ fn tool_definitions() -> Value {
                 "description": "Start a task that is still TODO: it becomes DOING. The call names the status it read, so of two callers that read the same task only the first one writes.",
                 "inputSchema": { "type": "object", "properties": {
                     "task_id": { "type": "string" },
-                    "expected_status": { "type": "string", "description": "The status the caller last read, as a Logseq marker and case-insensitive (TODO, DOING, …). The write happens only while the task still carries it." }
+                    "expected_status": { "type": "string", "description": "The status the caller last read, as a Logseq marker and case-insensitive (TODO, DOING, …). The write happens only while the task still carries it." },
+                    "fencing_token": { "type": "integer", "description": "The token claim_task answered; required while a lease is live on the task." }
                 }, "required": ["task_id", "expected_status"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
             },
@@ -189,9 +191,42 @@ fn tool_definitions() -> Value {
                 "description": "Mark a task DONE, when it still carries the status the caller read. A task already done, and a canceled task, are left as they are.",
                 "inputSchema": { "type": "object", "properties": {
                     "task_id": { "type": "string" },
-                    "expected_status": { "type": "string", "description": "The status the caller last read, as a Logseq marker and case-insensitive (DOING, TODO, …). The write happens only while the task still carries it." }
+                    "expected_status": { "type": "string", "description": "The status the caller last read, as a Logseq marker and case-insensitive (DOING, TODO, …). The write happens only while the task still carries it." },
+                    "fencing_token": { "type": "integer", "description": "The token claim_task answered; required while a lease is live on the task." }
                 }, "required": ["task_id", "expected_status"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+            },
+            {
+                "name": "claim_task",
+                "description": "Claim one task before writing it. The lease is machine-local; its fencing token is what the write tools accept while the lease is live.",
+                "inputSchema": { "type": "object", "properties": {
+                    "task_id": { "type": "string" },
+                    "actor_id": { "type": "string", "description": "Who takes the lease, such as an agent or worktree name." },
+                    "pid": { "type": "integer", "description": "OS process id of the holder, for the audit trail." },
+                    "worktree": { "type": "string", "description": "Checkout the holder writes from." },
+                    "ttl_sec": { "type": "integer", "default": crate::sidecar::DEFAULT_TTL_SECS, "description": "Lease lifetime in seconds." }
+                }, "required": ["task_id", "actor_id", "pid"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
+            },
+            {
+                "name": "heartbeat_task",
+                "description": "Extend a live lease and report its token and expiry. Touches no Markdown.",
+                "inputSchema": { "type": "object", "properties": {
+                    "lease_id": { "type": "string" },
+                    "fencing_token": { "type": "integer" },
+                    "ttl_sec": { "type": "integer", "default": crate::sidecar::DEFAULT_TTL_SECS, "description": "Lease lifetime in seconds." }
+                }, "required": ["lease_id", "fencing_token"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
+            },
+            {
+                "name": "release_task",
+                "description": "Give a lease back before it expires. The fencing counter keeps advancing, so the old token stays rejected.",
+                "inputSchema": { "type": "object", "properties": {
+                    "lease_id": { "type": "string" },
+                    "fencing_token": { "type": "integer" },
+                    "reason": { "type": "string", "description": "Why the lease is given back; kept in the local audit." }
+                }, "required": ["lease_id", "fencing_token", "reason"] },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             }
         ]
     })
@@ -221,7 +256,46 @@ mod tests {
     fn direct_results_carry_the_protocol_result_type() {
         let result = direct_result(RequestKind::ListTools);
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(result["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(result["tools"].as_array().unwrap().len(), 12);
+    }
+
+    #[test]
+    fn the_lease_tools_are_advertised_and_the_writes_take_a_fencing_token() {
+        let tools = direct_result(RequestKind::ListTools);
+        let tools = tools["tools"].as_array().unwrap();
+
+        for name in ["claim_task", "heartbeat_task", "release_task"] {
+            assert!(
+                tools.iter().any(|tool| tool["name"] == name),
+                "{name} is advertised"
+            );
+        }
+        let claim = tools
+            .iter()
+            .find(|tool| tool["name"] == "claim_task")
+            .unwrap();
+        for required in ["task_id", "actor_id", "pid"] {
+            assert!(
+                claim["inputSchema"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(required)),
+                "claim_task requires {required}"
+            );
+        }
+        for name in ["append_progress", "start_task", "complete_task"] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is advertised"));
+            assert!(
+                tool["inputSchema"]["properties"]
+                    .as_object()
+                    .unwrap()
+                    .contains_key("fencing_token"),
+                "{name} accepts a fencing_token"
+            );
+        }
     }
 
     #[test]

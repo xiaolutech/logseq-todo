@@ -3768,6 +3768,7 @@ dependencies = [
  "logseq-graph",
  "notify",
  "percent-encoding",
+ "rusqlite",
  "semver",
  "serde",
  "serde_json",

@@ -46,6 +46,18 @@ pub fn index(root: &Path) -> Option<PathBuf> {
     )
 }
 
+/// The SQLite sidecar holding machine-local coordination state for `root`.
+///
+/// This is state, not cache: `index()` may be deleted and rebuilt, but losing this file expires
+/// every lease (ADR-0015). It therefore lives under `config_dir()`, keyed by the same `graph_key`.
+pub fn sidecar(root: &Path) -> Option<PathBuf> {
+    Some(
+        dirs()?
+            .config_dir()
+            .join(format!("{}.state.sqlite", graph_key(root))),
+    )
+}
+
 /// The activity log kept for `root`.
 pub fn activity(root: &Path) -> Option<PathBuf> {
     Some(
@@ -129,6 +141,13 @@ mod tests {
         assert_eq!(index.extension().unwrap(), "sqlite");
         assert_eq!(activity.extension().unwrap(), "activity");
         assert_eq!(index.file_stem(), activity.file_stem());
+        let state = sidecar(root).unwrap();
+        assert_eq!(state.extension().unwrap(), "sqlite");
+        assert_eq!(
+            state.file_stem().unwrap().to_string_lossy(),
+            format!("{}.state", index.file_stem().unwrap().to_string_lossy())
+        );
+        assert!(state.starts_with(dirs().unwrap().config_dir()));
         assert!(language().unwrap().ends_with("language"));
     }
 }
