@@ -24,9 +24,11 @@ impl RenderOnce for TaskTitle {
         div()
             .debug_selector(|| "task-title".into())
             .min_w_0()
+            // The status pill is absolutely positioned to the left of this text.
+            .pl(px(48.))
             .line_clamp(2)
-            .text_size(px(14.))
-            .line_height(px(22.))
+            .text_size(px(15.))
+            .line_height(px(24.))
             .when(!self.active, |el| el.text_color(rgb(p.muted)))
             .when(self.done, |el| el.line_through())
             .child(rich_text(self.text, p))

@@ -339,11 +339,25 @@ impl TodoApp {
                         .unwrap_or_default();
                     app.entry_row(entry, layout, p, cx)
                 };
+                // Close each page group with a hairline at the column's content width. The
+                // next section header opens a new band 10px later; completed keeps its own
+                // heading and spacing, so it is deliberately not a group boundary here.
+                let group_end = i > 0
+                    && matches!(entries[i - 1], Entry::Task { .. })
+                    && entries.get(i).is_some_and(|next| {
+                        matches!(*next, Entry::Section { .. } | Entry::Activity { .. })
+                    });
                 div()
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(div().w_full().max_w(px(748.)).px_6().child(row))
+                    .child(
+                        div().w_full().max_w(px(748.)).px_6().child(
+                            div()
+                                .when(group_end, |el| el.border_b_1().border_color(rgb(p.line)))
+                                .child(row),
+                        ),
+                    )
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())

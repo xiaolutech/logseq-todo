@@ -188,7 +188,10 @@ fn hierarchical_rows_indent_and_enter_opens_the_selected_subtask(cx: &mut gpui::
 fn wide_row_metadata_opens_the_task(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING Review the launch brief\n");
+    let (_tmp, view, window) = open_graph(
+        cx,
+        "- DOING Review the launch brief\n  SCHEDULED: <2030-01-02 Wed>\n",
+    );
     window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
         view.clone().into_element()
     });
@@ -201,7 +204,10 @@ fn wide_row_metadata_opens_the_task(cx: &mut gpui::TestAppContext) {
 fn wide_rows_place_metadata_below_the_title(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, _view, window) = open_graph(cx, "- DOING Review the launch brief\n");
+    let (_tmp, _view, window) = open_graph(
+        cx,
+        "- DOING Review the launch brief\n  SCHEDULED: <2030-01-02 Wed>\n",
+    );
     window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
         _view.clone().into_element()
     });
@@ -212,8 +218,8 @@ fn wide_rows_place_metadata_below_the_title(cx: &mut gpui::TestAppContext) {
         "metadata is a second line, not a right column: {title:?} -> {metadata:?}"
     );
     assert!(
-        metadata.left() >= title.left(),
-        "metadata stays aligned with the title: {title:?} -> {metadata:?}"
+        (metadata.left() - title.left()).abs() <= px(1.),
+        "metadata starts on the title's left edge: {title:?} -> {metadata:?}"
     );
 }
 
@@ -716,7 +722,11 @@ fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppConte
     let bounds = window
         .debug_bounds("task-children")
         .expect("a task with nested bullets paints its preview");
-    assert!(bounds.size.height >= px(38.) && bounds.size.height < px(57.));
+    assert!(
+        bounds.size.height >= px(60.) && bounds.size.height < px(90.),
+        "three bullets paint an outline, not a two-line preview: {:?}",
+        bounds.size.height
+    );
     window.update(|_, cx| {
         let parent = view
             .read(cx)
@@ -772,4 +782,54 @@ fn calendar_chip_selects_its_task_and_closes_the_day_popup(cx: &mut gpui::TestAp
                 .all(|task| task.status == logseq_graph::domain::TaskMarker::Todo)
         );
     });
+}
+
+#[gpui::test]
+fn nested_bullets_indent_one_step_per_level(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING Parent\n  - First step\n    - A detail\n");
+    window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
+        view.clone().into_element()
+    });
+    let first = window.debug_bounds("task-child-0").unwrap();
+    let nested = window.debug_bounds("task-child-1").unwrap();
+    assert!(
+        nested.left() >= first.left() + px(20.),
+        "a nested bullet steps in from its parent: {first:?} -> {nested:?}"
+    );
+}
+
+#[gpui::test]
+fn priority_sits_in_the_right_column_not_before_the_title(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING [#A] Priced task\n");
+    window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
+        view.clone().into_element()
+    });
+    let title = window.debug_bounds("task-title").unwrap();
+    let right = window.debug_bounds("task-right-column").unwrap();
+    assert!(
+        right.left() >= title.right(),
+        "the priority flag owns the right column: {title:?} -> {right:?}"
+    );
+    assert!(
+        right.right() > title.right(),
+        "the right column is to the right of the title: {title:?} -> {right:?}"
+    );
+}
+
+#[gpui::test]
+fn rows_without_metadata_keep_a_single_line(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING Plain task\n");
+    window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
+        view.clone().into_element()
+    });
+    assert!(
+        window.debug_bounds("task-metadata").is_none(),
+        "an empty metadata strip is omitted instead of leaving a blank line"
+    );
 }

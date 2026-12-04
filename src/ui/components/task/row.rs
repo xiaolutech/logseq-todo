@@ -39,8 +39,8 @@ pub(in crate::ui) enum TaskRowEvent {
     Edit(TaskAction),
 }
 
-/// One task in a list, Logseq-style: circle, marker and priority inline before the title, then
-/// nested bullets and a metadata line.
+/// One task in a list: fold slot, completion circle, title with its metadata, and a right column
+/// holding the priority flag. Nested bullets stay under the title.
 #[derive(IntoElement)]
 pub(in crate::ui) struct TaskRow {
     pub index: usize,
@@ -64,6 +64,9 @@ pub(in crate::ui) struct TaskRow {
 impl RenderOnce for TaskRow {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
+        // The group header names the page; the row no longer repeats it. Keep the field for the
+        // caller's construction contract.
+        let _ = &self.page;
         let task = &self.task;
         let before = self.motion.map(|motion| motion.before);
         let activate = self.on_event.map(TaskRowEvent::Activate);
@@ -76,9 +79,16 @@ impl RenderOnce for TaskRow {
         let children = task.children();
         let narrow = window.viewport_size().width < px(1040.);
         let max_indent = if narrow { 3 } else { 8 };
+        // A row without ancestors, dates, progress or an activity stamp keeps one line: the
+        // metadata strip is omitted instead of leaving an empty 16px band under every task.
+        let has_meta = !task.ancestors().is_empty()
+            || task.date(PlanningKind::Scheduled).is_some()
+            || task.date(PlanningKind::Deadline).is_some()
+            || self.progress.is_some_and(|(_, total)| total > 0)
+            || self.activity_time.is_some();
         let meta = TaskMeta {
             progress: self.progress,
-            page: self.page,
+            ancestors: task.ancestors().to_vec(),
             scheduled: task.date(PlanningKind::Scheduled),
             deadline: task.date(PlanningKind::Deadline),
             active: task.is_active(),
@@ -93,38 +103,32 @@ impl RenderOnce for TaskRow {
             .cursor_pointer()
             .on_click(self.on_event.listener(TaskRowEvent::Select))
             .min_w_0()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(6.))
-                    .min_w_0()
-                    .when_some(task.priority(), |el, priority| {
-                        el.child(PriorityChip {
-                            priority,
-                            enabled: self.editable,
-                            locale: self.locale,
-                            palette: p,
-                            on_change: self.on_event.map(TaskRowEvent::Edit),
-                        })
-                    })
-                    .child(div().flex_1().min_w_0().child(TaskTitle {
-                        text: title,
-                        active: task.is_active(),
-                        done: task.status == TaskMarker::Done,
-                        palette: p,
-                    })),
-            )
-            .child(
-                div()
-                    .id("task-metadata")
-                    .debug_selector(|| "task-metadata".into())
-                    .on_click(self.on_event.listener(TaskRowEvent::Select))
-                    .child(meta),
-            )
+            .child(div().absolute().left(px(0.)).top(px(0.)).child(StatusPill {
+                status: task.status,
+                before,
+                enabled: self.editable,
+                palette: p,
+                on_change: activate.clone(),
+            }))
+            .child(TaskTitle {
+                text: title,
+                active: task.is_active(),
+                done: task.status == TaskMarker::Done,
+                palette: p,
+            })
+            .when(has_meta, |el| {
+                el.child(
+                    div()
+                        .id("task-metadata")
+                        .debug_selector(|| "task-metadata".into())
+                        .on_click(self.on_event.listener(TaskRowEvent::Select))
+                        .child(meta),
+                )
+            })
             .when(self.expanded != Some(false) && !children.is_empty(), |el| {
                 el.child(ChildPreview {
                     children: children.to_vec(),
@@ -132,16 +136,6 @@ impl RenderOnce for TaskRow {
                     locale: self.locale,
                     palette: p,
                 })
-            })
-            .when(self.depth == 0 && !task.ancestors().is_empty(), |el| {
-                el.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(rgb(p.muted))
-                        .child(format!("↳ {}", task.ancestors().join(" › "))),
-                )
             });
         let row = div()
             .id(("task", self.index))
@@ -153,25 +147,37 @@ impl RenderOnce for TaskRow {
             })
             .flex()
             .items_start()
-            .gap(px(6.))
+            .gap(px(10.))
             .rounded(px(8.))
             .px(px(12.))
-            .py(px(if self.compact { 6. } else { 12. }))
+            .py(px(if self.compact { 3. } else { 6. }))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
             .child(
                 div()
-                    .w(px(24.))
+                    .w(px(28.))
                     .flex_shrink_0()
-                    .when_some(self.expanded, |el, expanded| {
-                        el.child(FoldToggle {
-                            id: "toggle-subtasks",
-                            expanded,
-                            enabled: true,
-                            locale: self.locale,
-                            on_change: self.on_event.map(TaskRowEvent::ExpandSubtasks),
-                        })
-                    }),
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(OpenTask {
+                        locale: self.locale,
+                        palette: p,
+                        dot: true,
+                        on_open: self.on_event.map(|()| TaskRowEvent::Select),
+                    })
+                    .child(div().w(px(12.)).flex_shrink_0().when_some(
+                        self.expanded,
+                        |el, expanded| {
+                            el.child(FoldToggle {
+                                id: "toggle-subtasks",
+                                expanded,
+                                enabled: true,
+                                locale: self.locale,
+                                on_change: self.on_event.map(TaskRowEvent::ExpandSubtasks),
+                            })
+                        },
+                    )),
             )
             .child(StatusCircle {
                 status: task.status,
@@ -181,19 +187,26 @@ impl RenderOnce for TaskRow {
                 palette: p,
                 on_change: activate.clone(),
             })
-            .child(StatusPill {
-                status: task.status,
-                before,
-                enabled: self.editable,
-                palette: p,
-                on_change: activate,
-            })
             .child(body)
-            .child(OpenTask {
-                locale: self.locale,
-                palette: p,
-                on_open: self.on_event.map(|()| TaskRowEvent::Select),
-            });
+            .child(
+                div()
+                    .debug_selector(|| "task-right-column".into())
+                    .w(px(30.))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(px(2.))
+                    .when_some(task.priority(), |el, priority| {
+                        el.child(PriorityChip {
+                            priority,
+                            enabled: self.editable,
+                            locale: self.locale,
+                            palette: p,
+                            on_change: self.on_event.map(TaskRowEvent::Edit),
+                        })
+                    }),
+            );
         collapse(row.into_any_element(), self.motion, self.compact)
     }
 }

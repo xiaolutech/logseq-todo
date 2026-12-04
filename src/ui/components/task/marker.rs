@@ -111,13 +111,18 @@ pub(super) struct StatusPill {
 impl RenderOnce for StatusPill {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (p, status) = (self.palette, self.status);
+        let tone = p.status(status);
         let pill = div()
             .id("row-status")
-            .mt(px(2.))
+            .mt(px(4.))
             .flex_shrink_0()
-            .min_w(px(44.))
-            .line_height(px(20.))
-            .text_size(px(11.))
+            .h(px(17.))
+            .px(px(5.))
+            .border_1()
+            .border_color(rgb(mixed_color(p.canvas, tone, 0.45)))
+            .rounded_full()
+            .line_height(px(15.))
+            .text_size(px(9.))
             .font_weight(FontWeight::SEMIBOLD)
             .when(status_group(status) == TaskMarker::Canceled, |el| {
                 el.line_through()
@@ -126,9 +131,8 @@ impl RenderOnce for StatusPill {
             .when_some(work_status(status).filter(|_| self.enabled), |el, next| {
                 el.cursor_pointer()
                     .hover(move |el| el.bg(rgb(p.hover)))
-                    .on_click(self.on_change.listener(TaskAction::Status(next)))
+                    .on_click(self.on_change.stopping_listener(TaskAction::Status(next)))
             });
-        let tone = p.status(status);
         if let Some(before) = self.before {
             let previous = p.status(before);
             pill.with_animation(

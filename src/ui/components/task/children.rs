@@ -5,7 +5,7 @@ use super::title::rich_text;
 use crate::locale::Locale;
 use crate::ui::theme::Palette;
 
-/// A compact, single-level note preview. Nested tasks have their own list rows.
+/// Child notes hang under their task as an outline. Nested tasks have their own list rows.
 #[derive(IntoElement)]
 pub(super) struct ChildPreview {
     pub children: Vec<ChildBullet>,
@@ -16,48 +16,86 @@ pub(super) struct ChildPreview {
 
 impl RenderOnce for ChildPreview {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        /// Direct bullets shown before the summary line.
-        const MAX: usize = 2;
-        let p = self.palette;
-        let children: Vec<_> = self
-            .children
-            .into_iter()
-            .filter(|child| child.level() == 1)
-            .collect();
-        let shown = children.len().min(MAX);
-        let hidden = children.len() - shown;
-        let (text_size, line_height) = if self.compact {
-            (12.0, 18.0)
-        } else {
-            (12.5, 19.0)
-        };
-        let lines = children.into_iter().take(shown).map(move |child| {
+        let Self {
+            children,
+            compact,
+            locale,
+            palette: p,
+        } = self;
+
+        // Compact keeps the old two-direct-bullet budget; comfortable shows the whole outline.
+        // The summary counts every bullet the preview leaves out, nested ones included.
+        let mut shown_direct = 0usize;
+        let mut hidden = 0usize;
+        let mut visible = Vec::new();
+        for child in children {
+            if child.level() == 1 {
+                if compact && shown_direct >= 2 {
+                    hidden += 1;
+                    continue;
+                }
+                shown_direct += 1;
+            } else if compact {
+                hidden += 1;
+                continue;
+            }
+            visible.push(child);
+        }
+
+        let has_rows = !visible.is_empty();
+        let lines = visible.into_iter().enumerate().map(|(index, child)| {
+            let indent = child.level().saturating_sub(1) as f32 * 22.;
             div()
+                .debug_selector(move || format!("task-child-{index}"))
+                .ml(px(indent))
+                .pl(px(22.))
+                .py(px(2.))
+                .relative()
+                .child(
+                    // The rail runs past the row's padding so consecutive bullets read as one
+                    // continuous guide instead of a dashed line.
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(-2.))
+                        .bottom(px(-2.))
+                        .w(px(1.))
+                        .bg(rgb(p.line)),
+                )
                 .flex()
-                .min_w_0()
                 .items_start()
-                .gap(px(4.))
-                .child(div().flex_shrink_0().child("•"))
+                .gap(px(9.))
                 .child(
                     div()
-                        .flex_1()
+                        .size(px(5.))
+                        .mt(px(8.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(rgb(p.faint)),
+                )
+                .child(
+                    div()
                         .min_w_0()
-                        .truncate()
+                        .line_clamp(2)
+                        .text_size(px(13.5))
+                        .line_height(px(21.))
+                        .text_color(rgb(p.muted))
                         .child(rich_text(child.text().to_owned(), p)),
                 )
         });
         let more = (hidden > 0).then(|| {
             div()
-                .pl(px(14.))
-                .child(self.locale.count("more-bullets", hidden))
+                .pl(px(22.))
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(rgb(p.faint))
+                .child(locale.count("more-bullets", hidden))
         });
         div()
             .debug_selector(|| "task-children".into())
             .flex()
             .flex_col()
-            .text_size(px(text_size))
-            .line_height(px(line_height))
-            .text_color(rgb(p.muted))
+            .when(has_rows || hidden > 0, |el| el.pt(px(6.)))
             .children(lines)
             .children(more)
     }

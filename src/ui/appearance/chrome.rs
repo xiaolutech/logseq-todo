@@ -9,7 +9,7 @@ use gpui_component::{
 use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, mix};
 use crate::ui::widgets::glyph;
 
 impl TodoApp {
@@ -158,7 +158,6 @@ impl TodoApp {
         gap: bool,
         p: Palette,
     ) -> Div {
-        let tone = p.muted;
         let (label, icon) = match section {
             Group::Working => (self.locale.text("working-group"), "icons/pin.svg"),
             Group::Today => (self.locale.text("today-group"), "icons/file-text.svg"),
@@ -166,33 +165,31 @@ impl TodoApp {
             Group::Month(date) => (self.locale.month(date), "icons/archive.svg"),
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),
         };
-        div()
-            .when(gap, |el| el.pt(px(20.)))
-            .pb(px(6.))
-            .px(px(4.))
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(tone))
-            .child(glyph(icon, 13., tone))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().child(label))
-                    .child(
-                        div()
-                            .px(px(2.))
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(rgb(p.faint))
-                            .child(count.to_string()),
-                    ),
-            )
+        // B2 group band: a 30px tinted strip with 12px gutters and a hairline underneath.
+        // 20% rail over canvas resolves to #fcfcfd in the light theme; the gap sits outside
+        // the band so the tint never spills into the 10px between sections.
+        div().when(gap, |el| el.pt(px(10.))).child(
+            div()
+                .min_h(px(30.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .px(px(12.))
+                .bg(mix(p.canvas, p.rail, 0.2))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(p.ink))
+                .child(glyph(icon, 12., p.faint))
+                .child(label)
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(rgb(p.faint))
+                        .child(count.to_string()),
+                ),
+        )
     }
 }

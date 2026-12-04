@@ -9,6 +9,7 @@ use super::{TaskAction, menu::priority_menu};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
+use crate::ui::widgets::glyph;
 
 /// The `#A` tag: the chip in a task row and the tag at the head of each priority menu row, so the
 /// trigger and the menu it opens share one look. `None` is the "no priority" tag, tinted muted.
@@ -33,7 +34,23 @@ pub(super) fn priority_tag(
         ))
 }
 
-/// The inline `#A` chip before a task title; it opens the priority menu.
+/// The row's priority marker: a coloured flag and its letter, kept in the row's right column.
+pub(super) fn priority_flag(priority: Priority, palette: Palette) -> impl IntoElement + use<> {
+    let tone = palette.priority(priority);
+    div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .flex_shrink_0()
+        .gap(px(2.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(tone))
+        .child(glyph("icons/flag.svg", 10., tone))
+        .child(priority.as_str())
+}
+
+/// The inline flag chip in a task row's right column; it opens the priority menu.
 #[derive(IntoElement)]
 pub(super) struct PriorityChip {
     pub priority: Priority,
@@ -49,11 +66,11 @@ impl RenderOnce for PriorityChip {
             Some(self.priority),
             Button::new("row-priority")
                 .ghost()
-                .mt(px(2.))
+                .mt(px(4.))
                 .h(px(20.))
-                .w(px(24.))
+                .w(px(30.))
                 .px(px(0.))
-                .child(priority_tag(Some(self.priority), self.palette))
+                .child(priority_flag(self.priority, self.palette))
                 .accessibility_label(format!("#{}", self.priority.as_str()))
                 .disabled(!self.enabled),
             self.locale,

@@ -98,6 +98,7 @@ impl RenderOnce for TaskOutline {
                                 .child(rich_text(task.title.clone(), p)),
                         )
                         .child(OpenTask {
+                            dot: false,
                             locale: self.locale,
                             palette: p,
                             on_open: self.on_select.map(move |()| task.id().clone()),

@@ -66,6 +66,14 @@ untitled-task = Untitled task
 no-priority = None
 tomorrow = Tomorrow
 next-week = Next week
+overdue-days = { $count ->
+    [one] { $count } day overdue
+   *[other] { $count } days overdue
+    }
+days-from-now = { $count ->
+    [one] { $count } day from now
+   *[other] { $count } days from now
+    }
 task-details = Task details
 task-text = Task text
 back-to-list = Back to list
