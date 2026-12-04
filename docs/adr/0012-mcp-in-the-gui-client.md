@@ -20,7 +20,7 @@ Every MCP request becomes a `Command::Mcp` on the single queue from ADR-0005, so
 writer and the assistant never edits Markdown directly. The tool surface is deliberately narrow:
 `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context` and
 `append_progress`. Reads come from the app's loaded task model and the embedded library's fact
-reads; the only write appends one child bullet under an existing task, with `id::` and nothing else.
+reads; the only write appends one child bullet under an existing task.
 
 Keywords are `string[]` with AND matching. Richer keyword syntax, page-property matching,
 link-heavy context and `create_task` are deferred until a test shows they are needed; enrichment
@@ -36,26 +36,15 @@ protocol errors, so the assistant can correct itself.
 
 ## Amendment (2026-12-03)
 
-`create_task`, `start_task`, `pause_task` and `complete_task` join the surface.
+`create_task` and the status writes join the surface; the surface itself is `docs/mcp-design.md`.
 
-`create_task` is the one that widens the app rather than the MCP: it creates a block, on a page, on
-a journal day, or under an existing task. It goes through `Graph::create_page`, `create_journal`
-and `append_block`, so the journal file name still comes from the graph's own format and the single
-writer stays the only writer. The block carries `id::` and nothing else. This amends ADR-0003, which
-reserved task and subtask creation to Logseq.
+`create_task` widens the app rather than the MCP — task creation is no longer Logseq's alone, which
+amends ADR-0003. A write puts the caller's text on the block and nothing else
+([ADR-0016](0016-no-property-of-its-own.md)).
 
- The first two are the two
-directions of the app's single start/pause toggle (`presentation::work_status`): `TODO`↔`DOING` and
-`LATER`↔`NOW`; the third marks a task `DONE` through the same `Change::Complete` the `x` shortcut
-uses. Because that `Change` toggles, `complete_task` answers `changed: false` for a done task
-rather than reopening it, and refuses a canceled one instead of reviving it. An agent that
-begins work has to leave the task looking started to the user, and refusing to record that would
-push it to edit the Markdown itself.
-
-They write status and nothing else, through the same `Change::Status` path the `w` shortcut uses on
-the single queue, so conflict checks and undo invalidation are unchanged. Any marker the toggle
-cannot reach is refused with `wrong_status` instead of guessed at. Text, dates, priority,
-properties, task creation, deletion and movement remain outside the surface.
+The status writes go through the app's own toggle and `Change::Complete`, so an agent leaves a task
+looking the way the user's own shortcut would. Text, dates, priority, properties, deletion and
+movement remain outside the surface.
 
 ## Amendment (2026-12-03, note bullets)
 

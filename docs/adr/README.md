@@ -3,6 +3,10 @@
 ADRs record settled architectural decisions, one cohesive decision per file.
 Use the title, status, date, context, decision, and consequences format below.
 
+An ADR carries the ground a decision stands on, nothing else: what was rejected, what cost is
+accepted. Facts the code or its tests own — tool lists, property names, defaults — are named by path
+(`docs/mcp-design.md`, `src/`), never copied here; a copy cannot fail a build, so it drifts.
+
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-markdown-graphs-only.md) | Support file-based Markdown graphs only | Accepted |
@@ -19,3 +23,4 @@ Use the title, status, date, context, decision, and consequences format below.
 | [0013](0013-mcp-dev-server.md) | Serve MCP headlessly for development | Accepted |
 | [0014](0014-serve-mcp-over-stdio.md) | Serve MCP over stdio without the app | Accepted |
 | [0015](0015-machine-state-lives-beside-the-graph.md) | Keep machine-local coordination state beside the graph | Accepted |
+| [0016](0016-no-property-of-its-own.md) | Write no property of the app's own | Accepted |
