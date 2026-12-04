@@ -302,13 +302,22 @@ surface edits an existing block at all. There is deliberately no `set_status`, `
 
 ### `create_task` — write (new block)
 
-Input: `title` (required), then exactly one of `page` or `parent_task_id`, plus optional `status`.
+Input: `title` (required), then exactly one of `page` or `parent_task_id`, plus optional `status`
+and optional `section`.
 
 `page` accepts a page name or an ISO date. A date is resolved to the page the graph already keeps
 for that day, or the day's journal file is created through `Graph::create_journal`, so the file
 name comes from `:journal/page-title-format` rather than a guess; a page name is created through
 `Graph::create_page` when the graph has no such page yet. `parent_task_id` inserts the task as the
 last child of that task instead, through the same path `append_progress` uses.
+
+`section` names a top-level bullet on the page: the new task becomes that bullet's last child, and
+the answer's `section` is the name used. With a page or journal date and no `section`, the default
+is `todos`; an explicit `""` or `null` asks for the page root and answers `section: null`. The name
+has to match the trimmed first line of a top-level block exactly (properties such as
+`collapsed:: true` are not part of the name), and a page with no such bullet is left alone — the task falls back to the
+page root and answers `section: null` rather than creating the section. `section` alongside
+`parent_task_id` is `invalid_arguments` and writes nothing.
 
 `status` is one of `TODO` (the default), `DOING`, `LATER`, `NOW`, `WAITING` or `WAIT`; `DONE` and
 `CANCELED` are refused, because a task created already finished is almost always a mistake. The new

@@ -177,12 +177,13 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "create_task",
-                "description": "Create one task on a page, on a journal day, or under an existing task.",
+                "description": "Create one task on a page, on a journal day, or under an existing task. A page task goes under its top-level todos section when present, or at the page root otherwise.",
                 "inputSchema": { "type": "object", "properties": {
                     "title": { "type": "string", "description": "One line, without a task marker." },
                     "page": { "type": "string", "description": "Page name, or an ISO journal date such as 2026-12-03." },
                     "parent_task_id": { "type": "string", "description": "Nest under this task instead of naming a page." },
-                    "status": { "type": "string", "description": "TODO (default), DOING, LATER, NOW or WAITING." }
+                    "status": { "type": "string", "description": "TODO (default), DOING, LATER, NOW or WAITING." },
+                    "section": { "type": "string", "description": "Top-level section bullet on the page; defaults to todos. Empty string means the page root." }
                 }, "required": ["title"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             },
@@ -335,6 +336,30 @@ mod tests {
             assert!(result["ttlMs"].as_u64().is_some());
             assert_eq!(result["cacheScope"], "public");
         }
+    }
+
+    #[test]
+    fn create_task_advertises_the_optional_section() {
+        let tools = direct_result(RequestKind::ListTools);
+        let create = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "create_task")
+            .unwrap();
+        let section = &create["inputSchema"]["properties"]["section"];
+        assert_eq!(section["type"], "string");
+        assert_eq!(
+            section["description"],
+            "Top-level section bullet on the page; defaults to todos. Empty string means the page root."
+        );
+        assert!(
+            !create["inputSchema"]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("section")),
+            "section is optional"
+        );
     }
 
     #[test]

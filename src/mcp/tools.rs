@@ -855,11 +855,38 @@ fn execute_tool(
                         "A page or a parent_task_id is required",
                     );
                 }
-                (Some(page), None) => match NaiveDate::parse_from_str(page, "%Y-%m-%d") {
-                    Ok(day) => NewTaskParent::Journal(day),
-                    Err(_) => NewTaskParent::Page(page),
-                },
+                (Some(page), None) => {
+                    // An absent section means the page's `todos` bullet; an explicit empty string
+                    // or null means the page root.
+                    let section = match args.get("section") {
+                        None => Some("todos"),
+                        Some(Value::Null) => None,
+                        Some(Value::String(value)) => {
+                            let value = value.trim();
+                            (!value.is_empty()).then_some(value)
+                        }
+                        Some(_) => {
+                            return tool_error("invalid_arguments", "section must be a string");
+                        }
+                    };
+                    match NaiveDate::parse_from_str(page, "%Y-%m-%d") {
+                        Ok(day) => match section {
+                            Some(section) => NewTaskParent::JournalSection { date: day, section },
+                            None => NewTaskParent::Journal(day),
+                        },
+                        Err(_) => match section {
+                            Some(section) => NewTaskParent::Section { page, section },
+                            None => NewTaskParent::Page(page),
+                        },
+                    }
+                }
                 (None, Some(id)) => {
+                    if args.get("section").is_some() {
+                        return tool_error(
+                            "invalid_arguments",
+                            "section applies only when page is named",
+                        );
+                    }
                     let resolved = store.resolve_id(id);
                     if find_task(tasks, &resolved).is_none() {
                         return tool_error("not_found", format!("No task with id {id}"));
@@ -892,6 +919,7 @@ fn execute_tool(
                     "page": created.page,
                     "parent_id": created.parent_id,
                     "status": marker.as_str(),
+                    "section": created.section,
                 })),
                 Err(error) => {
                     if error.downcast_ref::<PartialCreate>().is_some() {
@@ -1676,6 +1704,238 @@ mod tests {
         assert_eq!(
             both["structuredContent"]["error"]["code"],
             "invalid_arguments"
+        );
+    }
+
+    /// One `create_task` call with the caller's arguments.
+    fn create_call(store: &mut TaskStore, tasks: &[Task], today: NaiveDate, args: Value) -> Value {
+        let out = execute(store, tasks, today, "create_task", &args);
+        serde_json::from_str(&out).unwrap()
+    }
+
+    /// The source line a created task landed on, indentation included.
+    fn line_with(text: &str, needle: &str) -> String {
+        text.lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing from:\n{text}"))
+            .to_owned()
+    }
+
+    #[test]
+    fn a_default_create_lands_under_the_page_todos_section() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(&tmp, "- todos\n  - TODO Seeded\n- notes\n");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let created = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "New under todos", "page": "Studio" }),
+        );
+        assert_eq!(created["isError"], false, "{created}");
+        assert_eq!(created["structuredContent"]["section"], "todos");
+        assert_eq!(created["structuredContent"]["parent_id"], Value::Null);
+        assert!(
+            created["structuredContent"]["id"]
+                .as_str()
+                .unwrap()
+                .starts_with("ephemeral:")
+        );
+
+        let text = std::fs::read_to_string(&file).unwrap();
+        let line = line_with(&text, "TODO New under todos");
+        assert!(
+            line.starts_with("  "),
+            "a section child is indented: {line}"
+        );
+        assert!(line_with(&text, "TODO Seeded").starts_with("  "));
+        assert!(!text.contains("id::"), "{text}");
+        assert!(!text.contains("source::"), "{text}");
+        assert!(!text.contains("op::"), "{text}");
+    }
+
+    #[test]
+    fn a_default_create_falls_back_to_the_page_root_without_a_todos_section() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(&tmp, "- TODO Existing\n");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let created = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "New at root", "page": "Studio" }),
+        );
+        assert_eq!(created["isError"], false, "{created}");
+        assert_eq!(created["structuredContent"]["section"], Value::Null);
+
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            line_with(&text, "TODO New at root").starts_with("- TODO"),
+            "no section bullet was created: {text}"
+        );
+    }
+
+    #[test]
+    fn an_explicit_section_targets_that_bullet_and_an_empty_one_forces_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(&tmp, "- todos\n- backlog\n");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let backlog = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Backlog task", "page": "Studio", "section": "backlog" }),
+        );
+        assert_eq!(backlog["isError"], false, "{backlog}");
+        assert_eq!(backlog["structuredContent"]["section"], "backlog");
+
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        let bullet = lines.iter().position(|line| *line == "- backlog").unwrap();
+        let task = lines
+            .iter()
+            .position(|line| line.contains("TODO Backlog task"))
+            .unwrap();
+        assert!(task > bullet, "the task follows the backlog bullet: {text}");
+        assert!(lines[task].starts_with("  "), "it is a child: {text}");
+
+        let root = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Root task", "page": "Studio", "section": "" }),
+        );
+        assert_eq!(root["isError"], false, "{root}");
+        assert_eq!(root["structuredContent"]["section"], Value::Null);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            line_with(&text, "TODO Root task").starts_with("- TODO"),
+            "an empty section means the root even with todos present: {text}"
+        );
+
+        let null = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Null section task", "page": "Studio", "section": null }),
+        );
+        assert_eq!(null["isError"], false, "{null}");
+        assert_eq!(null["structuredContent"]["section"], Value::Null);
+        assert!(
+            line_with(
+                &std::fs::read_to_string(&file).unwrap(),
+                "TODO Null section task"
+            )
+            .starts_with("- TODO")
+        );
+    }
+
+    #[test]
+    fn a_section_cannot_be_combined_with_a_parent_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- todos\n- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        let refused = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({
+                "title": "Nowhere",
+                "parent_task_id": "id:11111111-1111-4111-8111-111111111111",
+                "section": "todos",
+            }),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"],
+            "invalid_arguments"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn a_journal_day_uses_its_todos_section_or_falls_back_to_the_root() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let with_section = tempfile::tempdir().unwrap();
+        let root = with_section.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::create_dir_all(root.join("journals")).unwrap();
+        let journal = root.join("journals/2026_12_03.md");
+        std::fs::write(&journal, "- todos\n  - TODO Seeded\n").unwrap();
+        let mut store =
+            TaskStore::open_at(&root, &with_section.path().join("index.sqlite")).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let under = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Journal under todos", "page": "2026-12-03" }),
+        );
+        assert_eq!(under["isError"], false, "{under}");
+        assert_eq!(under["structuredContent"]["section"], "todos");
+        let text = std::fs::read_to_string(&journal).unwrap();
+        assert!(
+            line_with(&text, "TODO Journal under todos").starts_with("  "),
+            "the journal task is a child of its todos section: {text}"
+        );
+
+        let without_section = tempfile::tempdir().unwrap();
+        let root = without_section.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::create_dir_all(root.join("journals")).unwrap();
+        let journal = root.join("journals/2026_12_03.md");
+        std::fs::write(&journal, "- TODO Existing journal task\n").unwrap();
+        let mut store =
+            TaskStore::open_at(&root, &without_section.path().join("index.sqlite")).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let at_root = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Journal at root", "page": "2026-12-03" }),
+        );
+        assert_eq!(at_root["isError"], false, "{at_root}");
+        assert_eq!(at_root["structuredContent"]["section"], Value::Null);
+        let text = std::fs::read_to_string(&journal).unwrap();
+        assert!(
+            line_with(&text, "TODO Journal at root").starts_with("- TODO"),
+            "no section bullet was created on the journal: {text}"
+        );
+    }
+
+    #[test]
+    fn a_section_with_a_property_line_still_matches_its_first_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(&tmp, "- todos\n  collapsed:: true\n");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let created = create_call(
+            &mut store,
+            &tasks,
+            today,
+            json!({ "title": "Under a folded section", "page": "Studio" }),
+        );
+        assert_eq!(created["isError"], false, "{created}");
+        assert_eq!(created["structuredContent"]["section"], "todos");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            line_with(&text, "TODO Under a folded section").starts_with("  "),
+            "the first line names the section, not its properties: {text}"
         );
     }
 

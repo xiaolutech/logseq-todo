@@ -648,10 +648,14 @@ impl std::error::Error for PartialCreate {}
 /// Where a new task belongs.
 #[derive(Clone, Copy, Debug)]
 pub enum NewTaskParent<'a> {
-    /// On a page, addressed by name.
+    /// On a page, addressed by name, at the page root.
     Page(&'a str),
-    /// On a journal day, whose page name the graph decides.
+    /// On a journal day, whose page name the graph decides, at the page root.
     Journal(NaiveDate),
+    /// Under a top-level section bullet on a page, addressed by name.
+    Section { page: &'a str, section: &'a str },
+    /// Under a top-level section bullet on a journal day.
+    JournalSection { date: NaiveDate, section: &'a str },
     /// Under an existing task, as its last child.
     Task(&'a str),
 }
@@ -660,6 +664,8 @@ pub struct CreateResult {
     pub id: String,
     pub page: String,
     pub parent_id: Option<String>,
+    /// The section the task was placed under, or `None` when it went to the page root.
+    pub section: Option<String>,
 }
 
 impl TaskStore {
@@ -743,8 +749,10 @@ impl TaskStore {
     /// Create one task on a page, on a journal day, or under an existing task.
     ///
     /// The page is created when the graph has no such page yet, and a journal day gets the graph's
-    /// own journal file name rather than a guessed one. The new block is the caller's text and
-    /// nothing else: no property of the app's own (ADR-0016).
+    /// own journal file name rather than a guessed one. A named section places the task under the
+    /// page's top-level bullet of that name; when there is none, the task goes to the page root, so
+    /// no section bullet is ever created here. The new block is the caller's text and nothing else:
+    /// no property of the app's own (ADR-0016).
     pub fn create_task(
         &mut self,
         parent: NewTaskParent<'_>,
@@ -778,46 +786,111 @@ impl TaskStore {
                 id: insert.id,
                 page,
                 parent_id: Some(insert.parent_id),
+                section: None,
             });
         }
-        let page = match parent {
-            NewTaskParent::Page(name) => self.ensure_page(Some(name), None)?,
-            NewTaskParent::Journal(date) => self.ensure_page(None, Some(date))?,
+        let (page, section) = match parent {
+            NewTaskParent::Page(name) => (self.ensure_page(Some(name), None)?, None),
+            NewTaskParent::Journal(date) => (self.ensure_page(None, Some(date))?, None),
+            NewTaskParent::Section {
+                page: name,
+                section,
+            } => (self.ensure_page(Some(name), None)?, Some(section)),
+            NewTaskParent::JournalSection { date, section } => {
+                (self.ensure_page(None, Some(date))?, Some(section))
+            }
             NewTaskParent::Task(_) => unreachable!("handled above"),
         };
-        self.graph.append_block(&page, &text)?;
-        // The block exists from here on. A later failure must not read as "nothing happened", or a
-        // retry adds the task a second time.
-        let finish = |store: &mut Self| -> Result<String> {
-            let blocks = store
-                .graph
-                .reads(Freshness::LastScan)
-                .page_blocks(&page)?
-                .into_value()
-                .unwrap_or_default();
-            let last = blocks
-                .iter()
-                .rev()
-                .find(|block| block.parent_preorder().is_none())
-                .context("The new task is not on its page after the write")?;
-            // No `id::` is written: the reference is the block's ephemeral spelling at this
-            // revision, which expires rather than aliasing a block that moved.
-            let ephemeral = last
-                .selector()
-                .ephemeral_id()
-                .context("The new block was not minted an identity")?;
-            Ok(format!("ephemeral:{ephemeral}"))
-        };
-        match finish(self) {
+        match section {
+            Some(name) => self.create_in_section(page, name, &text),
+            None => self.create_at_root(page, &text),
+        }
+    }
+
+    /// The first top-level block whose first line names `section`, if the page has one.
+    ///
+    /// A block's text carries its property lines too, so only the first line is the title a caller
+    /// names: a section with `collapsed:: true` still matches `collapsed`-free input.
+    fn section_selector(&mut self, page: &str, section: &str) -> Result<Option<BlockSelector>> {
+        let blocks = self
+            .graph
+            .reads(Freshness::LastScan)
+            .page_blocks(page)?
+            .into_value()
+            .unwrap_or_default();
+        Ok(blocks
+            .into_iter()
+            .find(|block| {
+                block.parent_preorder().is_none()
+                    && block.text().lines().next().unwrap_or_default().trim() == section
+            })
+            .map(|block| block.selector().clone()))
+    }
+
+    /// The ephemeral reference of the block a page-root append just wrote.
+    ///
+    /// The block exists by the time this runs, so a failure here must not read as "nothing
+    /// happened": a retry would add the task a second time.
+    fn root_reference(&mut self, page: &str) -> Result<String> {
+        let blocks = self
+            .graph
+            .reads(Freshness::LastScan)
+            .page_blocks(page)?
+            .into_value()
+            .unwrap_or_default();
+        let last = blocks
+            .iter()
+            .rev()
+            .find(|block| block.parent_preorder().is_none())
+            .context("The new task is not on its page after the write")?;
+        // No `id::` is written: the reference is the block's ephemeral spelling at this
+        // revision, which expires rather than aliasing a block that moved.
+        let ephemeral = last
+            .selector()
+            .ephemeral_id()
+            .context("The new block was not minted an identity")?;
+        Ok(format!("ephemeral:{ephemeral}"))
+    }
+
+    /// The caller's answer for a page-root create, including the "already written" failure.
+    fn create_at_root(&mut self, page: String, text: &str) -> Result<CreateResult> {
+        self.graph.append_block(&page, text)?;
+        match self.root_reference(&page) {
             Ok(id) => Ok(CreateResult {
                 id,
                 page,
                 parent_id: None,
+                section: None,
             }),
-            Err(error) => Err(anyhow::Error::new(PartialCreate {
-                page: page.clone(),
-                error,
-            })),
+            Err(error) => Err(anyhow::Error::new(PartialCreate { page, error })),
+        }
+    }
+
+    /// Place a task under a section bullet, falling back to the page root when none is found.
+    fn create_in_section(
+        &mut self,
+        page: String,
+        section: &str,
+        text: &str,
+    ) -> Result<CreateResult> {
+        let Some(selector) = self.section_selector(&page, section)? else {
+            return self.create_at_root(page, text);
+        };
+        let inserted = self
+            .graph
+            .insert_block(MoveTarget::LastChildOf(selector), text)?
+            .into_value();
+        let ephemeral = inserted
+            .ephemeral_id()
+            .context("The inserted block was not minted an identity");
+        match ephemeral {
+            Ok(ephemeral) => Ok(CreateResult {
+                id: format!("ephemeral:{ephemeral}"),
+                page,
+                parent_id: None,
+                section: Some(section.to_owned()),
+            }),
+            Err(error) => Err(anyhow::Error::new(PartialCreate { page, error })),
         }
     }
 
