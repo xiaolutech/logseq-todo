@@ -64,29 +64,77 @@ impl RenderOnce for TaskDetails {
             palette: p,
             on_open: self.on_event.map(|()| TaskDetailsEvent::OpenSource),
         };
-        let body = div()
+        // Fixed header: top bar plus the centered title/chips column. It never scrolls.
+        let header = div()
             .w_full()
-            .max_w(px(768.))
-            .px_6()
-            .pb_10()
-            .child(div().ml(px(32.)).mb_2().child(source))
-            .child(self.text())
-            .child(div().ml(px(32.)).child(self.planning()))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .debug_selector(|| "task-header".into())
+            .child(self.header())
+            .child(
+                div().w_full().flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(px(768.))
+                        .px_6()
+                        .pb_4()
+                        .child(div().ml(px(32.)).mb_2().child(source))
+                        .child(self.text())
+                        .child(div().ml(px(32.)).child(self.fields()))
+                        .when_some(self.error.clone(), |el, error| {
+                            el.child(
+                                div()
+                                    .ml(px(32.))
+                                    .mt_1()
+                                    .text_xs()
+                                    .text_color(rgb(p.red))
+                                    .child(error),
+                            )
+                        })
+                        .child(
+                            div()
+                                .ml(px(32.))
+                                .mt_1()
+                                .text_xs()
+                                .text_color(rgb(p.faint))
+                                .child(if self.busy {
+                                    self.locale.text("saving")
+                                } else {
+                                    self.locale.text("save-hint")
+                                }),
+                        ),
+                ),
+            );
+        // The only scrolling content: the outline, in the same centered 768px column.
+        let outline = div()
+            .id(gpui::SharedString::from(format!(
+                "task-zoom-{}",
+                self.task.id()
+            )))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .items_start()
+            .justify_center()
             .when(!self.task.fold().collapsed(), |el| {
                 el.child(
-                    div().ml(px(32.)).mt_3().child(TaskOutline {
-                        locale: self.locale,
-                        rows: std::mem::take(&mut self.outline),
-                        busy: self.busy,
-                        palette: p,
-                        on_select: self.on_event.map(TaskDetailsEvent::Select),
-                        on_change: self
-                            .on_event
-                            .map(|(id, action)| TaskDetailsEvent::EditSubtask(id, action)),
-                        on_fold: self.on_event.map(|(block, collapsed)| {
-                            TaskDetailsEvent::FoldBlock(block, collapsed)
+                    div().w_full().max_w(px(768.)).px_6().pb_10().child(
+                        div().ml(px(32.)).mt_3().child(TaskOutline {
+                            locale: self.locale,
+                            rows: std::mem::take(&mut self.outline),
+                            busy: self.busy,
+                            palette: p,
+                            on_select: self.on_event.map(TaskDetailsEvent::Select),
+                            on_change: self
+                                .on_event
+                                .map(|(id, action)| TaskDetailsEvent::EditSubtask(id, action)),
+                            on_fold: self.on_event.map(|(block, collapsed)| {
+                                TaskDetailsEvent::FoldBlock(block, collapsed)
+                            }),
                         }),
-                    }),
+                    ),
                 )
             });
         div()
@@ -96,21 +144,8 @@ impl RenderOnce for TaskDetails {
             .flex()
             .flex_col()
             .bg(rgb(p.canvas))
-            .child(self.header())
-            .child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "task-zoom-{}",
-                        self.task.id()
-                    )))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .items_start()
-                    .justify_center()
-                    .child(body),
-            )
+            .child(header)
+            .child(outline)
     }
 }
 
@@ -160,120 +195,107 @@ impl TaskDetails {
                 }))
             })
             .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(12.))
-                    .child(StatusCircle {
-                        status: self.task.status,
-                        priority: self.task.priority(),
-                        before: None,
-                        enabled: !self.busy,
-                        palette: p,
-                        on_change: self.on_event.map(TaskDetailsEvent::Edit),
-                    })
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Textarea::new(&self.input)
-                                .appearance(false)
-                                .bordered(false)
-                                .aria_label(lang.text("task-text"))
-                                .px_0()
-                                .py_0()
-                                .text_size(px(24.))
-                                .line_height(px(32.))
-                                .font_weight(FontWeight::BOLD),
-                        ),
-                    ),
-            )
-            .when_some(self.error.clone(), |el, error| {
-                el.child(
-                    div()
-                        .ml(px(32.))
-                        .text_xs()
-                        .text_color(rgb(p.red))
-                        .child(error),
-                )
+            .items_start()
+            .gap(px(12.))
+            .child(StatusCircle {
+                status: self.task.status,
+                priority: self.task.priority(),
+                before: None,
+                enabled: !self.busy,
+                palette: p,
+                on_change: self.on_event.map(TaskDetailsEvent::Edit),
             })
             .child(
-                div()
-                    .ml(px(32.))
-                    .text_xs()
-                    .text_color(rgb(p.faint))
-                    .child(if self.busy {
-                        lang.text("saving")
-                    } else {
-                        lang.text("save-hint")
-                    }),
+                div().flex_1().min_w_0().child(
+                    Textarea::new(&self.input)
+                        .appearance(false)
+                        .bordered(false)
+                        .aria_label(lang.text("task-text"))
+                        .px_0()
+                        .py_0()
+                        .text_size(px(24.))
+                        .line_height(px(32.))
+                        .font_weight(FontWeight::BOLD),
+                ),
             )
     }
 
-    fn planning(&self) -> Div {
+    /// One wrapping row of field chips: a muted label and its value.
+    fn fields(&self) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let on_change = self.on_event.map(TaskDetailsEvent::Edit);
-        let status = status_menu(
-            self.task.status,
-            Button::new("detail-status")
-                .small()
-                .ghost()
-                .label(format!("{}  ▾", self.task.status.as_str()))
-                .disabled(self.busy),
-            &on_change,
-        );
-        let priority = priority_menu(
-            self.task.priority(),
-            Button::new("detail-priority")
-                .small()
-                .ghost()
-                .child(priority_tag(self.task.priority(), p))
-                .disabled(self.busy),
-            self.locale,
-            &on_change,
-        );
-        let field = |label: String| {
-            div().min_w_0().flex().items_center().gap_2().child(
-                div()
-                    .w(px(64.))
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(rgb(p.muted))
-                    .child(label),
-            )
+        let chip = || {
+            div()
+                .h(px(26.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.panel))
+                .text_size(px(13.))
         };
-        let dates = self
-            .dates
-            .iter()
-            .zip([lang.text("scheduled"), lang.text("deadline")])
-            .map(|(state, label)| {
-                field(label).child(div().min_w_0().flex_1().child(self.date_field(state)))
-            });
+        let field = |label: String| {
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(p.muted))
+                .child(label)
+        };
+        let priority = match self.task.priority() {
+            Some(priority) => Button::new("detail-priority")
+                .small()
+                .ghost()
+                .child(priority_tag(Some(priority), p)),
+            None => Button::new("detail-priority")
+                .small()
+                .ghost()
+                .label(lang.text("no-priority")),
+        }
+        .disabled(self.busy);
         div()
             .mt_3()
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .pb_4()
-            .grid()
-            .grid_cols(2)
-            .gap_x_5()
-            .gap_y_2()
-            .child(field(lang.text("status")).child(status))
-            .child(field(lang.text("priority")).child(priority))
-            .children(dates)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .debug_selector(|| "task-fields".into())
             .child(
-                field(lang.text("page")).child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.))
-                        .child(self.page.clone()),
-                ),
+                chip().child(field(lang.text("status"))).child(status_menu(
+                    self.task.status,
+                    Button::new("detail-status")
+                        .small()
+                        .ghost()
+                        .label(format!("{}  ▾", self.task.status.as_str()))
+                        .disabled(self.busy),
+                    &on_change,
+                )),
+            )
+            .child(
+                chip()
+                    .child(field(lang.text("priority")))
+                    .child(priority_menu(
+                        self.task.priority(),
+                        priority,
+                        lang,
+                        &on_change,
+                    )),
+            )
+            .child(
+                chip()
+                    .child(field(lang.text("scheduled-short")))
+                    .child(self.date_field(&self.dates[0])),
+            )
+            .child(
+                chip()
+                    .child(field(lang.text("deadline-short")))
+                    .child(self.date_field(&self.dates[1])),
             )
             .when_some(self.progress, |el, (completed, total)| {
                 el.child(
-                    field(lang.text("progress")).child(
+                    chip().child(field(lang.text("progress"))).child(
                         div()
                             .flex()
                             .items_center()
@@ -310,7 +332,7 @@ impl TaskDetails {
             DatePicker::new(state)
                 .small()
                 .appearance(false)
-                .w_full()
+                .w(px(120.))
                 .placeholder(lang.text("no-date"))
                 .cleanable(true)
                 .disabled(self.busy)

@@ -243,6 +243,62 @@ fn narrow_zoom_scrolls_the_entire_outline(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn zoom_header_and_chips_stay_put_while_the_outline_scrolls(cx: &mut gpui::TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, TouchPhase, point, size};
+
+    let source = format!(
+        "- DOING {}\n{}",
+        "Review onboarding copy ".repeat(4),
+        (0..24)
+            .map(|i| format!("  - Note {i}\n"))
+            .collect::<String>()
+    );
+    let (_graph, _view, window) = open_rooted_graph(cx, &source);
+    window.simulate_resize(size(px(860.), px(550.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+
+    let header = window
+        .debug_bounds("task-header")
+        .expect("fixed header is painted");
+    let fields = window
+        .debug_bounds("task-fields")
+        .expect("field chips are painted");
+    let zoom = window.debug_bounds("task-zoom").unwrap();
+    let outline_before = window.debug_bounds("task-outline").unwrap();
+    assert!(
+        outline_before.bottom() > zoom.bottom(),
+        "the outline must exceed the viewport"
+    );
+
+    window.simulate_event(ScrollEvent {
+        position: point(zoom.right() - px(50.), zoom.bottom() - px(30.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-400.))),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    window.run_until_parked();
+
+    let header_after = window.debug_bounds("task-header").unwrap();
+    assert_eq!(
+        (header_after.origin, header_after.size),
+        (header.origin, header.size),
+        "header must not scroll with the outline"
+    );
+    let fields_after = window.debug_bounds("task-fields").unwrap();
+    assert_eq!(
+        (fields_after.origin, fields_after.size),
+        (fields.origin, fields.size),
+        "field chips must not scroll with the outline"
+    );
+    let outline_after = window.debug_bounds("task-outline").unwrap();
+    assert!(
+        outline_after.top() < outline_before.top(),
+        "the outline must scroll: {outline_before:?} -> {outline_after:?}"
+    );
+}
+
+#[gpui::test]
 fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
     let source = format!(
         "- DOING {}\n",
