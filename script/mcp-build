@@ -1,0 +1,31 @@
+#!/bin/sh
+# Build the working tree for the dev MCP entry and record which commit it came from.
+#
+# Run this after editing Rust sources; the MCP entry starts the binary as it is, so an agent never
+# waits on a compiler (and never races another cargo build for the target directory).
+set -eu
+cd "$(dirname "$0")/.."
+
+# A GUI-launched MCP client starts with a minimal PATH: neither mise nor cargo is on it. Resolve
+# the toolchain by path first, and only then fall back to PATH.
+find_tool() {
+    for candidate in "$@"; do
+        [ -n "$candidate" ] && [ -x "$candidate" ] && printf '%s\n' "$candidate" && return 0
+    done
+    return 1
+}
+
+mise=$(find_tool "${MISE:-}" "$HOME/.local/bin/mise" /opt/homebrew/bin/mise /usr/local/bin/mise "$(command -v mise 2>/dev/null || true)" || true)
+if [ -n "$mise" ]; then
+    "$mise" exec -- cargo build --release --quiet
+else
+    cargo=$(find_tool "$HOME/.cargo/bin/cargo" "$(command -v cargo 2>/dev/null || true)" || true)
+    if [ -z "$cargo" ]; then
+        echo "mcp-build: neither mise nor cargo was found; install Rust or set MISE" >&2
+        exit 1
+    fi
+    "$cargo" build --release --quiet
+fi
+
+git rev-parse --short HEAD > target/release/.build-sha 2>/dev/null || echo unknown > target/release/.build-sha
+printf 'built %s (%s)\n' "$(cat target/release/.build-sha)" "target/release/logseq-todo"

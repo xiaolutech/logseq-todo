@@ -10,3 +10,6 @@ check:
 # recipe here because a Windows developer has `%LOCALAPPDATA%` in Explorer.
 clean-cache:
     rm -rf "$HOME/Library/Caches/$(cat {{justfile_directory()}}/packaging/identifier)" "$HOME/.cache/$(cat {{justfile_directory()}}/packaging/identifier)"
+
+mcp-build:
+    ./script/mcp-build
