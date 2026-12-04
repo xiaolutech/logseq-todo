@@ -925,8 +925,8 @@ impl TaskStore {
     /// Create one task on a page, on a journal day, or under an existing task.
     ///
     /// The page is created when the graph has no such page yet, and a journal day gets the graph's
-    /// own journal file name rather than a guessed one. The new block carries `id::` and nothing
-    /// else: the graph holds the task, not a record of who wrote it.
+    /// own journal file name rather than a guessed one. The new block is the caller's text and
+    /// nothing else: no property of the app's own (ADR-0016).
     pub fn create_task(
         &mut self,
         parent: NewTaskParent<'_>,
