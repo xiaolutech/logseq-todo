@@ -22,6 +22,7 @@ impl RenderOnce for TaskTitle {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
         div()
+            .debug_selector(|| "task-title".into())
             .min_w_0()
             .line_clamp(2)
             .text_size(px(14.))

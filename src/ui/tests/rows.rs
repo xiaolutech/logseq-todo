@@ -198,6 +198,26 @@ fn wide_row_metadata_opens_the_task(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn wide_rows_place_metadata_below_the_title(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, _view, window) = open_graph(cx, "- DOING Review the launch brief\n");
+    window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
+        _view.clone().into_element()
+    });
+    let title = window.debug_bounds("task-title").unwrap();
+    let metadata = window.debug_bounds("task-metadata").unwrap();
+    assert!(
+        metadata.top() >= title.bottom(),
+        "metadata is a second line, not a right column: {title:?} -> {metadata:?}"
+    );
+    assert!(
+        metadata.left() >= title.left(),
+        "metadata stays aligned with the title: {title:?} -> {metadata:?}"
+    );
+}
+
+#[gpui::test]
 fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 

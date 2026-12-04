@@ -87,7 +87,6 @@ impl RenderOnce for TaskRow {
             locale: self.locale,
             palette: p,
         };
-        let mut meta = Some(meta);
         let body = div()
             .id("edit-task")
             .flex_1()
@@ -119,6 +118,13 @@ impl RenderOnce for TaskRow {
                         palette: p,
                     })),
             )
+            .child(
+                div()
+                    .id("task-metadata")
+                    .debug_selector(|| "task-metadata".into())
+                    .on_click(self.on_event.listener(TaskRowEvent::Select))
+                    .child(meta),
+            )
             .when(self.expanded != Some(false) && !children.is_empty(), |el| {
                 el.child(ChildPreview {
                     children: children.to_vec(),
@@ -136,8 +142,7 @@ impl RenderOnce for TaskRow {
                         .text_color(rgb(p.muted))
                         .child(format!("↳ {}", task.ancestors().join(" › "))),
                 )
-            })
-            .when(narrow, |el| el.child(meta.take().unwrap()));
+            });
         let row = div()
             .id(("task", self.index))
             .debug_selector(move || format!("task-row-{}", self.index))
@@ -149,8 +154,9 @@ impl RenderOnce for TaskRow {
             .flex()
             .items_start()
             .gap(px(6.))
-            .px(px(4.))
-            .py(px(if self.compact { 4. } else { 6. }))
+            .rounded(px(8.))
+            .px(px(12.))
+            .py(px(if self.compact { 6. } else { 12. }))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))
             .child(
@@ -183,18 +189,6 @@ impl RenderOnce for TaskRow {
                 on_change: activate,
             })
             .child(body)
-            .when_some(meta, |el, meta| {
-                el.child(
-                    div()
-                        .id("task-metadata")
-                        .debug_selector(|| "task-metadata".into())
-                        .max_w(px(240.))
-                        .flex_shrink_0()
-                        .cursor_pointer()
-                        .on_click(self.on_event.listener(TaskRowEvent::Select))
-                        .child(meta),
-                )
-            })
             .child(OpenTask {
                 locale: self.locale,
                 palette: p,
