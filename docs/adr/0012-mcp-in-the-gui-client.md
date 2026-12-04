@@ -74,6 +74,13 @@ overwriting.
 This narrows the sentence above that text replacement stays outside the surface: it now applies to
 task text only. Moving blocks, changing dates, priority and arbitrary properties remain outside.
 
+Both writes take a `version` token over the block's raw bytes, so an edit made in Logseq after the
+caller last read the note answers `stale`. `get_bullet` joins the surface as a read: it returns a
+bullet's full text and, for a note, that token, so a note outside any task outline can be reached
+by its id and a multiline note can be read whole. A task outline lists only a one-line preview, so
+it hands out no token for a multiline note, and `edit_bullet` refuses one with `multiline` rather
+than drop the lines the caller never saw.
+
 ## Amendment (2026-12-03, no bookkeeping in the graph)
 
 The provenance and idempotency properties are withdrawn: `append_progress` and `create_task` write

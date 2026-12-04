@@ -56,6 +56,7 @@ pub enum BulletEditError {
     NotFound,
     Ambiguous(Vec<String>),
     IsTask,
+    Multiline,
     InvalidText,
     Stale,
 }
@@ -70,6 +71,9 @@ impl std::fmt::Display for BulletEditError {
                 pages.join(", ")
             ),
             Self::IsTask => f.write_str("That bullet is a task; use the task tools for it."),
+            Self::Multiline => f.write_str(
+                "That bullet has multiple lines; edit_bullet only replaces single-line notes.",
+            ),
             Self::InvalidText => f.write_str("Enter one non-empty line of note text."),
             Self::Stale => f.write_str(
                 "This bullet changed in Logseq. Refresh the graph before editing it again.",

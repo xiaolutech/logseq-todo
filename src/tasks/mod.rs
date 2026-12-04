@@ -10,6 +10,6 @@ mod task;
 mod view;
 
 pub use change::{BulletEditError, Change, SourceAssignment, StatusUndo, TaskEditError};
-pub use store::{CreateResult, NewTaskParent, PartialCreate, TaskStore};
+pub use store::{BulletInfo, CreateResult, NewTaskParent, PartialCreate, TaskStore};
 pub use task::{BlockFold, ChildBullet, DateKind, OutlineEntry, Tag, Task, TaskId, TaskSearch};
 pub use view::{View, deadline_soon, status_group};
