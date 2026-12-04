@@ -872,3 +872,57 @@ fn mcp_graph_fact_reads_answer_pages_backlinks_and_block_refs() {
     assert_eq!(resolved["status"], "found");
     assert_eq!(resolved["page"], "Studio");
 }
+
+#[test]
+fn a_sibling_reorder_keeps_each_tasks_own_context() {
+    // Reordering two tasks leaves every block's own text unchanged, so the graph keeps their
+    // identities. The page cache must still not serve one task's children under another: its keys
+    // are preorders, and a reorder moves them.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("graph");
+    fs::create_dir_all(root.join("pages")).unwrap();
+    let file = root.join("pages").join("Swap.md");
+    fs::write(
+        &file,
+        "- TODO alpha\n  - note A\n- TODO beta\n  - note B\n- TODO gamma\n  - note C\n",
+    )
+    .unwrap();
+    let mut store = TaskStore::open_index(root, &tmp.path().join("index.sqlite")).unwrap();
+
+    let children = |task: &Task| -> Vec<String> {
+        task.children()
+            .iter()
+            .map(|child| child.text().to_owned())
+            .collect()
+    };
+    let expected = |title: &str| match title {
+        "alpha" => vec!["note A".to_owned()],
+        "beta" => vec!["note B".to_owned()],
+        "gamma" => vec!["note C".to_owned()],
+        other => panic!("unexpected task {other}"),
+    };
+    for task in store.list(date(1), true).unwrap() {
+        assert_eq!(
+            children(&task),
+            expected(&task.title),
+            "before: {task:?}",
+            task = task.title
+        );
+    }
+
+    // An external reorder: alpha stays first, so the first task's identity — and any marker derived
+    // from it — is unchanged.
+    fs::write(
+        &file,
+        "- TODO alpha\n  - note A\n- TODO gamma\n  - note C\n- TODO beta\n  - note B\n",
+    )
+    .unwrap();
+    for task in store.list(date(1), true).unwrap() {
+        assert_eq!(
+            children(&task),
+            expected(&task.title),
+            "{} shows another task's children",
+            task.title
+        );
+    }
+}
