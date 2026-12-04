@@ -29,3 +29,16 @@ A tool can be tried with one `cargo run --bin mcp-dev -- <graph>` instead of a r
 restart. What the dev server does not exercise is the GUI's command queue and its post-write
 refresh, so the app stays the surface that matters before a release; both call `mcp::execute`, so a
 tool that behaves here behaves there.
+
+## Amendment (2026-12-03, settings from the command line)
+
+`mcp-dev` also takes its MCP settings from the command line. `--mcp-enabled` and `--mcp-port <n>`
+are laid over the settings file after it is read and are never written back, so a developer can
+serve with MCP on without flipping `mcp.enabled` in the file the app shares. Precedence is command
+line over file. `--help`/`-h` prints usage; an unknown option is an error rather than a graph path;
+a port that is not a number is refused. The positional `<graph>` and `LOGSEQ_GRAPH` still work, in
+either order with the flags.
+
+The settings file is the app's, and an override that leaked into it would change the product for
+someone who only meant to try a tool, so the dev server carries it for its own process and nothing
+else. The app and the dev server still never serve together.

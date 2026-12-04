@@ -8,14 +8,15 @@
 //! It is a development entry point, not a second product: the release bundles only the app, and it
 //! refuses to start beside the app because two processes would share one index and one graph.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use chrono::Local;
 
 use super::tools::tool_error;
-use crate::config::Config;
+use crate::config::{Mcp, McpOverride};
 use crate::mcp::{self, Request, RequestKind};
 use crate::tasks::TaskStore;
 
@@ -42,12 +43,45 @@ pub fn answer(store: &mut TaskStore, request: &Request) -> String {
     }
 }
 
+/// Parsed command-line options for the headless development server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub graph: Option<PathBuf>,
+    pub mcp: McpOverride,
+}
+
+pub const USAGE: &str = "Usage: mcp-dev [--mcp-enabled] [--mcp-port <port>] [<graph>]";
+
+/// Parse only the development binary's arguments. The GUI binary has a separate CLI contract.
+pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
+    let mut options = Options::default();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--mcp-enabled") => options.mcp.enabled = Some(true),
+            Some("--mcp-port") => {
+                let value = args.next().context("--mcp-port needs a port number")?;
+                let port = value
+                    .to_str()
+                    .context("--mcp-port must be valid UTF-8")?
+                    .parse::<u16>()
+                    .context("--mcp-port must be a number from 0 to 65535")?;
+                options.mcp.port = Some(port);
+            }
+            Some("--help" | "-h") => bail!(USAGE),
+            Some(flag) if flag.starts_with('-') => bail!("Unknown option {flag}\n{USAGE}"),
+            _ if options.graph.is_none() => options.graph = Some(PathBuf::from(arg)),
+            _ => bail!("Only one graph can be served\n{USAGE}"),
+        }
+    }
+    Ok(options)
+}
+
 /// Serve the MCP tools for one graph until the process is stopped.
-pub fn run(graph: &Path) -> Result<()> {
-    let config = Config::load();
+pub fn run(graph: &Path, settings: &Mcp) -> Result<()> {
     ensure!(
-        config.mcp.enabled,
-        "MCP is switched off in the settings; switch it on in the app first"
+        settings.enabled,
+        "MCP is switched off in the settings; pass --mcp-enabled for a standalone test"
     );
     // One index, one writer: a second process would fight the app's cache and its scans. The claim
     // is held until the process ends, and the app refuses to start while it is.
@@ -56,7 +90,7 @@ pub fn run(graph: &Path) -> Result<()> {
             "Logseq Todo or another dev server is running — quit it before starting the dev server"
         );
     };
-    refuse_when_the_app_is_running(&config)?;
+    refuse_when_the_app_is_running(settings)?;
     let mut store =
         TaskStore::open(graph).with_context(|| format!("Cannot open {}", graph.display()))?;
     let (queue, incoming) = async_channel::unbounded::<mcp::Envelope>();
@@ -69,7 +103,7 @@ pub fn run(graph: &Path) -> Result<()> {
             }
         })
         .context("Cannot start the tool thread")?;
-    let Some(server) = mcp::start(queue, &config.mcp)? else {
+    let Some(server) = mcp::start(queue, settings)? else {
         anyhow::bail!("MCP is switched off in the settings");
     };
     eprintln!(
@@ -84,8 +118,8 @@ pub fn run(graph: &Path) -> Result<()> {
 
 /// Refuse to run beside an app that predates the claim: the configured port, and the endpoint the
 /// app left behind.
-fn refuse_when_the_app_is_running(config: &Config) -> Result<()> {
-    if let Some(port) = config.mcp.port.filter(|port| *port != 0) {
+fn refuse_when_the_app_is_running(settings: &Mcp) -> Result<()> {
+    if let Some(port) = settings.port.filter(|port| *port != 0) {
         let free = std::net::TcpListener::bind(("127.0.0.1", port)).is_ok();
         ensure!(
             free,

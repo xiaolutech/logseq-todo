@@ -9,18 +9,31 @@ use logseq_todo::config::Config;
 
 fn main() {
     let config = Config::load();
-    let graph = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
+    let options = match logseq_todo::mcp::parse_dev_args(std::env::args_os().skip(1)) {
+        Ok(options) => options,
+        Err(error) if error.to_string() == logseq_todo::mcp::DEV_USAGE => {
+            println!("{}", logseq_todo::mcp::DEV_USAGE);
+            return;
+        }
+        Err(error) => {
+            eprintln!("mcp-dev: {error:#}");
+            std::process::exit(2);
+        }
+    };
+    let graph = options
+        .graph
         .or_else(|| std::env::var_os("LOGSEQ_GRAPH").map(PathBuf::from))
         .or_else(|| config.default_graph.clone().filter(|path| path.is_dir()));
     let Some(graph) = graph else {
         eprintln!(
-            "Usage: mcp-dev <graph>\nSet LOGSEQ_GRAPH or a default graph in the app settings instead."
+            "{}\nSet LOGSEQ_GRAPH or a default graph in the app settings instead.",
+            logseq_todo::mcp::DEV_USAGE
         );
         std::process::exit(2);
     };
-    if let Err(error) = logseq_todo::mcp::run_headless(&graph) {
+    let mut settings = config.mcp;
+    options.mcp.apply_to(&mut settings);
+    if let Err(error) = logseq_todo::mcp::run_headless(&graph, &settings) {
         eprintln!("mcp-dev: {error:#}");
         std::process::exit(1);
     }

@@ -59,6 +59,18 @@ fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// Whether the failure is the graph refusing a write whose page moved on.
+///
+/// The refusal can sit anywhere in the error chain: a writer that adds context keeps the cause, and
+/// a caller acts on the reason, not on which layer wrapped it.
+fn is_stale_write(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<logseq_graph::engine::WriteError>()
+            .is_some()
+    })
+}
+
 /// The code a bullet write failure answers with, so the caller can act on it.
 fn bullet_error_code(error: &anyhow::Error) -> &'static str {
     match error.downcast_ref::<BulletEditError>() {
@@ -67,13 +79,13 @@ fn bullet_error_code(error: &anyhow::Error) -> &'static str {
         Some(BulletEditError::IsTask) => "wrong_target",
         Some(BulletEditError::InvalidText) => "invalid_arguments",
         Some(BulletEditError::Stale) => "stale",
-        None if error
-            .downcast_ref::<logseq_graph::engine::WriteError>()
-            .is_some() =>
-        {
-            "stale"
-        }
-        None => "write",
+        None => match error.downcast_ref::<crate::tasks::TaskEditError>() {
+            Some(crate::tasks::TaskEditError::Stale) => "stale",
+            Some(crate::tasks::TaskEditError::InvalidTitle) => "invalid_arguments",
+            Some(crate::tasks::TaskEditError::Metadata) => "wrong_target",
+            None if is_stale_write(error) => "stale",
+            None => "write",
+        },
     }
 }
 
@@ -417,17 +429,7 @@ fn execute_tool(
                     "parent_id": append.parent_id,
                     "task_id": id,
                 })),
-                Err(error) => {
-                    let code = if error
-                        .downcast_ref::<logseq_graph::engine::WriteError>()
-                        .is_some()
-                    {
-                        "stale"
-                    } else {
-                        "write"
-                    };
-                    tool_error(code, error)
-                }
+                Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
         "edit_bullet" => {
@@ -444,8 +446,10 @@ fn execute_tool(
                 Err(error) => return tool_error("invalid_arguments", error),
             };
             match store.edit_bullet(&id, &version, &text) {
-                Ok(version) => ok(json!({
-                    "block_id": id,
+                // The edited block's own text changed, so its reference is a new one; answering with
+                // the one the caller sent would hand back a handle that already expired.
+                Ok((block_id, version)) => ok(json!({
+                    "block_id": block_id,
                     "version": version,
                     "text": text.trim(),
                 })),
@@ -507,7 +511,7 @@ fn execute_tool(
                         "changed": true,
                     }))
                 }
-                Err(error) => tool_error("write", error),
+                Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
         "create_task" => {
@@ -584,7 +588,7 @@ fn execute_tool(
                     let code = if error.downcast_ref::<PartialCreate>().is_some() {
                         "partial"
                     } else {
-                        "write"
+                        bullet_error_code(&error)
                     };
                     tool_error(code, error)
                 }
@@ -633,7 +637,7 @@ fn execute_tool(
                         "recurring": status != TaskMarker::Done,
                     }))
                 }
-                Err(error) => tool_error("write", error),
+                Err(error) => tool_error(bullet_error_code(&error), error),
             }
         }
         other => tool_error("unknown_tool", format!("Unknown tool: {other}")),
@@ -744,15 +748,120 @@ mod tests {
             &args,
         ))
         .unwrap();
-        // A second call is a second note: the graph holds no key that would answer for the first.
+        // The write leaves the parent's own text and its place among its siblings alone, so the
+        // reference the caller already holds still names it: an agent can keep writing without
+        // listing the page again (logseq-graph ADR-0019).
         assert_eq!(again["isError"], false);
         assert_ne!(
             first["structuredContent"]["id"],
             again["structuredContent"]["id"]
         );
+
+        // A reference whose block is gone names nothing: the block that now stands in its place is
+        // a different block, whatever it reads.
+        std::fs::write(&file, "- TODO another task entirely\n").unwrap();
+        let gone: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &args,
+        ))
+        .unwrap();
+        assert_eq!(gone["isError"], true);
+        assert_eq!(gone["structuredContent"]["error"]["code"], "stale");
         let written = std::fs::read_to_string(&file).unwrap();
         assert!(!written.contains("source::"), "{written}");
         assert!(!written.contains("op::"), "{written}");
+    }
+
+    #[test]
+    fn a_note_answers_a_reference_that_still_works_after_the_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::write(root.join("pages/Studio.md"), "- TODO Ship MCP\n").unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let task_id = tasks[0].reference_id();
+
+        let appended: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &json!({ "task_id": task_id, "text": "first note" }),
+        ))
+        .unwrap();
+        assert_eq!(appended["isError"], false);
+        let note = appended["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let parent = appended["structuredContent"]["parent_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(note.starts_with("ephemeral:"));
+
+        // A read hands out the note's reference too, so a caller that lost it can address the note
+        // again without a write. The listing the tool answers from is the one it was given, so a
+        // caller that wants the note lists again.
+        let listed = store.list(today, true).unwrap();
+        let page: Value = serde_json::from_str(&execute(
+            &mut store,
+            &listed,
+            today,
+            "get_task_context",
+            &json!({ "task_id": task_id }),
+        ))
+        .unwrap();
+        assert_eq!(page["isError"], false);
+        let outline = page["structuredContent"]["outline"].as_array().unwrap();
+        assert_eq!(outline[0]["block_id"], note.as_str());
+
+        // The parent reference a write answered still names the parent: writing a child does not
+        // change the parent's own text.
+        let second: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &json!({ "task_id": parent, "text": "second note" }),
+        ))
+        .unwrap();
+        assert_eq!(second["isError"], false);
+
+        // Editing a note changes its own text, so it answers the reference it now has.
+        let version = outline[0]["version"].as_str().unwrap().to_owned();
+        let edited: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            &json!({ "block_id": note, "version": version, "text": "first note, edited" }),
+        ))
+        .unwrap();
+        assert_eq!(edited["isError"], false);
+        let fresh = edited["structuredContent"]["block_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(fresh, note, "the edit rotated the note's id");
+        let edited_again: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            &json!({
+                "block_id": fresh,
+                "version": edited["structuredContent"]["version"],
+                "text": "first note, edited twice"
+            }),
+        ))
+        .unwrap();
+        assert_eq!(edited_again["isError"], false);
     }
 
     #[test]
@@ -1218,8 +1327,8 @@ mod tests {
             .unwrap()
             .to_owned();
         assert!(
-            id.starts_with("id:"),
-            "a task reference, not a bare block id: {id}"
+            id.starts_with("ephemeral:"),
+            "an ephemeral task reference, not a durable block id: {id}"
         );
 
         let started = call(
@@ -1427,6 +1536,75 @@ mod tests {
             text.contains("22222222-2222-4222-8222-222222222222"),
             "the block keeps its id: {text}"
         );
+    }
+
+    #[test]
+    fn an_appended_note_can_be_edited_through_its_ephemeral_id() {
+        fn call(
+            store: &mut TaskStore,
+            tasks: &[Task],
+            today: NaiveDate,
+            name: &str,
+            args: Value,
+        ) -> Value {
+            let out = execute(store, tasks, today, name, &args);
+            serde_json::from_str(&out).unwrap()
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(
+            &file,
+            "- TODO Parent\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let appended = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({
+                "task_id": "id:11111111-1111-4111-8111-111111111111",
+                "text": "first draft",
+            }),
+        );
+        assert_eq!(appended["isError"], false, "{appended}");
+        let block_id = appended["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let version = appended["structuredContent"]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(block_id.starts_with("ephemeral:"), "{block_id}");
+
+        let edited = call(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            json!({ "block_id": block_id, "version": version, "text": "second draft" }),
+        );
+
+        // The write replaces the page's bytes, so the answer must be read from the new revision
+        // instead of reporting the caller's own edit as a conflict.
+        assert_eq!(edited["isError"], false, "{edited}");
+        assert_ne!(
+            edited["structuredContent"]["version"].as_str(),
+            Some(version.as_str()),
+            "editing advances the version token"
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("second draft"), "{text}");
+        assert!(!text.contains("first draft"), "{text}");
+        assert!(!text.contains("id:: 2222"), "{text}");
     }
 
     #[test]

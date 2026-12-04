@@ -8,7 +8,9 @@ mod protocol;
 mod tools;
 mod transport;
 
-pub use dev::run as run_headless;
+pub use dev::{
+    Options as DevOptions, USAGE as DEV_USAGE, parse_args as parse_dev_args, run as run_headless,
+};
 pub use protocol::{
     Envelope, Request, RequestKind, direct_response, failure, graph_changed, no_graph, parse,
     success,

@@ -90,3 +90,59 @@ The cost is that a retried call is no longer idempotent: a second `append_progre
 note, and a second `create_task` creates a second task. Both are the caller's text under the
 caller's control, and an agent that lost an answer can read the page before writing again. Nothing
 the app does behind the user's back is worth a property the user did not write.
+
+## Amendment (2026-12-03, ephemeral references)
+
+`create_task` and `append_progress` now write no `id::` at all. The block a call creates or extends
+is plain text; nothing in the file marks it as app- or agent-written. This withdraws the `id::` those
+two tools wrote in the amendments above and follows the reasoning of the "no bookkeeping in the
+graph" amendment: a property the user did not write is not the tool's to add.
+
+What the caller gets back instead is an `ephemeral:<uuid>` reference — the projection-scoped
+identity of the revision the write committed, from ADR-0012 in `logseq-graph`. It names that block
+only until that page's bytes change again; after any later write to the same page the caller must
+list again and use the fresh reference. `parent_id` is the parent task's reference in the same
+spelling.
+
+The expiry is per page, and it is not per read: the projection reuses the ids a page's rows already
+hold while that page's content fingerprint is unchanged, so an id survives any number of reads, a
+restart, and a write to a different page. What expires it is a write to its own page, because
+replacing those bytes re-mints every ephemeral id on it — the library's granularity, not this
+tool's choice.
+
+`edit_bullet` and `delete_bullet` accept both spellings: `id:<uuid>` for a block that states a
+durable `id::` (Logseq's own), and `ephemeral:<uuid>` for one that does not. A missing ephemeral
+reference answers `stale`, not `not_found`: the caller held an observation that no longer names a
+block, which is a different failure from naming an id that was never there. `append_progress`
+answers `stale` the same way for a task reference that has expired.
+
+The trade-off is the one this ADR already accepted for provenance. A durable id made a reference
+survive arbitrary later edits; the user's graph is now untouched by the tool surface, and that
+stability is bought with a re-list instead.
+
+`edit_bullet` reads its answer back at the block's preorder on the page rather than through the
+caller's selector, because replacing the page's bytes re-mints every ephemeral id on it. That is why
+a successful edit is not reported as a conflict.
+
+## Amendment (2026-12-03, a reference names its block)
+
+The paragraph above that made an ephemeral reference expire on any write to its page no longer
+describes the library. `logseq-graph` now decides identity per block, inside one pair of sibling
+lists and inside subtrees that read identically and uniquely (ADR-0019 there), so a reference expires
+when *its own block* changes, is deleted, or falls into an edit the page cannot resolve — not because
+a neighbour was written.
+
+For this tool surface that removes the re-list between writes: `append_progress` can be called twice
+on one task reference, and a note it just appended stays addressable for the next call, without
+listing the page again. `stale` keeps its meaning and gets wider use: it is now also the answer when
+the graph refuses a write because the page moved on underneath the caller (a stale page, not a stale
+block), so a caller that sees `stale` still lists again — the code says "your view is out of date",
+not "your id was wrong".
+
+An ephemeral reference is a handle on a block, not on its subtree. A task whose own text is unchanged
+keeps its id even when its children change, so a caller that acts on a whole subtree must read that
+subtree again rather than trust the id alone.
+
+`edit_bullet` still reads its answer back by preorder, for a different reason than before: the write
+changes the block's own text, and a block whose own text changed is a different block under the new
+rule, so its ephemeral id is replaced and the new one is what the caller gets back.

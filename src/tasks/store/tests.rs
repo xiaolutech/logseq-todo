@@ -805,37 +805,45 @@ fn mcp_append_child_writes_the_note_and_no_bookkeeping() {
 }
 
 #[test]
-fn mcp_stale_references_never_alias_identical_shifted_tasks() {
+fn mcp_references_to_identical_tasks_survive_a_neighbours_write_and_a_deleted_one_names_nothing() {
     let (_tmp, mut store, file) = fixture();
     fs::write(&file, "- DOING Same\n- DOING Same\n- DOING Same\n").unwrap();
     let before = store.list(date(1), true).unwrap();
     let references: Vec<_> = before.iter().map(Task::reference_id).collect();
+
+    // The three tasks read alike, but none of them moved: each keeps its place and the id it was
+    // read with, so a reference an agent holds keeps working while it writes to its neighbours.
     store
         .append_child(&references[0], "First progress", date(1))
         .unwrap();
-    let written = fs::read_to_string(&file).unwrap();
-    for reference in &references[1..] {
-        assert!(
-            store
-                .append_child(reference, "Stale progress", date(1))
-                .is_err()
-        );
-        assert_eq!(fs::read_to_string(&file).unwrap(), written);
-    }
-    let after = store.list(date(1), false).unwrap();
-    assert_eq!(
-        after[1].id(),
-        before[2].id(),
-        "position hashes really do alias"
-    );
-    assert!(!references.contains(&after[1].reference_id()));
     store
-        .append_child(&after[1].reference_id(), "Second progress", date(1))
+        .append_child(&references[1], "Second progress", date(1))
         .unwrap();
     let after = store.list(date(1), false).unwrap();
     assert_eq!(after[0].outline()[0].bullet().text(), "First progress");
     assert_eq!(after[1].outline()[0].bullet().text(), "Second progress");
     assert!(after[2].outline().is_empty());
+
+    // Deleting one of three identical tasks is the case no reading can resolve: which one went
+    // cannot be read from their text, so every id they held expires instead of being reassigned.
+    fs::write(&file, "- DOING Same\n- DOING Same\n").unwrap();
+    let shrunk = store.list(date(1), true).unwrap();
+    for reference in &references {
+        assert!(
+            shrunk.iter().all(|task| task.reference_id() != *reference),
+            "a twin's id was handed to a survivor: {reference} is still live"
+        );
+    }
+    let written = fs::read_to_string(&file).unwrap();
+    for reference in &references {
+        assert!(
+            store
+                .append_child(reference, "Stale progress", date(1))
+                .is_err(),
+            "{reference} still names a block"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), written);
+    }
 }
 
 #[test]
