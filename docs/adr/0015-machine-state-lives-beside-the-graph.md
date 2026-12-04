@@ -5,86 +5,52 @@ Date: 2026-12-04
 
 ## Context
 
-The graph is a shared knowledge base: a Markdown directory that iCloud, Git and Logseq Sync carry
-between machines and people. The facts needed to decide *who may write* are not knowledge. A lease
-that expires, a fencing counter, the idempotency key of a retried call, the record that an agent
-wrote a line — none of them can be rebuilt from Markdown, and none of them mean anything on another
-machine.
-
-Today the app has no ownership at all: two MCP clients that both read the TODO list can both write
-successfully. ADR-0012's single-writer rule holds inside one process, and ADR-0014 already makes two
-processes over one graph ordinary. A lease scheme therefore needs a home, and the two homes that
-already exist — the graph directory and logseq-graph's SQLite index — are both the wrong one.
+The graph is shared Markdown, carried between machines and people. Who may write is not knowledge: a
+lease, a fencing counter, a retry key is in no file. The app owns nothing — two MCP clients reading
+one TODO list both write — because ADR-0012 holds one writer inside one process and ADR-0014 makes
+two ordinary, so a lease needs a home outside the graph.
 
 ## Decision
 
-Machine-local coordination state lives in a sidecar outside the graph, never inside it.
+Machine-local coordination state lives in a sidecar outside the graph: leases, fencing counters,
+idempotency keys, the audit of who wrote what, and nothing Markdown can answer. It is SQLite with
+WAL under `config_dir()`, one database per graph, keyed by the graph root as `src/paths.rs` keys its
+cache files — state, not cache: losing cache is allowed, losing leases must be seen.
 
-- The sidecar holds leases (`claim`, `heartbeat`, `release`), fencing counters, idempotency keys and
-  the audit of who wrote what — and nothing that Markdown can already answer.
-- It lives under `config_dir()`, one database per graph, keyed by the same SHA-256 of the graph root
-  that `src/paths.rs` already uses for its cache and activity file names. The key rule is reused;
-  the directory is not, because this is state rather than cache: losing `cache_dir` is allowed,
-  losing leases must be an event someone can see. `config_dir` is already where the machine keeps
-  its own facts about a graph — the MCP endpoint file in `src/mcp/transport.rs` lives there.
-- It is SQLite with WAL, and every claim is one `BEGIN IMMEDIATE` transaction: the task has no
-  unexpired lease → insert the lease, advance the fencing counter, commit → only then touch
-  Markdown. Sidecar first, file second. A file write that fails leaves a lease the Reconciler
-  reclaims; the reverse order publishes a write nobody owns.
-- Markdown gains not one byte. No `id::`, no `source::`, no `op::`, no `key:: value` machine
-  property of any kind — not for leases, fencing, idempotency or audit. What the app may write is
-  what a person could have written: the Logseq status markers and a human-readable progress line.
-  Reading an `id::` that Logseq assigned stays legitimate (ADR-0006); minting one for bookkeeping
-  does not.
-- The failure direction is deliberate: deleting the sidecar expires every lease. A machine that
-  loses its coordination state must stop being an authority rather than keep trusting a stale one.
+A claim is one transaction that takes the lease and advances the fencing counter before Markdown is
+touched; sidecar first, file second, so a failed file write leaves a reclaimable lease rather than a
+write nobody owns. Deleting the sidecar expires every lease, so a machine without coordination state
+stops being an authority instead of trusting a stale one.
 
-Cross-machine coordination is out of scope. A lease is a statement about processes on one machine;
-two machines writing one graph is a sync problem, and it belongs to logseq-graph's own ADR-0010,
-not here.
+Markdown gains not one byte of the app's bookkeeping; reading an `id::` Logseq assigned stays
+legitimate ([ADR-0006](0006-identify-tasks-by-a-stable-id.md)), minting one does not — idempotency
+keys live here ([ADR-0016](0016-no-property-of-its-own.md)). Cross-machine coordination is out of
+scope: two machines over one graph is logseq-graph's ADR-0010.
 
 ## Rejected alternatives
 
-- **Put it in the graph, as a file like logseq-graph's `write-intent.json`.** That journal belongs
-  in the graph because it is graph state and must survive on whichever machine takes over; a lease
-  belongs to the machine that granted it. Since the graph directory is synchronised out, a lease
-  written there travels to machines that never granted it, and every other Logseq tool becomes a
-  reader of our agent bookkeeping.
-- **Reuse the logseq-graph index SQLite.** That database is by logseq-graph's own ADR-0002 kept in
-  the cache directory and called "always deletable as a cache family"; a lease is not
-  reconstructible, so storing it there would break the one property that makes the index safe to
-  delete.
-- **Write it into block properties.** It edits the user's Markdown permanently, appears in every
-  `get_task_context` read through its `outline` field, and turns reverting the feature into a
-  data-cleanup job.
+- **A file in the graph, like `write-intent.json`.** That journal is graph state and must survive on
+  whichever machine takes over; a lease belongs to the machine that granted it, and a synchronised
+  directory carries it where it was never granted.
+- **The logseq-graph index SQLite.** logseq-graph's ADR-0002 calls it cache, always deletable; a
+  lease is not reconstructible, so it would break what makes the index safe to delete.
+- **Block properties.** They edit the user's Markdown permanently, show in every
+  `get_task_context` outline, and make reverting the feature a data-cleanup job.
 
 ## Consequences
 
-Two GUI processes over one graph are allowed, so the sidecar must be correct without a single-writer
-assumption: WAL and `BEGIN IMMEDIATE`, no in-process mutex standing in for the lock, and no PID
-liveness check trusted as the only expiry rule. It must also not duplicate the graph's write lock —
-that lock serialises file writes, the sidecar records ownership and fencing, and neither answers the
-other's question.
+Two GUI processes over one graph are allowed, so the sidecar is correct without a single-writer
+assumption, and it does not duplicate the graph's write lock: that lock serialises file writes, the
+sidecar records ownership and fencing. The Reconciler reclaims leases whose heartbeat stopped, and
+more than strictly necessary if needed — a late release is a delay, a lease held forever a deadlock
+— and fencing makes that cheap: a stale token is refused, not repaired.
 
-The Reconciler reclaims leases whose heartbeat stopped, and it is allowed to reclaim more than
-strictly necessary: a lease released late is a delay, a lease held forever is a deadlock. Fencing is
-what makes reclamation cheap — a writer holding a stale token is refused, not repaired.
-
-Losing the right to write `id::` costs something: the sidecar has to name a task by page and content
-fingerprint, and that anchor goes missing when a person rewrites, moves or merges the block. The
-handling is to flag the task for a human to re-bind, never to guess.
-
-This narrows ADR-0012 and its amendment, and ADR-0003's provenance sentence: `create_task` and
-`append_progress` currently write `id::`, `source:: agent` and `op::` into the block. Those are
-machine metadata by this ADR's definition, so idempotency moves into the sidecar and the properties
-have to go. Until that change lands, ADR-0012's amendment contradicts this decision.
+No marker of its own in the graph costs an anchor taken from graph content, lost when a person
+rewrites, moves or merges the block; the task is flagged for a human to re-bind, never guessed.
 
 ## Not decided here
 
-- No `claim_next_task`. Handing work out is a product decision; `claim_task(task_id)` is the
-  technical part.
-- Not the spelling of refusal codes such as `PREEMPTED_BY_HUMAN`. Error codes belong to the MCP
-  contract.
-- Not the lease duration, heartbeat interval or Reconciler tick. Those are tuning.
-- Not the graph-side primitives (an expected page version, a subscribe call). Those are
-  logseq-graph's ADRs.
+- No `claim_next_task`; `claim_task(task_id)` is the technical part, handing work out is product.
+- Not refusal codes such as `PREEMPTED_BY_HUMAN`; those belong to the MCP contract.
+- Not lease duration, heartbeat interval or Reconciler tick; those are tuning.
+- Not graph-side primitives (a page version, a subscribe call); those are logseq-graph's ADRs.

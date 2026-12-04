@@ -223,7 +223,7 @@ complete_task     { task_id, fencing_token, evidence: { commit_sha?, pr_url?, ve
 | 1 | MCP 工具 **12** 个，含 `get_bullet`、`edit_bullet`、`delete_bullet`；`pause_task` 已删除 | `src/mcp/protocol.rs` 的工具表 |
 | 2 | `start_task` / `complete_task` 必须带 `expected_status`，与图里不符即 `conflict_state`，零字节 | `src/mcp/tools.rs` 的 `addressed_task` / `still_holds` / `conflict_state` |
 | 3 | agent 记账属性 `source::` / `op::` 已从写入路径消失；`op_id` 已退役，带它的调用在任何写之前被拒 | `grep` `src/tasks/store.rs` 无命中；`src/mcp/tools.rs` 的 `retired_op_id` |
-| 4 | `id::` 仍会被写，但只在 `source_link`——用户点"在 Logseq 中打开"时的**显式授权**（ADR-0009），不是 agent 记账 | `src/tasks/store.rs` 的 `source_link` |
+| 4 | `id::` 仍会被写，但只在 `source_link`——用户点"在 Logseq 中打开"时的**显式授权**（ADR-0003），不是 agent 记账 | `src/tasks/store.rs` 的 `source_link` |
 | 5 | `PageCache` 以 `PageSummary::revision`（该页块最后一次被投影的 revision）为准，并有一个兄弟重排的回归测试 | `src/tasks/store.rs` 的 `PageCache::matches`；`tests.rs::a_sibling_reorder_keeps_each_tasks_own_context` |
 | 6 | "两个 agent 都读到 TODO 都能 start" 现在不成立：恰一个 `changed:true`，另一个 `conflict_state` | `two_agents_that_read_the_same_status_cannot_both_start_a_task` |
 | 7 | graph pin `c11520c`（ADR-0019 在内） | `Cargo.toml` |
