@@ -1,0 +1,16 @@
+#!/bin/sh
+# Serve this working tree over MCP: build it, stamp the commit, then run it.
+#
+# Point an MCP client at this script while developing. It rebuilds first, so what an agent gets is
+# what is in the tree; the released wheel stays a separate entry, for checking what users see.
+set -eu
+cd "$(dirname "$0")/.."
+# The repository pins its Rust in mise.toml; a global toolchain can be older than the build needs.
+if command -v mise >/dev/null 2>&1; then
+  mise exec -- cargo build --release --quiet
+else
+  cargo build --release --quiet
+fi
+LOGSEQ_TODO_BUILD_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+export LOGSEQ_TODO_BUILD_SHA
+exec ./target/release/logseq-todo --mcp-serve "$@"

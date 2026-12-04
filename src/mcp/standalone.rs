@@ -23,6 +23,26 @@ use crate::tasks::TaskStore;
 
 /// Bytes one request line may occupy before it is refused as malformed.
 const FRAME: u64 = 1 << 20;
+/// The startup line: the graph this process serves and the build serving it.
+///
+/// The MCP server a client reaches is a process started from somewhere else — a released wheel, a
+/// working tree, a wrapper script. Naming the build here is what lets the client tell which one it
+/// got, instead of discovering it from the writes that build made.
+fn banner(graph: &Path, build_sha: Option<&str>) -> String {
+    let version = crate::VERSION;
+    match build_sha.map(str::trim).filter(|sha| !sha.is_empty()) {
+        Some(sha) => {
+            format!(
+                "Logseq Todo MCP on stdio for {} (v{version}+{sha})",
+                graph.display()
+            )
+        }
+        None => format!(
+            "Logseq Todo MCP on stdio for {} (v{version})",
+            graph.display()
+        ),
+    }
+}
 
 /// Serve `graph` from this process, relaying to a running app when no graph was named.
 ///
@@ -43,7 +63,8 @@ pub fn run(graph: &Path, prefer_app: bool) -> Result<()> {
     }
     let store =
         TaskStore::open(graph).with_context(|| format!("Cannot open {}", graph.display()))?;
-    eprintln!("Logseq Todo MCP on stdio for {}", graph.display());
+    let build_sha = std::env::var("LOGSEQ_TODO_BUILD_SHA").ok();
+    eprintln!("{}", banner(graph, build_sha.as_deref()));
     serve(store, std::io::stdin().lock(), std::io::stdout().lock())
 }
 
@@ -210,6 +231,32 @@ mod tests {
         assert_eq!(
             unknown["result"]["structuredContent"]["error"]["code"],
             "unknown_tool"
+        );
+    }
+    #[test]
+    fn banner_names_the_build() {
+        let graph = Path::new("/tmp/graph");
+
+        assert_eq!(
+            banner(graph, None),
+            format!(
+                "Logseq Todo MCP on stdio for /tmp/graph (v{})",
+                crate::VERSION
+            )
+        );
+        assert_eq!(
+            banner(graph, Some("4a8e948")),
+            format!(
+                "Logseq Todo MCP on stdio for /tmp/graph (v{}+4a8e948)",
+                crate::VERSION
+            )
+        );
+        assert_eq!(
+            banner(graph, Some("  ")),
+            format!(
+                "Logseq Todo MCP on stdio for /tmp/graph (v{})",
+                crate::VERSION
+            )
         );
     }
 }
