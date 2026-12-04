@@ -1,4 +1,4 @@
-use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 use logseq_todo::tasks::ChildBullet;
 
 use super::title::rich_text;
@@ -80,7 +80,11 @@ impl RenderOnce for ChildPreview {
                         .text_size(px(13.5))
                         .line_height(px(21.))
                         .text_color(rgb(p.muted))
-                        .child(rich_text(child.text().to_owned(), p)),
+                        .child(rich_text(
+                            ElementId::named_usize("task-child-text", index),
+                            child.text().to_owned(),
+                            p,
+                        )),
                 )
         });
         let more = (hidden > 0).then(|| {

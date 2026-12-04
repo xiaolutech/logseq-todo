@@ -1,4 +1,4 @@
-use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
@@ -95,7 +95,11 @@ impl RenderOnce for TaskOutline {
                                 .when(!task.is_active(), |el| el.text_color(rgb(p.muted)))
                                 .when(task.status == TaskMarker::Done, |el| el.line_through())
                                 .on_click(self.on_select.listener(task.id().clone()))
-                                .child(rich_text(task.title.clone(), p)),
+                                .child(rich_text(
+                                    ElementId::named_usize("outline-task-text", index),
+                                    task.title.clone(),
+                                    p,
+                                )),
                         )
                         .child(OpenTask {
                             dot: false,
@@ -113,7 +117,11 @@ impl RenderOnce for TaskOutline {
                                 .flex_shrink_0()
                                 .bg(rgb(p.faint)),
                         )
-                        .child(div().flex_1().min_w_0().child(rich_text(row.text, p)));
+                        .child(div().flex_1().min_w_0().child(rich_text(
+                            ElementId::named_usize("outline-text", index),
+                            row.text,
+                            p,
+                        )));
                 }
                 line
             }))
