@@ -5,7 +5,11 @@ mod locale;
 mod ui;
 mod update;
 
-use std::{borrow::Cow, ffi::OsStr, path::PathBuf};
+use std::{
+    borrow::Cow,
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+};
 
 use gpui::{
     App, AppContext, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds,
@@ -76,10 +80,86 @@ fn titlebar_options(locale: locale::Locale, macos: bool) -> TitlebarOptions {
     }
 }
 
+/// Serve the MCP tools over stdio for a graph no window has to open.
+///
+/// This is what an MCP client starts instead of the app (ADR-0014): one command, no socket, no
+/// endpoint file. Returns the process exit code.
+fn mcp_serve(mut args: impl Iterator<Item = OsString>) -> i32 {
+    let mut explicit = None;
+    while let Some(argument) = args.next() {
+        let text = argument.to_string_lossy().into_owned();
+        match text.as_str() {
+            "--graph" => match args.next() {
+                Some(path) => explicit = Some(PathBuf::from(path)),
+                None => {
+                    eprintln!("--graph needs a path");
+                    return 2;
+                }
+            },
+            _ => match text.strip_prefix("--graph=") {
+                Some(path) => explicit = Some(PathBuf::from(path)),
+                None => {
+                    eprintln!("Unknown argument for --mcp-serve: {text}");
+                    return 2;
+                }
+            },
+        }
+    }
+    let config = logseq_todo::config::Config::load();
+    let named = explicit.or_else(|| std::env::var_os("LOGSEQ_GRAPH").map(PathBuf::from));
+    // A graph the user named is the one to serve; without one, a running app answers for itself.
+    let prefer_app = named.is_none();
+    let graph = named
+        .or_else(|| config.default_graph.filter(|path| path.is_dir()))
+        .or_else(last_graph::load);
+    let Some(graph) = graph else {
+        eprintln!(
+            "No graph to serve. Pass --graph <path>, set LOGSEQ_GRAPH, or open a graph in Logseq Todo once."
+        );
+        return 2;
+    };
+    match logseq_todo::mcp::run_stdio(&graph, prefer_app) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("logseq-todo --mcp-serve: {error:#}");
+            1
+        }
+    }
+}
+
+fn print_usage() {
+    println!(
+        "logseq-todo {}\n\
+         \n\
+         Usage:\n\
+         \x20 logseq-todo [GRAPH]           open the app, optionally on GRAPH\n\
+         \x20 logseq-todo --mcp-serve [--graph GRAPH]\n\
+         \x20                              serve MCP over stdio, no window; the graph falls back to\n\
+         \x20                              LOGSEQ_GRAPH, the default graph, then the last one opened\n\
+         \x20 logseq-todo --mcp-stdio      relay stdio to the running app's MCP server\n\
+         \x20 logseq-todo --help           this text",
+        logseq_todo::VERSION
+    );
+}
+
 fn main() {
-    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new("--mcp-stdio")) {
-        logseq_todo::mcp::bridge();
-        return;
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(OsStr::to_str)
+    {
+        Some("--mcp-stdio") => {
+            logseq_todo::mcp::bridge();
+            return;
+        }
+        Some("--mcp-serve") => {
+            std::process::exit(mcp_serve(std::env::args_os().skip(2)));
+        }
+        Some("--help" | "-h") => {
+            print_usage();
+            return;
+        }
+        _ => {}
     }
     // Held until the process ends; the dev server takes it exclusively while it owns the graphs.
     let _claim = match logseq_todo::mcp::claim(false) {

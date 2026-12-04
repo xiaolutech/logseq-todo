@@ -34,8 +34,8 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 ### Non-goals
 
 DB graphs, deleting/moving existing blocks, replacing any existing text, changing dates, arbitrary
-properties, network transports, a second Markdown parser, and a server that runs when the app is
-closed. Progress notes stay additive and never overwrite user prose.
+properties, network transports, and a second Markdown parser. A server that runs when the app is
+closed was a non-goal here; ADR-0014 admits it as `--mcp-serve` over stdio. Progress notes stay additive and never overwrite user prose.
 
 Creation is now in scope, one block at a time: a page, a journal day, or a child of an existing
 task. It amends ADR-0003, which had reserved task and subtask creation to Logseq, because an agent

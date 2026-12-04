@@ -5,6 +5,7 @@
 
 mod dev;
 mod protocol;
+mod standalone;
 mod tools;
 mod transport;
 
@@ -15,5 +16,6 @@ pub use protocol::{
     Envelope, Request, RequestKind, direct_response, failure, graph_changed, no_graph, parse,
     success,
 };
+pub use standalone::run as run_stdio;
 pub use tools::execute;
 pub use transport::{Server, bridge, claim, endpoint_path, start};

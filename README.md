@@ -28,6 +28,20 @@ development builds for both platforms and is not offered by the auto-updater. Bo
 nightly macOS builds are Developer ID signed and notarized. The Windows installer is not code-signed
 yet, so SmartScreen warns before it runs.
 
+## MCP
+
+The MCP tools — list, search, inspect, and write progress on tasks — run over stdio, with or
+without the app:
+
+```sh
+npx logseq-todo-mcp --graph ~/path/to/graph
+```
+
+Without `--graph` it uses `LOGSEQ_GRAPH`, the default graph in the settings, or the graph the app
+opened last. If the app is running it relays to the app, so there is one writer; a graph named on
+the command line is served by the process itself. See [ADR-0014](docs/adr/0014-serve-mcp-over-stdio.md)
+for the rules and [packaging/npm](packaging/npm/) for what the package downloads.
+
 ## Build from source
 
 ```sh

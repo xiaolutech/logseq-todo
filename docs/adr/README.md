@@ -17,3 +17,4 @@ Use the title, status, date, context, decision, and consequences format below.
 | [0011](0011-separate-list-disclosure-from-graph-folding.md) | Separate list disclosure from graph folding | Accepted |
 | [0012](0012-mcp-in-the-gui-client.md) | Embed an MCP server in the GUI client | Accepted |
 | [0013](0013-mcp-dev-server.md) | Serve MCP headlessly for development | Accepted |
+| [0014](0014-serve-mcp-over-stdio.md) | Serve MCP over stdio without the app | Accepted |
