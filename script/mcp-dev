@@ -25,4 +25,12 @@ else
     LOGSEQ_TODO_BUILD_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 fi
 export LOGSEQ_TODO_BUILD_SHA
-exec "./$bin" --mcp-serve "$@"
+# Accept both spellings: a client may pass --mcp-serve (magpie's entry does) or not.
+has_serve=0
+for arg in "$@"; do
+    [ "$arg" = "--mcp-serve" ] && has_serve=1
+done
+if [ "$has_serve" -eq 0 ]; then
+    set -- --mcp-serve "$@"
+fi
+exec "./$bin" "$@"
