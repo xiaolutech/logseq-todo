@@ -153,3 +153,23 @@ subtree again rather than trust the id alone.
 `edit_bullet` still reads its answer back by preorder, for a different reason than before: the write
 changes the block's own text, and a block whose own text changed is a different block under the new
 rule, so its ephemeral id is replaced and the new one is what the caller gets back.
+
+## Amendment (2026-12-04): status writes are compare-and-set, and `pause_task` is gone
+
+`pause_task` is removed. Two agents that both read `TODO` would otherwise let one write `DOING` and
+the other write `TODO` back, and undoing a start is the user's call in the app, not something an
+agent may do to work it did not begin. `start_task` and `complete_task` each require
+`expected_status`, the marker the caller read, and write only while the task still carries it: of two
+callers that read the same `TODO`, exactly one gets `changed: true`, and the other gets
+`conflict_state` with `current_status` and no byte written. This supersedes the toggle paragraph in
+the 2026-12-03 amendment above.
+
+`start_task` also stops at `TODO` → `DOING`. The `LATER`↔`NOW` half of the toggle described there is
+no longer reachable from this surface, so an agent cannot manufacture a `NOW` the user did not set; a
+task in either status is refused with `wrong_status` and its `current_status`.
+
+The refusals are codes a caller can act on rather than one `stale` for everything: `stale` means
+re-read, `busy` means retry, `conflict_state` means someone else got there first. A failed graph
+write also carries `write_state`, because a write can fail after the file was already replaced. The
+note tools keep their own codes (`ambiguous`, `wrong_target`, `multiline`, `not_found`), which a
+single write-failure code would otherwise swallow.

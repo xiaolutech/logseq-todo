@@ -27,7 +27,7 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
-| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `get_bullet`, `append_progress`, `create_task`, `edit_bullet`, `delete_bullet`, `start_task`, `pause_task`, `complete_task` only |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `get_bullet`, `append_progress`, `create_task`, `edit_bullet`, `delete_bullet`, `start_task`, `complete_task` only |
 | References | `id:<uuid>` for a block that states a durable `id::` (Logseq's own), `ephemeral:<uuid>` for one that does not |
 | Provenance | None. No `source::`, no `op::`, no `id::`: the graph holds the task, not a record of who wrote it |
 
@@ -48,10 +48,19 @@ and the user is left to clean up in Logseq. The tools address a bullet by its re
 task bullet, and commit through the same versioned page commit the app's own title editor uses.
 Replacing a task's text, changing dates, moving blocks and arbitrary property writes stay out.
 
-Status changes are limited to the app's own transitions: `TODO`↔`DOING` and `LATER`↔`NOW` through
-`presentation::work_status`, plus completion. Any other marker is refused with `wrong_status`
-rather than guessed at, and a task already in the requested direction answers `changed: false`
-instead of writing.
+Status writes are compare-and-set and few on purpose. `start_task` moves `TODO` to `DOING`;
+`complete_task` marks a task done (`DONE`, through the app's own completion rules). `LATER` and `NOW`
+are the user's other workflow and this surface never moves a task into or out of them. There is no
+tool that puts a task back: `pause_task` is gone, because two agents that both read `TODO` would
+otherwise let one write `DOING` and the other silently write `TODO` back, and an agent must not undo
+work it did not do — that is the user's call, in the app.
+
+Every status write carries `expected_status`, the marker the caller read, so the write happens only
+while the task still carries it. Two agents that both read `TODO` and both call
+`start_task(expected_status: "TODO")` therefore produce exactly one `changed: true`; the other gets
+`conflict_state` with `current_status`, writes nothing, and re-reads if it still wants to act. The
+marker spelling is case-insensitive (the library's `TaskMarker::parse_dsl`), and a status the tool
+has no step for is refused with `wrong_status`, which also carries `current_status`.
 
 ## 3. Architecture
 
@@ -354,32 +363,49 @@ block carries no `id::` and no other property; the answer's `id` is its `ephemer
 reference, which expires when the page's bytes change again. A retried call creates a second task,
 so the caller reads the page before retrying.
 
-### `start_task` / `pause_task` — write (status only)
+### `start_task` — write (status only, compare-and-set)
 
-Input: `task_id` (required).
+Input: `task_id` and `expected_status` (both required).
 
-Both resolve the id against the app's task list and translate it with the app's own
-`presentation::work_status`, so the MCP surface cannot invent a transition the `w` shortcut would not
-make. `start_task` accepts `TODO → DOING` and `LATER → NOW`; `pause_task` accepts `DOING → TODO` and
-`NOW → LATER`. Anything else answers `wrong_status`, and a task already in the requested direction
-answers `changed: false` without writing, so a retried call is safe.
+`expected_status` is the Logseq marker the caller last read — `TODO`, `DOING`, `LATER`, `DONE` and
+the rest of `TaskMarker`, in any casing. The call resolves the id against a freshly listed task set
+and then compares:
 
-The write uses the same `Change::Status` path the keyboard shortcut uses, through the same single
-queue, so external edits still conflict-check and the undo stack is invalidated the way a UI status
-change does. Neither tool touches text, dates, priority or properties.
+- the task no longer carries `expected_status` → `conflict_state`, carrying `current_status` and
+  `expected_status`, with no byte written. This is the answer a caller that lost a race gets, and
+  the answer a blind retry gets too, which is what makes a retry safe. Statuses compare the way the
+  app compares them, so the alias spellings it folds together (`WAIT`/`WAITING`,
+  `CANCELED`/`CANCELLED`) are one status and an alias is never reported as a lost race;
+- the task is `DOING` already → `changed: false`, no write, so a caller that re-read and re-sent the
+  same status is not punished for it;
+- the task is `TODO` → written to `DOING`, answering `changed: true` and the id the task has after
+  the write;
+- anything else (`LATER`, `NOW`, `WAITING`, `DONE`, `CANCELED`) → `wrong_status` with
+  `current_status`, and nothing is written.
 
-### `complete_task` — write (status only)
+Only `TODO → DOING` is a transition here. `LATER`/`NOW` stay the user's own workflow, so this tool
+never turns one into the other and cannot introduce a `NOW` the user did not set. The write uses the
+same `Change::Status` path the keyboard shortcut uses, through the same single queue, so external
+edits still conflict-check and the undo stack is invalidated the way a UI status change does. No
+status tool touches text, dates, priority or properties.
 
-Input: `task_id` (required).
+### `complete_task` — write (status only, compare-and-set)
 
-Marks the task `DONE` through `Change::Complete`, the same path as the `x` shortcut. That
-`Change` is a toggle, so the tool guards both ends itself: a task already `DONE` answers
-`changed: false` instead of reopening, and a `CANCELED` task answers `wrong_status` instead of
-being revived. Only a task that is neither is written, which keeps a retried call safe.
+Input: `task_id` and `expected_status` (both required).
+
+Marks the task `DONE` through `Change::Complete`, the same path as the `x` shortcut, after the same
+compare-and-set check: a task that no longer carries `expected_status` answers `conflict_state` with
+`current_status` and is untouched.
+
+That `Change` is a toggle, so the tool guards both ends itself: a task whose `expected_status` is
+`DONE` answers `changed: false` instead of reopening, and a `CANCELED` task answers `wrong_status`
+with `current_status` instead of being revived. A caller has to read `DONE` before it can ask for
+completion again, which is exactly the re-read a repeat should cost.
 
 A repeating task is not left `DONE`: the write advances it to its next occurrence, so the answer
-reports the status that was actually stored and sets `recurring: true`. A caller must not retry
-blindly in that case — the next call would complete the following occurrence.
+reports the status that was actually stored and sets `recurring: true`. A retry with the status the
+caller read then answers `conflict_state` rather than completing the following occurrence, so a
+retried call can no longer finish two occurrences by accident.
 
 ### Tool annotations and errors
 
@@ -387,14 +413,39 @@ blindly in that case — the next call would complete the following occurrence.
 `get_bullet` are all `readOnlyHint: true`. `append_progress`:
 `destructiveHint: false`, `idempotentHint: false`. `edit_bullet`:
 `destructiveHint: false`, `idempotentHint: false`. `delete_bullet`: `destructiveHint: true`,
-`idempotentHint: false`. `start_task`, `pause_task`, `complete_task`: `readOnlyHint: false`,
-`destructiveHint: false`, `idempotentHint: true`;
-`create_task` is the same but `idempotentHint: false`. Tool failures
-are reported in `CallToolResult` with `isError: true` and a structured reason (`stale`, `not_found`,
-`ambiguous`, `wrong_target`, `multiline`, `no_graph`, `graph_changed`, `invalid_text`, `wrong_status`). Results carry `resultType`, `content`
-and `structuredContent` as required by 2026-07-28. `create_task` answers `partial` when the block was
-written but its reference was not read, so a caller does not repeat a create that already happened. `server/discover` advertises only
-`2026-07-28`; no `initialize` compatibility path.
+`idempotentHint: false`. `start_task` and `complete_task`: `readOnlyHint: false`,
+`destructiveHint: false`, `idempotentHint: true` — the hint is about the graph, and repeating a call
+writes nothing; the repeat answers `conflict_state` because the status it names is no longer there.
+`create_task` is the same but `idempotentHint: false`.
+
+Tool failures are reported in `CallToolResult` with `isError: true` and a structured reason under
+`structuredContent.error`, which always carries `code` and `message` and, per code, the facts below.
+The codes exist so a caller can decide between three behaviours — re-read, wait and retry, or stop —
+without guessing from the message text.
+
+| Code | Meaning | What the caller does |
+| --- | --- | --- |
+| `conflict_state` | The task no longer has `expected_status`; nothing was written. Carries `current_status` and `expected_status`. | Re-read the task and decide; the same call fails the same way on purpose. |
+| `wrong_status` | The task has a status this tool has no step for (`LATER`/`NOW` for `start_task`, `CANCELED` for `complete_task`). Carries `current_status`. | Stop; this tool will never do it. |
+| `stale` | An address expired: the id names no task any more, or the page/block it addressed moved on, including a note edit whose `version` no longer matches. | List again and retry against what the graph holds now. |
+| `busy` | Another writer held the graph write lock for the whole wait budget, so nothing was read or written. | Retry the same call. |
+| `write` | A write failed in a way no retry fixes, or a read failed for a reason that is not a race. | Stop and report it. |
+| `invalid_arguments`, `invalid_text` | The call's inputs are unusable (a missing or unknown `expected_status`, both a page and a parent, a multi-line progress note, a marker where note text belongs). | Fix the call. |
+| `not_found` | The named task or page does not exist in the loaded set, or a durable `id::` names no block. | Re-read before naming it again. |
+| `ambiguous`, `wrong_target`, `multiline` | The note tools' own refusals: the id is stated on several pages, the bullet is a task, or the bullet spans lines and a one-line edit would drop them. | Address a different bullet; task text belongs to the task tools. |
+| `partial` | `create_task` wrote the block but its reference was not read. | Do not repeat the create; inspect the page. |
+| `unknown_tool` | The client called a name this server does not serve (for example the removed `pause_task`). | Fix the call. |
+
+Every failure of a graph write also carries `write_state`: `unwritten` when the graph is exactly as
+it was, `file_changed` when the bytes on disk may already hold the new text. It is the library's own
+`WriteError::write_state()` answer (`logseq_graph::engine::WriteState`), not an inference from the
+code — a `write` failure after the commit leaves the file edited, and telling the caller otherwise
+would be a lie it cannot recover from.
+
+`no_graph` (-32001) and `graph_changed` (-32002) are JSON-RPC errors rather than tool results: they
+mean the request never reached a task. Results carry `resultType`, `content` and `structuredContent`
+as required by 2026-07-28. `server/discover` advertises only `2026-07-28`; no `initialize`
+compatibility path.
 
 ## 5. Conflict and freshness model
 
@@ -404,8 +455,16 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - Reads use the app's task list, which the file watcher keeps current.
 - Before a write, the command re-lists with `Freshness::CheckNow` and resolves the target id
   against current bytes.
+- A status write is compare-and-set at the task level as well: the call re-checks
+  `expected_status` against the freshly listed status and refuses with `conflict_state` before any
+  byte is touched. Two MCP callers that read the same task therefore cannot both write, and a
+  caller that read `TODO` cannot finish a task another agent already started. This is a check at
+  the tool layer, not a lock: a write that lands between the re-list and the commit is still caught
+  by the library's page-version guard below, which is why the two layers both stay.
 - `logseq-graph` guards each commit with the page version; a mismatch refuses the whole commit
-  and carries the current snapshot, which is what makes the one bounded retry safe.
+  and carries the current snapshot, which is what makes the one bounded retry safe. MCP reports
+  that refusal as `stale` (re-read), a held write lock as `busy` (retry), and every other failure
+  as `write` (stop).
 - The watcher then observes the app's own write and `reload_paths` answers `None` when the
   projected baseline is unchanged, so no refresh loop is introduced.
 - An unsaved user draft is already protected by `apply_external`/`external_draft`; MCP adds no
@@ -416,16 +475,17 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
   amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
   `Command::Mcp`. No other ADR changes.
-- The thirteen tools are exposed over stdio through the bridge and answer `server/discover`,
+- The twelve tools are exposed over stdio through the bridge and answer `server/discover`,
   `tools/list` and `tools/call` with 2026-07-28-shaped results.
 - Unit tests: tool input validation; "current" membership uses the app's view policy; context
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;
   page-name folding and journal-date matching for `list_page_tasks`; keyword AND matching with
   separator folding for `search_tasks`/`search_pages`; link extraction, `((block))` resolution and
   page backlinks behind the opt-in flags in `get_task_context`; no bookkeeping property in the graph;
-stale-version retry;
-  `graph_changed` reply instead of a dropped request; forbidden operations absent from
-  `tools/list`.
+  stale-version retry; status compare-and-set (two callers that read the same status produce one
+  write, the other `conflict_state` with the bytes unchanged; `pause_task` is not on the surface);
+  the failure-code mapping (`stale` / `busy` / `write`) with `write_state`; `graph_changed` reply
+  instead of a dropped request; forbidden operations absent from `tools/list`.
 - Integration test: two processes' worth of traffic against a fixture graph — a UI edit queued
   between an MCP read and an MCP append — verifying the append lands under the right task and no
   write is lost.

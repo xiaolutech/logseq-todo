@@ -1,11 +1,16 @@
 //! Tool execution over the app's loaded task model and its single-writer store.
 
 use chrono::NaiveDate;
-use logseq_graph::domain::{PlanningKind, TaskMarker, page_name_key};
+use logseq_graph::{
+    document::EditError,
+    domain::{PlanningKind, TaskMarker, page_name_key},
+    engine::{WriteError, WriteState},
+    source::LockError,
+};
 use serde_json::{Value, json};
 
 use crate::{
-    presentation::{task_hierarchy, work_status},
+    presentation::task_hierarchy,
     tasks::{
         BulletEditError, Change, NewTaskParent, PartialCreate, Task, TaskStore, View, status_group,
     },
@@ -33,7 +38,19 @@ fn retired_op_id(args: &Value) -> Option<Value> {
 }
 
 pub(super) fn tool_error(code: &str, message: impl std::fmt::Display) -> Value {
-    let data = json!({ "error": { "code": code, "message": message.to_string() } });
+    tool_error_with(code, message, json!({}))
+}
+
+/// A tool failure, plus the facts a caller needs to decide what to do about it.
+///
+/// The details sit next to `code` and `message` under `error`, so every failure has one shape: the
+/// caller switches on `error.code` and reads only the fields that code promises.
+fn tool_error_with(code: &str, message: impl std::fmt::Display, details: Value) -> Value {
+    let mut error = json!({ "code": code, "message": message.to_string() });
+    if let (Some(error), Value::Object(details)) = (error.as_object_mut(), details) {
+        error.extend(details);
+    }
+    let data = json!({ "error": error });
     let text = serde_json::to_string(&data).unwrap_or_default();
     json!({
         "resultType": "complete",
@@ -41,6 +58,65 @@ pub(super) fn tool_error(code: &str, message: impl std::fmt::Display) -> Value {
         "structuredContent": data,
         "isError": true,
     })
+}
+
+/// The code a failed graph operation reports, chosen by what the caller can do about it.
+///
+/// `stale` means an address no longer names what it was read from — the page moved on under it, or
+/// the block its id named is gone — so the caller lists again and retries against what the graph
+/// holds now. `busy` means another writer held the graph lock for the whole wait budget and nothing
+/// was read or written, so repeating the same call is safe. `write` is everything else, including
+/// refusals no retry can fix, and it means stop and report rather than loop.
+///
+/// The classification lives here, in one function, because a code spread over the call sites drifts:
+/// a caller deciding whether to re-read has to be able to trust the code it got.
+fn failure_code(error: &anyhow::Error) -> &'static str {
+    // The refusal can sit anywhere in the chain: a store layer that adds context keeps the cause,
+    // and the caller acts on the reason rather than on which layer wrapped it. Looking only at the
+    // top of the chain would report a wrapped `StaleVersion` as `write` and cost the caller the
+    // re-read it needed.
+    let Some(error) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<WriteError>())
+    else {
+        return "write";
+    };
+    match error {
+        WriteError::StaleVersion { .. }
+        | WriteError::BlockNotFound { .. }
+        | WriteError::EphemeralNotFound { .. }
+        | WriteError::Edit(EditError::BlockNotFound | EditError::PathOutOfRange) => "stale",
+        // The lock file itself could not be opened, which retrying cannot fix; only losing the
+        // race for it is `busy`.
+        WriteError::Lock(LockError::Busy { .. }) => "busy",
+        _ => "write",
+    }
+}
+
+/// The library's own answer to whether a failed write may already have changed the file.
+///
+/// A write can fail after the source bytes were replaced, so the answer carries
+/// [`WriteState`] instead of letting the caller infer "nothing was written" from an error code.
+fn write_state(error: &anyhow::Error) -> Value {
+    let Some(error) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<WriteError>())
+    else {
+        return json!({});
+    };
+    json!({
+        "write_state": match error.write_state() {
+            WriteState::FileChanged => "file_changed",
+            WriteState::Unwritten => "unwritten",
+        },
+    })
+}
+
+/// Turn a failed store write into the tool result that reports it.
+fn write_failure(error: anyhow::Error) -> Value {
+    let code = failure_code(&error);
+    let details = write_state(&error);
+    tool_error_with(code, error, details)
 }
 
 fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
@@ -59,19 +135,12 @@ fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// Whether the failure is the graph refusing a write whose page moved on.
-///
-/// The refusal can sit anywhere in the error chain: a writer that adds context keeps the cause, and
-/// a caller acts on the reason, not on which layer wrapped it.
-fn is_stale_write(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<logseq_graph::engine::WriteError>()
-            .is_some()
-    })
-}
-
 /// The code a bullet write failure answers with, so the caller can act on it.
+///
+/// The note tools have refusals of their own — a task bullet, a multiline note, an id stated on two
+/// pages — and a code chosen for the graph as a whole would swallow them, so they are decided
+/// first. Everything else falls back to [`failure_code`], which means a write that only the graph
+/// refused is reported the same way whichever tool made it.
 fn bullet_error_code(error: &anyhow::Error) -> &'static str {
     match error.downcast_ref::<BulletEditError>() {
         Some(BulletEditError::NotFound) => "not_found",
@@ -84,10 +153,16 @@ fn bullet_error_code(error: &anyhow::Error) -> &'static str {
             Some(crate::tasks::TaskEditError::Stale) => "stale",
             Some(crate::tasks::TaskEditError::InvalidTitle) => "invalid_arguments",
             Some(crate::tasks::TaskEditError::Metadata) => "wrong_target",
-            None if is_stale_write(error) => "stale",
-            None => "write",
+            None => failure_code(error),
         },
     }
+}
+
+/// Turn a failed note-bullet operation into the tool result that reports it, keeping its own code.
+fn bullet_failure(error: anyhow::Error) -> Value {
+    let code = bullet_error_code(&error);
+    let details = write_state(&error);
+    tool_error_with(code, error, details)
 }
 
 fn required_string(args: &Value, key: &str) -> Result<String, String> {
@@ -196,14 +271,83 @@ fn page_match(task: &Task, input: &str) -> bool {
 /// `id` is resolved through the remaps this process recorded for its own writes, and then has to
 /// appear in a freshly listed set. Nothing is inferred from a position: a task deleted by an
 /// external edit would otherwise hand its slot to whatever moved into it.
-fn fresh_task(store: &mut TaskStore, id: &str, today: NaiveDate) -> Result<Task, String> {
+///
+/// `Err` is the finished tool result, because a caller that cannot address the task has nothing to
+/// do but return it — and a read that failed cannot say whether the id still names a task, so the
+/// answer names the failure itself: a lock another writer held is `busy`, not a missing task.
+fn fresh_task(store: &mut TaskStore, id: &str, today: NaiveDate) -> Result<Task, Value> {
     let resolved = store.resolve_id(id);
-    store
-        .list(today, true)
-        .unwrap_or_default()
+    let listed = match store.list(today, true) {
+        Ok(listed) => listed,
+        Err(error) => {
+            return Err(tool_error(
+                failure_code(&error),
+                format!("The graph could not be read: {error}"),
+            ));
+        }
+    };
+    listed
         .into_iter()
         .find(|task| task.reference_id() == resolved)
-        .ok_or_else(|| "stale".to_owned())
+        .ok_or_else(|| tool_error("stale", format!("No task with id {id}; list tasks again")))
+}
+
+/// The target of a status-changing call: the task as the graph holds it now, and the status the
+/// caller says it read.
+///
+/// Every write this server makes to a task's status is compare-and-set, and this is the read half.
+/// Two agents that both list the same `TODO` both hold `expected_status: "TODO"`, and only the one
+/// whose call still sees `TODO` writes.
+fn addressed_task(
+    store: &mut TaskStore,
+    today: NaiveDate,
+    args: &Value,
+) -> Result<(Task, TaskMarker), Value> {
+    let id =
+        required_string(args, "task_id").map_err(|error| tool_error("invalid_arguments", error))?;
+    let expected = required_string(args, "expected_status")
+        .map_err(|error| tool_error("invalid_arguments", error))
+        .and_then(|word| {
+            TaskMarker::parse_dsl(word.trim()).ok_or_else(|| {
+                tool_error(
+                    "invalid_arguments",
+                    format!("{word} is not a status marker; expected a Logseq marker such as TODO"),
+                )
+            })
+        })?;
+    Ok((fresh_task(store, &id, today)?, expected))
+}
+
+/// Whether the task still carries the status the call was written against.
+///
+/// Compared as the app compares statuses: the spellings `status_group` folds together (`WAIT` and
+/// `WAITING`, `CANCELED` and `CANCELLED`) are one status, because Logseq treats them as one and an
+/// alias is not a state change. Everything else has to be the same marker, read from the graph at
+/// the moment of the write rather than from the caller's snapshot.
+fn still_holds(task: &Task, expected: TaskMarker) -> bool {
+    status_group(task.status) == status_group(expected)
+}
+
+/// The graph no longer holds the status the call was written against, so nothing is written.
+///
+/// `current_status` is what the graph holds and `expected_status` what the call asked to act on, so
+/// a caller can tell a lost race from a wrong call without listing again — and retrying the same
+/// arguments fails the same way by design, which is what keeps two agents off one task.
+fn conflict_state(task: &Task, expected: TaskMarker) -> Value {
+    tool_error_with(
+        "conflict_state",
+        format!(
+            "{} is {}, not {}; list the task again before changing it",
+            task.reference_id(),
+            task.status.as_str(),
+            expected.as_str()
+        ),
+        json!({
+            "id": task.reference_id(),
+            "current_status": task.status.as_str(),
+            "expected_status": expected.as_str(),
+        }),
+    )
 }
 
 /// The status the graph holds for `id`, read back after a write.
@@ -310,7 +454,14 @@ fn execute_tool(
                     .min(100) as usize;
                 let pages = match store.pages() {
                     Ok(pages) => pages,
-                    Err(error) => return tool_error("graph", error),
+                    // A read failure is classified like a write one: `busy` is worth retrying, and
+                    // anything else is not this caller's to fix.
+                    Err(error) => {
+                        return tool_error(
+                            failure_code(&error),
+                            format!("The graph could not be read: {error}"),
+                        );
+                    }
                 };
                 let include_backlinks = flag(args, "include_backlinks");
                 let rows: Vec<Value> = pages
@@ -435,7 +586,7 @@ fn execute_tool(
                     "parent_id": append.parent_id,
                     "task_id": id,
                 })),
-                Err(error) => tool_error(bullet_error_code(&error), error),
+                Err(error) => bullet_failure(error),
             }
         }
         "get_bullet" => {
@@ -458,7 +609,7 @@ fn execute_tool(
                     }
                     ok(row)
                 }
-                Err(error) => tool_error(bullet_error_code(&error), error),
+                Err(error) => bullet_failure(error),
             }
         }
         "edit_bullet" => {
@@ -482,7 +633,7 @@ fn execute_tool(
                     "version": version,
                     "text": text.trim(),
                 })),
-                Err(error) => tool_error(bullet_error_code(&error), error),
+                Err(error) => bullet_failure(error),
             }
         }
         "delete_bullet" => {
@@ -496,51 +647,55 @@ fn execute_tool(
             };
             match store.delete_bullet(&id, &version) {
                 Ok(page) => ok(json!({ "block_id": id, "page": page, "deleted": true })),
-                Err(error) => tool_error(bullet_error_code(&error), error),
+                Err(error) => bullet_failure(error),
             }
         }
-        "start_task" | "pause_task" => {
-            let id = match required_string(args, "task_id") {
-                Ok(id) => id,
-                Err(error) => return tool_error("invalid_arguments", error),
+        "start_task" => {
+            let (task, expected) = match addressed_task(store, today, args) {
+                Ok(addressed) => addressed,
+                Err(result) => return result,
             };
-            let task = match fresh_task(store, &id, today) {
-                Ok(task) => task,
-                Err(code) => {
-                    return tool_error(&code, format!("No task with id {id}; list tasks again"));
-                }
-            };
-            let current = task.status;
-            // The app's own start/pause shortcut is one toggle; the two tools are its directions.
-            let Some(next) = work_status(current) else {
-                return tool_error(
-                    "wrong_status",
-                    format!("{} has no start or pause step", current.as_str()),
-                );
-            };
-            let starts = name == "start_task";
-            let forward = matches!(next, TaskMarker::Doing | TaskMarker::Now);
-            if starts != forward {
+            if !still_holds(&task, expected) {
+                return conflict_state(&task, expected);
+            }
+            // Only TODO has a start step here. LATER and NOW stay the user's other workflow, so
+            // this tool never turns one into the other, and a started task answers unchanged
+            // instead of being flipped back.
+            if task.status == TaskMarker::Doing {
                 return ok(json!({
                     "id": task.reference_id(),
-                    "status": current.as_str(),
+                    "status": task.status.as_str(),
                     "changed": false,
                 }));
             }
-            match store.edit(&task, Change::Status(next)) {
+            if task.status != TaskMarker::Todo {
+                return tool_error_with(
+                    "wrong_status",
+                    format!(
+                        "start_task moves TODO to DOING; {} is {}",
+                        task.reference_id(),
+                        task.status.as_str()
+                    ),
+                    json!({
+                        "id": task.reference_id(),
+                        "current_status": task.status.as_str(),
+                    }),
+                );
+            }
+            match store.edit(&task, Change::Status(TaskMarker::Doing)) {
                 Ok(_) => {
                     let id = store
                         .refresh_reference(&task, today)
                         .unwrap_or_else(|_| task.reference_id());
-                    let status = stored_status(store, &id, today).unwrap_or(next);
+                    let status = stored_status(store, &id, today).unwrap_or(TaskMarker::Doing);
                     ok(json!({
                         "id": id,
                         "status": status.as_str(),
-                        "previous_status": current.as_str(),
+                        "previous_status": task.status.as_str(),
                         "changed": true,
                     }))
                 }
-                Err(error) => tool_error(bullet_error_code(&error), error),
+                Err(error) => write_failure(error),
             }
         }
         "create_task" => {
@@ -614,26 +769,22 @@ fn execute_tool(
                     "status": marker.as_str(),
                 })),
                 Err(error) => {
-                    let code = if error.downcast_ref::<PartialCreate>().is_some() {
-                        "partial"
+                    if error.downcast_ref::<PartialCreate>().is_some() {
+                        tool_error("partial", &error)
                     } else {
-                        bullet_error_code(&error)
-                    };
-                    tool_error(code, error)
+                        write_failure(error)
+                    }
                 }
             }
         }
         "complete_task" => {
-            let id = match required_string(args, "task_id") {
-                Ok(id) => id,
-                Err(error) => return tool_error("invalid_arguments", error),
+            let (task, expected) = match addressed_task(store, today, args) {
+                Ok(addressed) => addressed,
+                Err(result) => return result,
             };
-            let task = match fresh_task(store, &id, today) {
-                Ok(task) => task,
-                Err(code) => {
-                    return tool_error(&code, format!("No task with id {id}; list tasks again"));
-                }
-            };
+            if !still_holds(&task, expected) {
+                return conflict_state(&task, expected);
+            }
             // `Change::Complete` is the shortcut's toggle: on DONE it reopens, and on CANCELED it
             // revives. Both would be the opposite of what this tool promises, so neither is written.
             let group = status_group(task.status);
@@ -645,9 +796,13 @@ fn execute_tool(
                 }));
             }
             if group == TaskMarker::Canceled {
-                return tool_error(
+                return tool_error_with(
                     "wrong_status",
                     format!("{} is canceled, not completable", task.status.as_str()),
+                    json!({
+                        "id": task.reference_id(),
+                        "current_status": task.status.as_str(),
+                    }),
                 );
             }
             match store.edit(&task, Change::Complete) {
@@ -666,7 +821,7 @@ fn execute_tool(
                         "recurring": status != TaskMarker::Done,
                     }))
                 }
-                Err(error) => tool_error(bullet_error_code(&error), error),
+                Err(error) => write_failure(error),
             }
         }
         other => tool_error("unknown_tool", format!("Unknown tool: {other}")),
@@ -703,6 +858,346 @@ fn references(store: &mut TaskStore, task: &Task) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A graph whose one page holds `body`, and the store that reads it.
+    fn studio(tmp: &tempfile::TempDir, body: &str) -> (TaskStore, std::path::PathBuf) {
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(&file, body).unwrap();
+        let store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        (store, file)
+    }
+
+    /// One `tools/call` against `store`, carrying the task snapshot the caller holds.
+    fn call(
+        store: &mut TaskStore,
+        tasks: &[Task],
+        today: NaiveDate,
+        name: &str,
+        args: Value,
+    ) -> Value {
+        let out = execute(store, tasks, today, name, &args);
+        serde_json::from_str(&out).unwrap()
+    }
+
+    #[test]
+    fn two_agents_that_read_the_same_status_cannot_both_start_a_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        // Both agents list the task while it is still TODO, and both act on that reading.
+        let snapshot = store.list(today, true).unwrap();
+        let args = json!({
+            "task_id": "id:11111111-1111-4111-8111-111111111111",
+            "expected_status": "TODO",
+        });
+
+        let first = call(&mut store, &snapshot, today, "start_task", args.clone());
+        assert_eq!(first["isError"], false, "{first}");
+        assert_eq!(first["structuredContent"]["changed"], true);
+        assert_eq!(first["structuredContent"]["status"], "DOING");
+        let after_first = std::fs::read(&file).unwrap();
+
+        let second = call(&mut store, &snapshot, today, "start_task", args);
+        assert_eq!(second["isError"], true, "{second}");
+        let error = &second["structuredContent"]["error"];
+        assert_eq!(error["code"], "conflict_state");
+        assert_eq!(error["current_status"], "DOING");
+        assert_eq!(error["expected_status"], "TODO");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            after_first,
+            "the call that lost the race must not write a byte"
+        );
+    }
+
+    #[test]
+    fn two_agents_that_read_the_same_status_cannot_both_complete_a_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- DOING Ship MCP\n  id:: 22222222-2222-4222-8222-222222222222\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let snapshot = store.list(today, true).unwrap();
+        let args = json!({
+            "task_id": "id:22222222-2222-4222-8222-222222222222",
+            "expected_status": "DOING",
+        });
+
+        let first = call(&mut store, &snapshot, today, "complete_task", args.clone());
+        assert_eq!(first["isError"], false, "{first}");
+        assert_eq!(first["structuredContent"]["status"], "DONE");
+        let after_first = std::fs::read(&file).unwrap();
+
+        let second = call(&mut store, &snapshot, today, "complete_task", args);
+        assert_eq!(second["isError"], true, "{second}");
+        let error = &second["structuredContent"]["error"];
+        assert_eq!(error["code"], "conflict_state");
+        assert_eq!(error["current_status"], "DONE");
+        assert_eq!(error["expected_status"], "DOING");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            after_first,
+            "the call that lost the race must not write a byte"
+        );
+    }
+
+    #[test]
+    fn a_completion_based_on_a_stale_reading_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        // One agent starts the task another agent still knows only as TODO.
+        let snapshot = store.list(today, true).unwrap();
+        let id = "id:11111111-1111-4111-8111-111111111111";
+        let started = call(
+            &mut store,
+            &snapshot,
+            today,
+            "start_task",
+            json!({ "task_id": id, "expected_status": "TODO" }),
+        );
+        assert_eq!(started["isError"], false, "{started}");
+        let after_start = std::fs::read(&file).unwrap();
+
+        // Finishing work it never saw started is not this agent's call, and the CAS says so.
+        let completed = call(
+            &mut store,
+            &snapshot,
+            today,
+            "complete_task",
+            json!({ "task_id": id, "expected_status": "TODO" }),
+        );
+        assert_eq!(completed["isError"], true, "{completed}");
+        let error = &completed["structuredContent"]["error"];
+        assert_eq!(error["code"], "conflict_state");
+        assert_eq!(error["current_status"], "DOING");
+        assert_eq!(error["expected_status"], "TODO");
+        assert_eq!(std::fs::read(&file).unwrap(), after_start);
+    }
+
+    #[test]
+    fn the_expected_status_is_read_as_a_logseq_marker_in_any_casing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let snapshot = store.list(today, true).unwrap();
+        let id = "id:11111111-1111-4111-8111-111111111111";
+
+        // The spelling a caller reads back is uppercase, and the one it writes is its own; both
+        // name the same marker, which is the library's `TaskMarker::parse_dsl` rule.
+        let started = call(
+            &mut store,
+            &snapshot,
+            today,
+            "start_task",
+            json!({ "task_id": id, "expected_status": " todo " }),
+        );
+        assert_eq!(started["isError"], false, "{started}");
+        assert_eq!(started["structuredContent"]["changed"], true);
+
+        let completed = call(
+            &mut store,
+            &snapshot,
+            today,
+            "complete_task",
+            json!({ "task_id": id, "expected_status": "Doing" }),
+        );
+        assert_eq!(completed["isError"], false, "{completed}");
+        assert_eq!(completed["structuredContent"]["status"], "DONE");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("DONE Ship MCP")
+        );
+    }
+
+    #[test]
+    fn start_moves_only_todo_and_leaves_the_later_workflow_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- LATER Deferred work\n  id:: 33333333-3333-4333-8333-333333333333\n\
+             - NOW Immediate work\n  id:: 44444444-4444-4444-8444-444444444444\n\
+             - DONE Old work\n  id:: 55555555-5555-4555-8555-555555555555\n\
+             - WAIT Blocked work\n  id:: 99999999-9999-4999-8999-999999999999\n\
+             - DOING Started work\n  id:: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let snapshot = store.list(today, true).unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        for (id, status) in [
+            ("id:33333333-3333-4333-8333-333333333333", "LATER"),
+            ("id:44444444-4444-4444-8444-444444444444", "NOW"),
+            ("id:55555555-5555-4555-8555-555555555555", "DONE"),
+        ] {
+            let answer = call(
+                &mut store,
+                &snapshot,
+                today,
+                "start_task",
+                json!({ "task_id": id, "expected_status": status }),
+            );
+            assert_eq!(answer["isError"], true, "{status}: {answer}");
+            let error = &answer["structuredContent"]["error"];
+            assert_eq!(error["code"], "wrong_status", "{status}: {answer}");
+            assert_eq!(error["current_status"], status);
+        }
+        // A caller that re-read and re-sent the status it now sees is not punished for it: the
+        // task is already where the tool would put it, so nothing is written.
+        let same = call(
+            &mut store,
+            &snapshot,
+            today,
+            "start_task",
+            json!({ "task_id": "id:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "expected_status": "DOING" }),
+        );
+        assert_eq!(same["isError"], false, "{same}");
+        assert_eq!(same["structuredContent"]["changed"], false);
+        assert_eq!(same["structuredContent"]["status"], "DOING");
+
+        // The alias spelling the app folds into one status is the same status, so this is the tool
+        // refusing a workflow it has no step for, not a caller that lost a race.
+        let blocked = call(
+            &mut store,
+            &snapshot,
+            today,
+            "start_task",
+            json!({ "task_id": "id:99999999-9999-4999-8999-999999999999", "expected_status": "WAITING" }),
+        );
+        assert_eq!(blocked["isError"], true, "{blocked}");
+        let error = &blocked["structuredContent"]["error"];
+        assert_eq!(error["code"], "wrong_status");
+        assert_eq!(error["current_status"], "WAIT");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "no workflow outside TODO is advanced"
+        );
+    }
+
+    #[test]
+    fn putting_a_task_back_is_not_on_the_surface() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- DOING Ship MCP\n  id:: 66666666-6666-4666-8666-666666666666\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let snapshot = store.list(today, true).unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        let answer = call(
+            &mut store,
+            &snapshot,
+            today,
+            "pause_task",
+            json!({ "task_id": "id:66666666-6666-4666-8666-666666666666", "expected_status": "DOING" }),
+        );
+
+        assert_eq!(answer["isError"], true);
+        assert_eq!(answer["structuredContent"]["error"]["code"], "unknown_tool");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn a_status_write_requires_the_status_it_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship MCP\n  id:: 11111111-1111-4111-8111-111111111111\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let snapshot = store.list(today, true).unwrap();
+        let id = "id:11111111-1111-4111-8111-111111111111";
+        let before = std::fs::read(&file).unwrap();
+
+        for name in ["start_task", "complete_task"] {
+            let missing = call(&mut store, &snapshot, today, name, json!({ "task_id": id }));
+            assert_eq!(missing["isError"], true, "{name}: {missing}");
+            assert_eq!(
+                missing["structuredContent"]["error"]["code"],
+                "invalid_arguments"
+            );
+
+            let unknown = call(
+                &mut store,
+                &snapshot,
+                today,
+                name,
+                json!({ "task_id": id, "expected_status": "STARTED" }),
+            );
+            assert_eq!(unknown["isError"], true, "{name}: {unknown}");
+            assert_eq!(
+                unknown["structuredContent"]["error"]["code"],
+                "invalid_arguments"
+            );
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn write_failures_carry_the_code_that_says_what_to_do_next() {
+        // Re-read: the address the call held no longer names what it named.
+        assert_eq!(
+            failure_code(&anyhow::Error::new(WriteError::Edit(
+                EditError::BlockNotFound
+            ))),
+            "stale"
+        );
+        assert_eq!(
+            failure_code(&anyhow::Error::new(WriteError::RangeAcrossPages)),
+            "write"
+        );
+        // Wait and retry: another writer held the graph lock for the whole budget.
+        assert_eq!(
+            failure_code(&anyhow::Error::new(WriteError::Lock(LockError::Busy {
+                waited: std::time::Duration::from_millis(5),
+            }))),
+            "busy"
+        );
+        // A lock file that cannot be opened is not a race, so retrying cannot fix it.
+        assert_eq!(
+            failure_code(&anyhow::Error::new(WriteError::Lock(LockError::Io(
+                std::io::Error::other("no lock file"),
+            )))),
+            "write"
+        );
+        assert_eq!(failure_code(&anyhow::anyhow!("the store refused")), "write");
+
+        // A store layer that wraps the cause must not change the answer: looking only at the top of
+        // the chain would report this as `write` and cost the caller the re-read it needed.
+        let wrapped = anyhow::Error::new(WriteError::Edit(EditError::BlockNotFound))
+            .context("the note tool wrapped it");
+        assert_eq!(failure_code(&wrapped), "stale");
+        assert_eq!(
+            write_state(&wrapped)["write_state"],
+            "unwritten",
+            "the wrapped write still reports its own write state"
+        );
+
+        // A write can fail after the file was replaced, so the answer says whether the bytes may
+        // already hold the new text instead of leaving the caller to infer it from the code.
+        let refused = write_failure(anyhow::Error::new(WriteError::RangeAcrossPages));
+        assert_eq!(refused["structuredContent"]["error"]["code"], "write");
+        assert_eq!(
+            refused["structuredContent"]["error"]["write_state"],
+            "unwritten"
+        );
+        assert_eq!(refused["isError"], true);
+    }
 
     #[test]
     fn keyword_matching_folds_repo_separators() {
@@ -931,68 +1426,6 @@ mod tests {
     }
 
     #[test]
-    fn start_and_pause_are_one_toggle_in_two_directions() {
-        fn call(store: &mut TaskStore, today: NaiveDate, name: &str, id: &str) -> Value {
-            let tasks = store.list(today, false).unwrap();
-            let out = execute(store, &tasks, today, name, &json!({ "task_id": id }));
-            serde_json::from_str(&out).unwrap()
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("graph");
-        std::fs::create_dir_all(root.join("pages")).unwrap();
-        let file = root.join("pages/Studio.md");
-        std::fs::write(
-            &file,
-            "- TODO Ship MCP\n  id:: 11111111-1111-4111-8111-111111111111\n- DONE Old work\n",
-        )
-        .unwrap();
-        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
-        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
-        let id = "id:11111111-1111-4111-8111-111111111111";
-
-        let started = call(&mut store, today, "start_task", id);
-        assert_eq!(started["isError"], false);
-        assert_eq!(started["structuredContent"]["status"], "DOING");
-        assert_eq!(started["structuredContent"]["changed"], true);
-        assert!(
-            std::fs::read_to_string(&file)
-                .unwrap()
-                .contains("DOING Ship MCP")
-        );
-
-        let again = call(&mut store, today, "start_task", id);
-        assert_eq!(again["isError"], false);
-        assert_eq!(again["structuredContent"]["changed"], false);
-        assert_eq!(again["structuredContent"]["status"], "DOING");
-
-        let paused = call(&mut store, today, "pause_task", id);
-        assert_eq!(paused["structuredContent"]["status"], "TODO");
-        assert!(
-            std::fs::read_to_string(&file)
-                .unwrap()
-                .contains("TODO Ship MCP")
-        );
-
-        let missing = call(&mut store, today, "start_task", "ephemeral:none");
-        assert_eq!(missing["isError"], true);
-        // A reference the graph does not hold is an expired one: the caller has to list again.
-        assert_eq!(missing["structuredContent"]["error"]["code"], "stale");
-        let unfinished = store.list(today, true).unwrap();
-        let done_id = unfinished
-            .iter()
-            .find(|task| task.title_text() == "Old work")
-            .map(Task::reference_id)
-            .unwrap();
-        let refused = call(&mut store, today, "start_task", &done_id);
-        assert_eq!(refused["isError"], true);
-        assert_eq!(
-            refused["structuredContent"]["error"]["code"],
-            "wrong_status"
-        );
-    }
-
-    #[test]
     fn create_writes_to_a_page_a_journal_day_and_under_a_task() {
         fn call(store: &mut TaskStore, tasks: &[Task], today: NaiveDate, args: Value) -> Value {
             let out = execute(store, tasks, today, "create_task", &args);
@@ -1093,9 +1526,21 @@ mod tests {
 
     #[test]
     fn complete_marks_a_task_done_without_reopening_or_reviving() {
-        fn call(store: &mut TaskStore, today: NaiveDate, name: &str, id: &str) -> Value {
+        fn call(
+            store: &mut TaskStore,
+            today: NaiveDate,
+            name: &str,
+            id: &str,
+            expected: &str,
+        ) -> Value {
             let tasks = store.list(today, false).unwrap();
-            let out = execute(store, &tasks, today, name, &json!({ "task_id": id }));
+            let out = execute(
+                store,
+                &tasks,
+                today,
+                name,
+                &json!({ "task_id": id, "expected_status": expected }),
+            );
             serde_json::from_str(&out).unwrap()
         }
 
@@ -1113,7 +1558,7 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
         let id = "id:22222222-2222-4222-8222-222222222222";
 
-        let done = call(&mut store, today, "complete_task", id);
+        let done = call(&mut store, today, "complete_task", id, "DOING");
         assert_eq!(done["isError"], false);
         assert_eq!(done["structuredContent"]["status"], "DONE");
         assert_eq!(done["structuredContent"]["previous_status"], "DOING");
@@ -1123,9 +1568,17 @@ mod tests {
                 .contains("DONE Ship MCP")
         );
 
-        let again = call(&mut store, today, "complete_task", id);
-        assert_eq!(again["isError"], false);
-        assert_eq!(again["structuredContent"]["changed"], false);
+        // A second call still names the status it read, which the graph no longer holds: it is a
+        // conflict, not a reopen.
+        let again = call(&mut store, today, "complete_task", id, "DOING");
+        assert_eq!(again["isError"], true, "{again}");
+        assert_eq!(
+            again["structuredContent"]["error"]["code"],
+            "conflict_state"
+        );
+        let settled = call(&mut store, today, "complete_task", id, "DONE");
+        assert_eq!(settled["isError"], false);
+        assert_eq!(settled["structuredContent"]["changed"], false);
         assert!(
             std::fs::read_to_string(&file)
                 .unwrap()
@@ -1138,11 +1591,16 @@ mod tests {
             today,
             "complete_task",
             "id:33333333-3333-4333-8333-333333333333",
+            "CANCELED",
         );
         assert_eq!(canceled["isError"], true);
         assert_eq!(
             canceled["structuredContent"]["error"]["code"],
             "wrong_status"
+        );
+        assert_eq!(
+            canceled["structuredContent"]["error"]["current_status"],
+            "CANCELED"
         );
         assert!(
             std::fs::read_to_string(&file)
@@ -1181,7 +1639,7 @@ mod tests {
             &tasks,
             today,
             "start_task",
-            json!({ "task_id": id }),
+            json!({ "task_id": id, "expected_status": "TODO" }),
         );
         assert_eq!(started["isError"], false);
         assert_eq!(started["structuredContent"]["status"], "DOING");
@@ -1190,33 +1648,34 @@ mod tests {
             .unwrap()
             .to_owned();
 
-        // The answer must be usable straight away, through the stale snapshot passed in.
-        let paused = call(
-            &mut store,
-            &tasks,
-            today,
-            "pause_task",
-            json!({ "task_id": answer }),
-        );
-        assert_eq!(paused["isError"], false, "{paused}");
-        assert_eq!(paused["structuredContent"]["status"], "TODO");
-        assert!(
-            std::fs::read_to_string(&file)
-                .unwrap()
-                .contains("TODO Idless task")
-        );
-
-        // The first reference still names the same task after two writes moved its selector: the
-        // alias has to point at the current one, not at the intermediate one.
+        // The first reference still names the same task after the write moved its selector: the
+        // alias has to point at the current one, not at the one before it.
         let completed = call(
             &mut store,
             &tasks,
             today,
             "complete_task",
-            json!({ "task_id": id }),
+            json!({ "task_id": id, "expected_status": "DOING" }),
         );
         assert_eq!(completed["isError"], false, "{completed}");
         assert_eq!(completed["structuredContent"]["status"], "DONE");
+
+        // The id the first answer carried is usable straight away too, through the same stale
+        // snapshot, and a task already done is left alone rather than reopened.
+        let settled = call(
+            &mut store,
+            &tasks,
+            today,
+            "complete_task",
+            json!({ "task_id": answer, "expected_status": "DONE" }),
+        );
+        assert_eq!(settled["isError"], false, "{settled}");
+        assert_eq!(settled["structuredContent"]["changed"], false);
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("DONE Idless task")
+        );
     }
 
     #[test]
@@ -1255,14 +1714,17 @@ mod tests {
             &tasks,
             today,
             "start_task",
-            json!({ "task_id": "id:55555555-5555-4555-8555-555555555555" }),
+            json!({ "task_id": "id:55555555-5555-4555-8555-555555555555", "expected_status": "TODO" }),
         );
 
-        assert_eq!(started["isError"], true, "a done task has no start step");
         assert_eq!(
-            started["structuredContent"]["error"]["code"],
-            "wrong_status"
+            started["isError"], true,
+            "the status the caller read is gone"
         );
+        let error = &started["structuredContent"]["error"];
+        assert_eq!(error["code"], "conflict_state");
+        assert_eq!(error["current_status"], "DONE");
+        assert_eq!(error["expected_status"], "TODO");
         assert!(
             std::fs::read_to_string(&file)
                 .unwrap()
@@ -1305,12 +1767,24 @@ mod tests {
         )
         .unwrap();
 
+        // A reference the graph does not hold is an expired one, whether the block that carried it
+        // was deleted or the id was never minted: the caller has to list again.
+        let unknown = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({ "task_id": "ephemeral:none", "expected_status": "TODO" }),
+        );
+        assert_eq!(unknown["isError"], true);
+        assert_eq!(unknown["structuredContent"]["error"]["code"], "stale");
+
         let started = call(
             &mut store,
             &tasks,
             today,
             "start_task",
-            json!({ "task_id": alpha }),
+            json!({ "task_id": alpha, "expected_status": "TODO" }),
         );
 
         assert_eq!(started["isError"], true, "the task is gone");
@@ -1365,7 +1839,7 @@ mod tests {
             &tasks,
             today,
             "start_task",
-            json!({ "task_id": id }),
+            json!({ "task_id": id, "expected_status": "TODO" }),
         );
         assert_eq!(started["isError"], false, "{started}");
         assert_eq!(started["structuredContent"]["status"], "DOING");
@@ -1402,7 +1876,7 @@ mod tests {
             &tasks,
             today,
             "complete_task",
-            json!({ "task_id": "id:66666666-6666-4666-8666-666666666666" }),
+            json!({ "task_id": "id:66666666-6666-4666-8666-666666666666", "expected_status": "DOING" }),
         );
 
         assert_eq!(done["isError"], false);
@@ -2270,5 +2744,53 @@ mod tests {
             }),
         );
         assert_eq!(deleted["isError"], false, "{deleted}");
+    }
+    #[test]
+    fn an_id_stated_on_two_pages_stays_ambiguous_for_every_note_tool() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let id = "id:77777777-7777-4777-8777-777777777777";
+        std::fs::write(
+            root.join("pages/One.md"),
+            "- first copy\n  id:: 77777777-7777-4777-8777-777777777777\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("pages/Two.md"),
+            "- second copy\n  id:: 77777777-7777-4777-8777-777777777777\n",
+        )
+        .unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let before = (
+            std::fs::read(root.join("pages/One.md")).unwrap(),
+            std::fs::read(root.join("pages/Two.md")).unwrap(),
+        );
+
+        // A code for the graph as a whole would swallow this refusal into `write`: the note tools
+        // keep their own, because "this id names two blocks" is not "the write failed".
+        for name in ["get_bullet", "edit_bullet", "delete_bullet"] {
+            let answer = call(
+                &mut store,
+                &tasks,
+                today,
+                name,
+                json!({ "block_id": id, "version": "any", "text": "renamed" }),
+            );
+            assert_eq!(answer["isError"], true, "{name}: {answer}");
+            assert_eq!(
+                answer["structuredContent"]["error"]["code"], "ambiguous",
+                "{name}: {answer}"
+            );
+        }
+        assert_eq!(
+            (
+                std::fs::read(root.join("pages/One.md")).unwrap(),
+                std::fs::read(root.join("pages/Two.md")).unwrap()
+            ),
+            before
+        );
     }
 }

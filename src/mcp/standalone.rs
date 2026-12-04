@@ -152,7 +152,7 @@ mod tests {
                         "params": { "name": "list_page_tasks", "arguments": { "page": "Studio" } } }),
                 json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
                         "params": { "name": "create_task",
-                                    "arguments": { "title": "Headless", "page": "Studio", "op_id": "stdio" } } }),
+                                    "arguments": { "title": "Headless", "page": "Studio" } } }),
                 json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
                         "params": { "name": "list_page_tasks", "arguments": { "page": "Studio" } } }),
             ],

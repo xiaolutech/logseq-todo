@@ -193,18 +193,11 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "start_task",
-                "description": "Start a task: TODO becomes DOING, LATER becomes NOW. Already started tasks are left as they are.",
+                "description": "Start a task that is still TODO: it becomes DOING. The call names the status it read, so of two callers that read the same task only the first one writes.",
                 "inputSchema": { "type": "object", "properties": {
-                    "task_id": { "type": "string" }
-                }, "required": ["task_id"] },
-                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
-            },
-            {
-                "name": "pause_task",
-                "description": "Put a started task back: DOING becomes TODO, NOW becomes LATER. Tasks that are not started are left as they are.",
-                "inputSchema": { "type": "object", "properties": {
-                    "task_id": { "type": "string" }
-                }, "required": ["task_id"] },
+                    "task_id": { "type": "string" },
+                    "expected_status": { "type": "string", "description": "The status the caller last read, as a Logseq marker and case-insensitive (TODO, DOING, …). The write happens only while the task still carries it." }
+                }, "required": ["task_id", "expected_status"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
             },
             {
@@ -220,10 +213,11 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "complete_task",
-                "description": "Mark a task DONE. Tasks already done, and canceled tasks, are left as they are.",
+                "description": "Mark a task DONE, when it still carries the status the caller read. A task already done, and a canceled task, are left as they are.",
                 "inputSchema": { "type": "object", "properties": {
-                    "task_id": { "type": "string" }
-                }, "required": ["task_id"] },
+                    "task_id": { "type": "string" },
+                    "expected_status": { "type": "string", "description": "The status the caller last read, as a Logseq marker and case-insensitive (DOING, TODO, …). The write happens only while the task still carries it." }
+                }, "required": ["task_id", "expected_status"] },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }
             }
         ]
@@ -254,7 +248,32 @@ mod tests {
     fn direct_results_carry_the_protocol_result_type() {
         let result = direct_result(RequestKind::ListTools);
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(result["tools"].as_array().unwrap().len(), 13);
+        assert_eq!(result["tools"].as_array().unwrap().len(), 12);
+    }
+
+    #[test]
+    fn a_status_write_names_the_status_it_read_and_pause_is_gone() {
+        let tools = direct_result(RequestKind::ListTools);
+        let tools = tools["tools"].as_array().unwrap();
+
+        // Putting a task back is the user's call: the surface has no tool that undoes a start.
+        assert!(
+            tools.iter().all(|tool| tool["name"] != "pause_task"),
+            "pause_task must not be advertised any more"
+        );
+        for name in ["start_task", "complete_task"] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is advertised"));
+            assert!(
+                tool["inputSchema"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("expected_status")),
+                "{name} has to name the status it read"
+            );
+        }
     }
 
     #[test]
