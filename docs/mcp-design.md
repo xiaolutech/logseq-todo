@@ -214,8 +214,10 @@ Output: fields from `list_current_tasks`, plus:
 
 - `ancestors` — parent titles from `Task::ancestors()`;
 - `outline` — the source-ordered child blocks from `Task::outline()`, each with its text, nesting
-  level and `version` token, its `block_id` when the block states a durable `id::`, and, for nested
-  tasks, its `task_id` and status. A note the app appended carries no `id::`; it is addressed by
+  level and `version` token, its `block_id` (a durable `id:<uuid>` when the block states an `id::`,
+  else the `ephemeral:<uuid>` the projection minted for it), and, for nested tasks, its `task_id` and
+  status. A note therefore stays addressable across reads: a caller that lost its reference reads the
+  task again instead of writing to recover one. A note the app appended carries no `id::`; it is addressed by
   the `ephemeral:<uuid>` reference its write answered, which holds across reads, restarts and writes
   to other blocks, and expires when that block itself changes or the page's alignment becomes
   ambiguous;
@@ -291,6 +293,11 @@ address whatever moved into its place: a durable id that matches no block answer
 ephemeral reference that no longer names a block answers `stale`, an id stated on several pages
 answers `ambiguous`, and a bullet that the graph indexes as a task answers `wrong_target` because
 task text belongs to the task tools.
+
+`edit_bullet` answers the block's reference *after* the edit, which is not the one it was given when
+the block states no `id::`: the edit changed the block's own text, and a block whose own text changed
+is a different block, so its ephemeral id is a new one. A caller that edits twice uses the reference
+the first answer carried.
 
 `edit_bullet` replaces the block's editable text only, through `PageCommit` and
 `PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line,

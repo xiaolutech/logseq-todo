@@ -446,8 +446,10 @@ fn execute_tool(
                 Err(error) => return tool_error("invalid_arguments", error),
             };
             match store.edit_bullet(&id, &version, &text) {
-                Ok(version) => ok(json!({
-                    "block_id": id,
+                // The edited block's own text changed, so its reference is a new one; answering with
+                // the one the caller sent would hand back a handle that already expired.
+                Ok((block_id, version)) => ok(json!({
+                    "block_id": block_id,
                     "version": version,
                     "text": text.trim(),
                 })),
@@ -771,6 +773,95 @@ mod tests {
         let written = std::fs::read_to_string(&file).unwrap();
         assert!(!written.contains("source::"), "{written}");
         assert!(!written.contains("op::"), "{written}");
+    }
+
+    #[test]
+    fn a_note_answers_a_reference_that_still_works_after_the_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::write(root.join("pages/Studio.md"), "- TODO Ship MCP\n").unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let task_id = tasks[0].reference_id();
+
+        let appended: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &json!({ "task_id": task_id, "text": "first note" }),
+        ))
+        .unwrap();
+        assert_eq!(appended["isError"], false);
+        let note = appended["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let parent = appended["structuredContent"]["parent_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(note.starts_with("ephemeral:"));
+
+        // A read hands out the note's reference too, so a caller that lost it can address the note
+        // again without a write. The listing the tool answers from is the one it was given, so a
+        // caller that wants the note lists again.
+        let listed = store.list(today, true).unwrap();
+        let page: Value = serde_json::from_str(&execute(
+            &mut store,
+            &listed,
+            today,
+            "get_task_context",
+            &json!({ "task_id": task_id }),
+        ))
+        .unwrap();
+        assert_eq!(page["isError"], false);
+        let outline = page["structuredContent"]["outline"].as_array().unwrap();
+        assert_eq!(outline[0]["block_id"], note.as_str());
+
+        // The parent reference a write answered still names the parent: writing a child does not
+        // change the parent's own text.
+        let second: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            &json!({ "task_id": parent, "text": "second note" }),
+        ))
+        .unwrap();
+        assert_eq!(second["isError"], false);
+
+        // Editing a note changes its own text, so it answers the reference it now has.
+        let version = outline[0]["version"].as_str().unwrap().to_owned();
+        let edited: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            &json!({ "block_id": note, "version": version, "text": "first note, edited" }),
+        ))
+        .unwrap();
+        assert_eq!(edited["isError"], false);
+        let fresh = edited["structuredContent"]["block_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(fresh, note, "the edit rotated the note's id");
+        let edited_again: Value = serde_json::from_str(&execute(
+            &mut store,
+            &tasks,
+            today,
+            "edit_bullet",
+            &json!({
+                "block_id": fresh,
+                "version": edited["structuredContent"]["version"],
+                "text": "first note, edited twice"
+            }),
+        ))
+        .unwrap();
+        assert_eq!(edited_again["isError"], false);
     }
 
     #[test]

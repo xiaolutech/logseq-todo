@@ -331,7 +331,7 @@ impl TaskStore {
                             level: depth - task.depth,
                         },
                         task: identities.get(&block.preorder()).cloned(),
-                        block_id: block.durable_id().map(|id| TaskId::durable(id).to_string()),
+                        block_id: block_reference(block.durable_id(), block.ephemeral_id()),
                         version: bullet_version(block.text()),
                     });
                 }
@@ -814,7 +814,7 @@ impl TaskStore {
         block_id: &str,
         expected_version: &str,
         text: &str,
-    ) -> Result<String> {
+    ) -> Result<(String, String)> {
         let text = text.trim();
         ensure!(is_valid_note_line(text), BulletEditError::InvalidText);
         let target = self.bullet_target(block_id)?;
@@ -842,7 +842,11 @@ impl TaskStore {
             .iter()
             .find(|block| block.preorder() == preorder)
             .context(BulletEditError::Stale)?;
-        Ok(bullet_version(updated.text()))
+        // The edit changed the block's own text, so its ephemeral id is a new one: answering with
+        // the reference the caller sent would hand back a handle that already expired.
+        let reference = block_reference(updated.durable_id(), updated.ephemeral_id())
+            .unwrap_or_else(|| block_id.to_owned());
+        Ok((reference, bullet_version(updated.text())))
     }
 
     /// Delete a note bullet; its children move up into its place.
@@ -1075,3 +1079,16 @@ fn is_valid_note_line(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// The reference a caller uses to name a block: its durable `id::` when it states one, else its
+/// projection-scoped ephemeral id.
+///
+/// Both spellings are what the MCP surface documents; a block with neither has no identity to hand
+/// out, which only happens for a view read outside a projection.
+fn block_reference(durable: Option<&BlockId>, ephemeral: Option<&EphemeralId>) -> Option<String> {
+    match (durable, ephemeral) {
+        (Some(id), _) => Some(TaskId::durable(id).to_string()),
+        (None, Some(id)) => Some(format!("ephemeral:{}", id.as_str())),
+        (None, None) => None,
+    }
+}
