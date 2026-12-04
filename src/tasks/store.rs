@@ -8,18 +8,18 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
-    Backlink, BlockId, BlockRefResolution, BlockSelector, EphemeralId, JournalDate, PageCommit,
-    PageOperation, QueryContext, QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
+    Backlink, BlockId, BlockSelector, JournalDate, PageCommit, PageOperation, QueryContext,
+    QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
 };
 use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::change::{BulletEditError, Change, SourceAssignment, StatusUndo, TaskEditError};
+use super::change::{Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError};
 use super::task::{
-    BlockFold, ChildBullet, OutlineEntry, Task, TaskId, bullet_version, editable_facts,
-    editable_parts, parent_title, preview_text,
+    BlockFold, ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts,
+    parent_title, preview_text,
 };
 use super::view::status_group;
 
@@ -331,9 +331,6 @@ impl TaskStore {
                             level: depth - task.depth,
                         },
                         task: identities.get(&block.preorder()).cloned(),
-                        block_id: block_reference(block.durable_id(), block.ephemeral_id()),
-                        version: bullet_version(block.text()),
-                        multiline: block_editable_text(block.text()).contains('\n'),
                     });
                 }
                 if positions.contains(&block.preorder()) {
@@ -620,29 +617,11 @@ pub struct BacklinkInfo {
     pub text: String,
 }
 
-/// The id and content version of a child appended by the MCP server.
+/// The reference of a child appended by the MCP server, and of its parent after the write.
 #[derive(Clone, Debug)]
 pub struct AppendResult {
     pub id: String,
     pub parent_id: String,
-    pub version: String,
-}
-
-/// Full editable content and write version of a bullet addressed by durable id.
-#[derive(Clone, Debug)]
-pub struct BulletInfo {
-    pub block_id: String,
-    pub page: String,
-    pub text: String,
-    pub version: String,
-    pub is_task: bool,
-    pub multiline: bool,
-}
-
-/// One note bullet resolved from the id its block states.
-struct BulletTarget {
-    page: String,
-    selector: BlockSelector,
 }
 
 /// A task whose block was written but whose metadata was not.
@@ -729,7 +708,6 @@ impl TaskStore {
                     "status": "found",
                     "page": page,
                     "text": block.text(),
-                    "version": bullet_version(block.text()),
                 })
             }
         })
@@ -760,166 +738,6 @@ impl TaskStore {
         );
         let resolved = self.resolve_id(task_id);
         self.insert_under_task(&resolved, text, today)
-    }
-
-    /// Read one bullet's full editable text and content version by its durable id.
-    pub fn get_bullet(&mut self, block_id: &str) -> Result<BulletInfo> {
-        let raw = block_id.strip_prefix("id:").unwrap_or(block_id);
-        let id = BlockId::parse(raw).context(BulletEditError::NotFound)?;
-        let _ = self.graph.reads(Freshness::CheckNow).pages()?;
-        let resolved = self.graph.resolve_block_ref(&id)?;
-        let revision = resolved.meta().revision();
-        match resolved.into_value() {
-            BlockRefResolution::Missing => Err(BulletEditError::NotFound.into()),
-            BlockRefResolution::Ambiguous { pages } => {
-                Err(BulletEditError::Ambiguous(pages).into())
-            }
-            BlockRefResolution::Found { page, block } => {
-                let text = self
-                    .current_snapshot_at(&page, block.selector(), Some(revision))?
-                    .map(|snapshot| snapshot.root().text().to_owned())
-                    .unwrap_or_else(|| block_editable_text(block.text()));
-                let multiline = text.contains('\n');
-                Ok(BulletInfo {
-                    block_id: TaskId::durable(&id).to_string(),
-                    page,
-                    text,
-                    version: bullet_version(block.text()),
-                    is_task: is_indexed_task(block.text()),
-                    multiline,
-                })
-            }
-        }
-    }
-
-    /// Resolve the bullet a note tool addresses, refusing dead ids and tasks.
-    ///
-    /// Durable and ephemeral references are both accepted. Ephemeral references are deliberately
-    /// short-lived: a missing one means the caller held an observation that no longer names a
-    /// block, so it is reported as stale and the caller must list again.
-    fn bullet_target(&mut self, block_id: &str) -> Result<BulletTarget> {
-        let _ = self.graph.reads(Freshness::CheckNow).pages()?;
-        if let Some(raw) = block_id.strip_prefix("ephemeral:") {
-            let id = raw.parse::<EphemeralId>().context(BulletEditError::Stale)?;
-            let selector = BlockSelector::Ephemeral(id);
-            let block = self
-                .graph
-                .block(&selector)?
-                .into_value()
-                .context(BulletEditError::Stale)?;
-            ensure!(!is_indexed_task(block.text()), BulletEditError::IsTask);
-            return Ok(BulletTarget {
-                page: block.page().to_owned(),
-                selector,
-            });
-        }
-        // Durable ids are Logseq's explicit `id::` references.
-        let raw = block_id.strip_prefix("id:").unwrap_or(block_id);
-        let id = BlockId::parse(raw).context(BulletEditError::NotFound)?;
-        match self.graph.resolve_block_ref(&id)?.into_value() {
-            BlockRefResolution::Missing => Err(BulletEditError::NotFound.into()),
-            BlockRefResolution::Ambiguous { pages } => {
-                Err(BulletEditError::Ambiguous(pages).into())
-            }
-            BlockRefResolution::Found { page, block } => {
-                ensure!(!is_indexed_task(block.text()), BulletEditError::IsTask);
-                Ok(BulletTarget {
-                    page,
-                    selector: block.selector().clone(),
-                })
-            }
-        }
-    }
-
-    /// The snapshot a note write commits against, checked so a concurrent edit is refused.
-    fn bullet_snapshot(
-        &mut self,
-        target: &BulletTarget,
-        expected_version: &str,
-    ) -> Result<(RootedSnapshot, Vec<u32>)> {
-        let current = self
-            .graph
-            .reads(Freshness::LastScan)
-            .block(&target.selector)?;
-        let revision = current.meta().revision();
-        let current = current.into_value().context(BulletEditError::Stale)?;
-        // Check the raw indexed block, then pin the snapshot to that same index revision so a
-        // concurrent index update from another instance cannot slip a newer file under this token.
-        ensure!(!is_indexed_task(current.text()), BulletEditError::IsTask);
-        ensure!(
-            bullet_version(current.text()) == expected_version.trim(),
-            BulletEditError::Stale
-        );
-        let snapshot = self
-            .current_snapshot_at(&target.page, &target.selector, Some(revision))?
-            .context(BulletEditError::Stale)?;
-        let path = snapshot.root().child_path().to_vec();
-        // The page's root block has no child path; unwrapping it would rewrite the page itself.
-        ensure!(!path.is_empty(), BulletEditError::Stale);
-        Ok((snapshot, path))
-    }
-
-    /// Replace the text of an existing note bullet, keeping its properties and children.
-    ///
-    /// Returns the bullet's new content version token.
-    pub fn edit_bullet(
-        &mut self,
-        block_id: &str,
-        expected_version: &str,
-        text: &str,
-    ) -> Result<(String, String)> {
-        let text = text.trim();
-        ensure!(is_valid_note_line(text), BulletEditError::InvalidText);
-        let target = self.bullet_target(block_id)?;
-        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
-        // A note that spans lines has one version for the whole block but only its first line as
-        // editable text, so an edit would drop the rest without saying so. Refuse it instead.
-        ensure!(
-            !snapshot.root().text().contains('\n'),
-            BulletEditError::Multiline
-        );
-        // An edit keeps the block where it is, so its preorder is the address that survives the
-        // write. A durable selector would survive too; an ephemeral one does not, because the edit
-        // changes the block's own text.
-        let preorder = snapshot.root().preorder();
-        let page = snapshot.page().to_owned();
-        self.graph.commit_page(&PageCommit::new(
-            page.clone(),
-            snapshot.version().clone(),
-            vec![PageOperation::EditText {
-                block: path,
-                text: text.to_owned(),
-            }],
-        ))?;
-        let blocks = self
-            .graph
-            .reads(Freshness::LastScan)
-            .page_blocks(&page)?
-            .into_value()
-            .unwrap_or_default();
-        let updated = blocks
-            .iter()
-            .find(|block| block.preorder() == preorder)
-            .context(BulletEditError::Stale)?;
-        // The edit changed the block's own text, so its ephemeral id is a new one: answering with
-        // the reference the caller sent would hand back a handle that already expired.
-        let reference = block_reference(updated.durable_id(), updated.ephemeral_id())
-            .unwrap_or_else(|| block_id.to_owned());
-        Ok((reference, bullet_version(updated.text())))
-    }
-
-    /// Delete a note bullet; its children move up into its place.
-    ///
-    /// Returns the name of the page that was modified.
-    pub fn delete_bullet(&mut self, block_id: &str, expected_version: &str) -> Result<String> {
-        let target = self.bullet_target(block_id)?;
-        let (snapshot, path) = self.bullet_snapshot(&target, expected_version)?;
-        self.graph.commit_page(&PageCommit::new(
-            snapshot.page(),
-            snapshot.version().clone(),
-            vec![PageOperation::UnwrapBlock { block: path }],
-        ))?;
-        Ok(target.page)
     }
 
     /// Create one task on a page, on a journal day, or under an existing task.
@@ -1089,44 +907,20 @@ impl TaskStore {
         let task = tasks
             .iter()
             .find(|task| task.reference_id() == task_id)
-            .ok_or_else(|| anyhow::Error::new(BulletEditError::Stale))?;
+            .ok_or_else(|| anyhow::Error::new(StaleReference))?;
         let parent_id = task.reference_id();
         let inserted = self
             .graph
             .insert_block(MoveTarget::LastChildOf(task.block.selector().clone()), text)?
             .into_value();
-        let block = self
-            .graph
-            .reads(Freshness::LastScan)
-            .block(&inserted)?
-            .into_value()
-            .context("The inserted block is not on its page after the write")?;
         let ephemeral = inserted
             .ephemeral_id()
             .context("The inserted block was not minted an identity")?;
         Ok(AppendResult {
             id: format!("ephemeral:{ephemeral}"),
             parent_id,
-            version: bullet_version(block.text()),
         })
     }
-}
-
-/// The editable text of a raw block (without Logseq property lines).
-fn block_editable_text(text: &str) -> String {
-    editable_facts(text)
-        .blocks()
-        .first()
-        .map(|block| block.editable_text())
-        .unwrap_or_default()
-}
-
-/// Whether `logseq-graph` indexes this raw block text as a task.
-fn is_indexed_task(text: &str) -> bool {
-    editable_facts(text)
-        .blocks()
-        .first()
-        .is_some_and(|block| block.task_marker().is_some())
 }
 
 /// Whether one line of note text stays a non-task bullet even after `id::` is preserved below it.
@@ -1147,16 +941,3 @@ fn is_valid_note_line(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
-
-/// The reference a caller uses to name a block: its durable `id::` when it states one, else its
-/// projection-scoped ephemeral id.
-///
-/// Both spellings are what the MCP surface documents; a block with neither has no identity to hand
-/// out, which only happens for a view read outside a projection.
-fn block_reference(durable: Option<&BlockId>, ephemeral: Option<&EphemeralId>) -> Option<String> {
-    match (durable, ephemeral) {
-        (Some(id), _) => Some(TaskId::durable(id).to_string()),
-        (None, Some(id)) => Some(format!("ephemeral:{}", id.as_str())),
-        (None, None) => None,
-    }
-}

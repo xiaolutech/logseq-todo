@@ -18,7 +18,7 @@ graph logic.
 Every MCP request becomes a `Command::Mcp` on the queue from ADR-0005, so the app stays the only
 writer and the assistant never edits Markdown directly. The surface is deliberately narrow, and
 `docs/mcp-design.md` owns it: reads come from the loaded task model, and a write is one child note
-under a task, a task of the caller's own, a status, or a note's own text.
+under a task, a task of the caller's own, or a status.
 
 ## Consequences
 
@@ -37,8 +37,10 @@ the ADR itself settles.
   the caller read, and is refused when someone moved it first — two agents toggling one task back and
   forth is not a write either of them owns. For that same reason there is no pause: undoing a start
   is the user's call, not the agent's.
-- **Notes.** A note's own text may be edited and deleted, because an agent that wrote the wrong
-  wording otherwise leaves the cleanup to the user. Task text, status and dates stay with the task.
+- **Notes.** Withdrawn: no tool edits or deletes an existing bullet. `get_bullet`, `edit_bullet`
+  and `delete_bullet` served none of the use cases and took no calls while the rest of the surface
+  was in use; a correction is another note, and a duplicate is the user's to remove in Logseq.
+  Task text, status and dates stay with the task.
 - **References.** A reference is a handle on one block, taken from a read. It expires when that block
   changes, so a caller that repeats a write reads again rather than trusting a name it minted; the
   granularity is `logseq-graph`'s (ADR-0019 there).

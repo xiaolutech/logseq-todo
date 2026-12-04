@@ -46,43 +46,20 @@ pub enum TaskEditError {
     Metadata,
 }
 
-/// Why an edit or delete of one note bullet was refused.
+/// Why a write addressed by a task reference was refused: the reference names no task any more.
 ///
-/// A note is addressed by the durable id its bullet states, so the failures a caller can act on
-/// are about the target rather than the text: the id is dead, names several blocks, or names a
-/// task that the task tools own.
+/// The reference is one a read returned, so the answer is the caller's to act on — list again and
+/// name the task from the fresh list — rather than a failure of the graph.
 #[derive(Debug)]
-pub enum BulletEditError {
-    NotFound,
-    Ambiguous(Vec<String>),
-    IsTask,
-    Multiline,
-    InvalidText,
-    Stale,
-}
+pub struct StaleReference;
 
-impl std::fmt::Display for BulletEditError {
+impl std::fmt::Display for StaleReference {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound => f.write_str("No bullet with that id; list the task again."),
-            Self::Ambiguous(pages) => write!(
-                f,
-                "That id names a bullet on more than one page: {}.",
-                pages.join(", ")
-            ),
-            Self::IsTask => f.write_str("That bullet is a task; use the task tools for it."),
-            Self::Multiline => f.write_str(
-                "That bullet has multiple lines; edit_bullet only replaces single-line notes.",
-            ),
-            Self::InvalidText => f.write_str("Enter one non-empty line of note text."),
-            Self::Stale => f.write_str(
-                "This bullet changed in Logseq. Refresh the graph before editing it again.",
-            ),
-        }
+        f.write_str("That task reference expired; list the task again.")
     }
 }
 
-impl std::error::Error for BulletEditError {}
+impl std::error::Error for StaleReference {}
 
 impl std::fmt::Display for TaskEditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

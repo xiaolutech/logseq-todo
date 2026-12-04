@@ -165,33 +165,6 @@ fn tool_definitions() -> Value {
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
             },
             {
-                "name": "get_bullet",
-                "description": "Read one bullet by its durable id: its page, full text and, for a note, the version token edit_bullet and delete_bullet need.",
-                "inputSchema": { "type": "object", "properties": {
-                    "block_id": { "type": "string", "description": "The id: a bullet states, with or without the id: prefix." }
-                }, "required": ["block_id"] },
-                "annotations": { "readOnlyHint": true, "destructiveHint": false }
-            },
-            {
-                "name": "edit_bullet",
-                "description": "Replace the text of an existing single-line bullet, keeping its properties and children. Task bullets and multiline notes are refused.",
-                "inputSchema": { "type": "object", "properties": {
-                    "block_id": { "type": "string", "description": "The id: a bullet was created or returned with." },
-                    "version": { "type": "string", "description": "The version token returned by get_bullet, get_task_context, append_progress, or a previous edit_bullet." },
-                    "text": { "type": "string", "description": "New text, one line." }
-                }, "required": ["block_id", "version", "text"] },
-                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false }
-            },
-            {
-                "name": "delete_bullet",
-                "description": "Delete a bullet; its children move up into its place. Task bullets are refused; use the task tools for them.",
-                "inputSchema": { "type": "object", "properties": {
-                    "block_id": { "type": "string", "description": "The id: a bullet was created or returned with." },
-                    "version": { "type": "string", "description": "The version token returned by get_bullet, get_task_context, append_progress, or a previous edit_bullet." }
-                }, "required": ["block_id", "version"] },
-                "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false }
-            },
-            {
                 "name": "start_task",
                 "description": "Start a task that is still TODO: it becomes DOING. The call names the status it read, so of two callers that read the same task only the first one writes.",
                 "inputSchema": { "type": "object", "properties": {
@@ -248,19 +221,22 @@ mod tests {
     fn direct_results_carry_the_protocol_result_type() {
         let result = direct_result(RequestKind::ListTools);
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(result["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(result["tools"].as_array().unwrap().len(), 9);
     }
 
     #[test]
-    fn a_status_write_names_the_status_it_read_and_pause_is_gone() {
+    fn a_status_write_names_the_status_it_read_and_withdrawn_tools_are_gone() {
         let tools = direct_result(RequestKind::ListTools);
         let tools = tools["tools"].as_array().unwrap();
 
         // Putting a task back is the user's call: the surface has no tool that undoes a start.
-        assert!(
-            tools.iter().all(|tool| tool["name"] != "pause_task"),
-            "pause_task must not be advertised any more"
-        );
+        // Editing a note was withdrawn too: a correction is another note.
+        for withdrawn in ["pause_task", "get_bullet", "edit_bullet", "delete_bullet"] {
+            assert!(
+                tools.iter().all(|tool| tool["name"] != withdrawn),
+                "{withdrawn} must not be advertised any more"
+            );
+        }
         for name in ["start_task", "complete_task"] {
             let tool = tools
                 .iter()

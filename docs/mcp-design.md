@@ -27,7 +27,7 @@ Every tool below exists to serve one of these four. Nothing else is in scope.
 | Server location | Inside the running GUI client; local socket + stdio bridge in the same binary |
 | Writer | The app's existing single command queue; MCP requests are commands |
 | UI | Not implemented. Existing draft protection stays as-is; no new markers, prompts or undo rules |
-| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `get_bullet`, `append_progress`, `create_task`, `edit_bullet`, `delete_bullet`, `start_task`, `complete_task` only |
+| Tools | `list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context`, `append_progress`, `create_task`, `start_task`, `complete_task` only |
 | References | `id:<uuid>` for a block that states a durable `id::` (Logseq's own), `ephemeral:<uuid>` for one that does not |
 | Provenance | None. No `source::`, no `op::`, no `id::`: the graph holds the task, not a record of who wrote it |
 
@@ -41,11 +41,15 @@ Creation is now in scope, one block at a time: a page, a journal day, or a child
 task. It amends ADR-0003, which had reserved task and subtask creation to Logseq, because an agent
 that can start and finish a task but not record one it found missing leaves the user to retype it.
 
-Editing and deleting one existing bullet is now in scope too, for notes only. An agent that writes
-a progress note with the wrong wording, or a duplicated one, otherwise has no way to take it back,
-and the user is left to clean up in Logseq. The tools address a bullet by its reference —
-`id:<uuid>` when the block states a durable `id::`, `ephemeral:<uuid>` when it does not — refuse a
-task bullet, and commit through the same versioned page commit the app's own title editor uses.
+Editing and deleting an existing bullet was in scope for a while, for notes only, and is
+withdrawn. Nothing on the surface has ever called it: over the two days the server has been wired
+into a client, `get_bullet`, `edit_bullet` and `delete_bullet` took zero calls while the nine tools
+that serve the use cases took 134. A note with the wrong wording is answered by a correcting note,
+which is what the write already allows; the duplicate a retried call can leave is cleaned up in
+Logseq, where the user's own edit belongs. The cost was not only surface: removing the three tools
+also removes a reference spelling, a version token, three refusal codes and the multiline rules
+from `get_task_context` and `append_progress`, and 13 of the 32 tool tests.
+
 Replacing a task's text, changing dates, moving blocks and arbitrary property writes stay out.
 
 Status writes are compare-and-set and few on purpose. `start_task` moves `TODO` to `DOING`;
@@ -223,15 +227,9 @@ Output: fields from `list_current_tasks`, plus:
 
 - `ancestors` — parent titles from `Task::ancestors()`;
 - `outline` — the source-ordered child blocks from `Task::outline()`, each with its text, nesting
-  level and `version` token, its `block_id` (a durable `id:<uuid>` when the block states an `id::`,
-  else the `ephemeral:<uuid>` the projection minted for it), and, for nested tasks, its `task_id` and
-  status. A note therefore stays addressable across reads: a caller that lost its reference reads the
-  task again instead of writing to recover one. A note the app appended carries no `id::`; it is addressed by
-  the `ephemeral:<uuid>` reference its write answered, which holds across reads, restarts and writes
-  to other blocks, and expires when that block itself changes or the page's alignment becomes
-  ambiguous. `text` is a one-line preview: a note with more than one line is flagged
-  `multiline: true` and carries no `version`, so a caller has to read the whole note with
-  `get_bullet` before writing to it;
+  level and, for a nested task, its `task_id` and status. `text` is a one-line preview: what the
+  list shows, not the block's full bytes. A note is read, never written, so it needs no reference
+  of its own — only the task being appended to does;
 - `tags` from `Task::tags()`;
 - when `include_references` is true: `[[page]]` refs and `((uuid))` block refs from the task text
   and its outline bullets via `content_links()`, each block ref resolved with
@@ -265,8 +263,8 @@ a write to a neighbouring block leaves it valid, and it expires when that block 
 deleted.
 
 `text` is one line and must stay a plain note once `id::` is added below it, so a marker-only
-line such as `DONE` is refused before anything is written instead of becoming a block the note
-tools cannot clean up. There is no idempotency key: a repeated call is a repeated note, and the caller
+line such as `DONE` is refused before anything is written instead of becoming a task nobody
+asked for. There is no idempotency key: a repeated call is a repeated note, and the caller
 is expected to read the outline before retrying. A call that still passes the retired `op_id` is
 refused with `invalid_arguments`, as is the same key on `create_task`, so an old client is not
 silently given a duplicate.
@@ -284,68 +282,12 @@ Behaviour:
    return a conflict result with `isError: true`. Never silently drop a write.
 4. Return the new child's reference as `ephemeral:<uuid>` — the projection-scoped identity of the
    revision this write committed (ADR-0012 in `logseq-graph`) — and `parent_id`, the parent's
-   reference in the same spelling. An ephemeral reference names its block until that block is edited
-   or deleted, or an ambiguous edit expires it; a note the caller appended stays addressable while
-   the caller keeps working, without listing the page again.
+   reference in the same spelling. The evidence that the note landed is the parent's outline on the
+   next read, not the reference: nothing on this surface writes to a note after it is appended.
 
-The tool never edits the parent's text, status, dates or any other block. `edit_bullet` and
-`delete_bullet` below are the only tools that touch an existing bullet, and both refuse task
-bullets; there is deliberately no `set_status`, `set_property`, `set_title` or `move` tool.
-
-### `get_bullet` — read (one bullet)
-
-Input: `block_id` (required), the `id:` a bullet states, with or without the prefix.
-
-Resolves the id against a forced scan, the same way the two write tools below do, and returns
-`block_id`, `page`, the full editable `text` (every line, without property lines), `is_task` and
-`multiline`. A note also gets its `version` token; a task does not, because task text belongs to
-the task tools. A missing id answers `not_found`, an id on several pages `ambiguous`. This is how a
-caller reaches a note outside any task outline — a top-level note whose id the user copied from
-Logseq, for example — and how it reads a multiline note in full before acting on it.
-
-### `edit_bullet` / `delete_bullet` — write (existing bullet)
-
-Input: `block_id` (required) and `version` (required), plus `text` (required, one line) for
-`edit_bullet`.
-
-`block_id` is the bullet's reference in either spelling: `id:<uuid>` for a bullet that states a
-durable `id::` (Logseq's own), `ephemeral:<uuid>` for one that does not — the reference
-`append_progress`, `get_task_context`, `get_bullet` or `create_task` returned. `version` is the
-content token returned alongside the bullet by `get_bullet`, `get_task_context`, `append_progress`,
-or a previous `edit_bullet`.
-The reference is resolved against a forced scan (`Freshness::CheckNow`), so a stale one cannot
-address whatever moved into its place: a durable id that matches no block answers `not_found`, an
-ephemeral reference that no longer names a block answers `stale`, an id stated on several pages
-answers `ambiguous`, and a bullet that the graph indexes as a task answers `wrong_target` because
-task text belongs to the task tools.
-
-`edit_bullet` answers the block's reference *after* the edit, which is not the one it was given when
-the block states no `id::`: the edit changed the block's own text, and a block whose own text changed
-is a different block, so its ephemeral id is a new one. A caller that edits twice uses the reference
-the first answer carried.
-
-`edit_bullet` replaces the block's editable text only, through `PageCommit` and
-`PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line,
-when it has one, and its children are untouched. The new text must parse as one plain-text block
-that still is not indexed as a task once an existing `id::` is preserved below it; a task marker or
-a property line in it answers `invalid_arguments`. A note whose current text spans more than one
-line answers `multiline`: a one-line replacement would silently drop the other lines, so such a note
-can only be deleted.
-
-`edit_bullet` reads its answer back at the block's preorder on the page rather than through the
-caller's selector: replacing the page's bytes re-mints every ephemeral id on it, so the selector
-that addressed the block before the write no longer names it. That is why a successful edit is not
-reported as a conflict.
-
-`delete_bullet` commits `PageOperation::UnwrapBlock`: the block goes and its children move up into
-its place, the same shape as Logseq's own delete. Neither tool moves a block, edits a task, or
-writes a property.
-
-Both compare the caller's `version` token against the fresh snapshot's raw block bytes and commit
-against the snapshot's page version, answering `stale` on a mismatch instead of overwriting, so
-changes made in Logseq after the caller last read the note — as well as concurrent writes during
-the commit — are reported rather than lost. The task marker is re-checked on the bytes being
-committed, so a bullet that became a task between the two reads is refused.
+The tool never edits the parent's text, status, dates or any other block, and no tool on the
+surface edits an existing block at all. There is deliberately no `set_status`, `set_property`,
+`set_title`, `move`, `edit_bullet` or `delete_bullet`.
 
 ### `create_task` — write (new block)
 
@@ -409,11 +351,10 @@ retried call can no longer finish two occurrences by accident.
 
 ### Tool annotations and errors
 
-`list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages`, `get_task_context` and
-`get_bullet` are all `readOnlyHint: true`. `append_progress`:
-`destructiveHint: false`, `idempotentHint: false`. `edit_bullet`:
-`destructiveHint: false`, `idempotentHint: false`. `delete_bullet`: `destructiveHint: true`,
-`idempotentHint: false`. `start_task` and `complete_task`: `readOnlyHint: false`,
+`list_current_tasks`, `list_page_tasks`, `search_tasks`, `search_pages` and
+`get_task_context` are all `readOnlyHint: true`. `append_progress`:
+`destructiveHint: false`, `idempotentHint: false`. `start_task` and `complete_task`:
+`readOnlyHint: false`,
 `destructiveHint: false`, `idempotentHint: true` — the hint is about the graph, and repeating a call
 writes nothing; the repeat answers `conflict_state` because the status it names is no longer there.
 `create_task` is the same but `idempotentHint: false`.
@@ -427,12 +368,11 @@ without guessing from the message text.
 | --- | --- | --- |
 | `conflict_state` | The task no longer has `expected_status`; nothing was written. Carries `current_status` and `expected_status`. | Re-read the task and decide; the same call fails the same way on purpose. |
 | `wrong_status` | The task has a status this tool has no step for (`LATER`/`NOW` for `start_task`, `CANCELED` for `complete_task`). Carries `current_status`. | Stop; this tool will never do it. |
-| `stale` | An address expired: the id names no task any more, or the page/block it addressed moved on, including a note edit whose `version` no longer matches. | List again and retry against what the graph holds now. |
+| `stale` | An address expired: the task id names no task any more, or the page it addressed moved on under the write. | List again and retry against what the graph holds now. |
 | `busy` | Another writer held the graph write lock for the whole wait budget, so nothing was read or written. | Retry the same call. |
 | `write` | A write failed in a way no retry fixes, or a read failed for a reason that is not a race. | Stop and report it. |
 | `invalid_arguments`, `invalid_text` | The call's inputs are unusable (a missing or unknown `expected_status`, both a page and a parent, a multi-line progress note, a marker where note text belongs). | Fix the call. |
 | `not_found` | The named task or page does not exist in the loaded set, or a durable `id::` names no block. | Re-read before naming it again. |
-| `ambiguous`, `wrong_target`, `multiline` | The note tools' own refusals: the id is stated on several pages, the bullet is a task, or the bullet spans lines and a one-line edit would drop them. | Address a different bullet; task text belongs to the task tools. |
 | `partial` | `create_task` wrote the block but its reference was not read. | Do not repeat the create; inspect the page. |
 | `unknown_tool` | The client called a name this server does not serve (for example the removed `pause_task`). | Fix the call. |
 
@@ -468,24 +408,26 @@ serialised. The remaining conflict sources are external editors (Logseq, git, iC
 - The watcher then observes the app's own write and `reload_paths` answers `None` when the
   projected baseline is unchanged, so no refresh loop is introduced.
 - An unsaved user draft is already protected by `apply_external`/`external_draft`; MCP adds no
-  new draft path because its only text write replaces a note bullet, which has no editor draft.
+  new draft path because its only text write appends a child block, which no editor holds.
 
 ## 6. Acceptance criteria
 
 - `docs/adr/` gains a decision record allowing append-only child creation from MCP; ADR-0003 is
   amended where it reserves task and subtask creation to Logseq. ADR-0005 is extended for
   `Command::Mcp`. No other ADR changes.
-- The twelve tools are exposed over stdio through the bridge and answer `server/discover`,
+- The nine tools are exposed over stdio through the bridge and answer `server/discover`,
   `tools/list` and `tools/call` with 2026-07-28-shaped results.
 - Unit tests: tool input validation; "current" membership uses the app's view policy; context
   output includes ancestors, nested task ids and tags, and enrichment flags default to false;
   page-name folding and journal-date matching for `list_page_tasks`; keyword AND matching with
   separator folding for `search_tasks`/`search_pages`; link extraction, `((block))` resolution and
   page backlinks behind the opt-in flags in `get_task_context`; no bookkeeping property in the graph;
+  a marker-only progress note refused before any byte is written;
   stale-version retry; status compare-and-set (two callers that read the same status produce one
   write, the other `conflict_state` with the bytes unchanged; `pause_task` is not on the surface);
   the failure-code mapping (`stale` / `busy` / `write`) with `write_state`; `graph_changed` reply
-  instead of a dropped request; forbidden operations absent from `tools/list`.
+  instead of a dropped request; the withdrawn note tools (`get_bullet`, `edit_bullet`,
+  `delete_bullet`) and `pause_task` absent from `tools/list`.
 - Integration test: two processes' worth of traffic against a fixture graph — a UI edit queued
   between an MCP read and an MCP append — verifying the append lands under the right task and no
   write is lost.
