@@ -74,7 +74,7 @@ pub struct TaskStore {
 /// The key is folded by [`page_name_key`], and every entry is only reused while the page still
 /// answers the same revision, so a rewrite of any of its blocks is never mistaken for a cache hit.
 struct PageCache {
-    revision: u64,
+    revision: Option<u64>,
     titles: HashMap<u32, Arc<[String]>>,
     children: HashMap<u32, Arc<[ChildBullet]>>,
     outlines: HashMap<u32, Arc<[OutlineEntry]>>,
@@ -82,8 +82,10 @@ struct PageCache {
 }
 
 impl PageCache {
-    fn matches(&self, revision: u64, tasks: &[Task], indices: &[usize]) -> bool {
-        let same_page = self.revision == revision;
+    fn matches(&self, revision: Option<u64>, tasks: &[Task], indices: &[usize]) -> bool {
+        // A page with no revision is one the index only links, not one it projected: nothing about it
+        // can be reused, so the entry never matches and the next read fills it again.
+        let same_page = revision.is_some() && self.revision == revision;
         same_page
             && indices.iter().all(|&index| {
                 let preorder = tasks[index].block.preorder();
@@ -221,7 +223,6 @@ impl TaskStore {
         }
         let mut reads = self.graph.reads(Freshness::LastScan);
         let pages = reads.pages()?;
-        let revision = pages.meta().revision();
         // The page's own revision is the cache's freshness token. A block's id cannot be one: an
         // edit to a neighbour leaves an unchanged block's id alone (logseq-graph ADR-0012), while
         // the ancestors and children a cached entry answers for it may have changed.
@@ -251,7 +252,7 @@ impl TaskStore {
             .retain(|page, _| tasks_by_page.contains_key(page));
         let mut misses = Vec::new();
         for (key, (page, indices)) in tasks_by_page {
-            let page_revision = revisions.get(&page).copied().unwrap_or(revision);
+            let page_revision = revisions.get(&page).copied().flatten();
             if let Some(cached) = self.pages.get(&key)
                 && cached.matches(page_revision, &tasks, &indices)
             {
