@@ -1,17 +1,18 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb,
+    AnyElement, App, Div, FontWeight, IntoElement, RenderOnce, Window, div, img, prelude::*, px,
+    rgb,
 };
 use logseq_todo::tasks::View;
 
 use super::graph::GraphChoice;
 use super::nav::{NavEntry, NavItem};
 use super::shortcuts::{Shortcut, ShortcutLegend};
+use crate::BRAND_ICON;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::glyph;
 
 #[derive(Clone)]
 pub(in crate::ui) enum SidebarEvent {
@@ -55,7 +56,7 @@ impl Sidebar {
             .min_h(px(32.))
             .gap_2()
             .px(px(10.))
-            .child(glyph("icons/check.svg", 14., p.muted))
+            .child(img(BRAND_ICON).size(px(16.)).flex_shrink_0())
             .child(
                 div()
                     .flex_1()

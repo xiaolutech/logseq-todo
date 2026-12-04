@@ -16,10 +16,18 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 
+/// The sidebar's brand icon: the packaging artwork, so the app and its bundle show one logo.
+pub(crate) const BRAND_ICON: &str = "icons/app-icon.svg";
+
 struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == BRAND_ICON {
+            return Ok(Some(Cow::Borrowed(
+                include_bytes!("../packaging/icon.svg").as_slice(),
+            )));
+        }
         let icon = match path {
             "icons/arrow-left.svg" => "M20 12H4m7-7-7 7 7 7",
             "icons/arrow-right.svg" => "M4 12h16m-7-7 7 7-7 7",
@@ -240,6 +248,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_brand_icon_is_the_packaging_artwork() {
+        let bytes = Icons.load(BRAND_ICON).unwrap().expect("bundled brand icon");
+        assert_eq!(&*bytes, include_bytes!("../packaging/icon.svg").as_slice());
+        assert!(Icons.load("icons/missing.svg").unwrap().is_none());
+    }
 
     #[test]
     fn only_macos_replaces_the_native_titlebar_background_and_title() {
