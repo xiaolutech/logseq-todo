@@ -179,8 +179,9 @@ impl TodoApp {
                 first,
                 count,
                 gap,
-            } => self
-                .section_header(section, &self.tasks[first], count, gap, p)
+            } => div()
+                .when(gap, |el| el.pt(px(10.)))
+                .child(self.section_header(section, &self.tasks[first], count, p))
                 .into_any_element(),
             Entry::Task { index } => self.task_row(index, hierarchy, p, cx),
             Entry::Completed(count) => div()
@@ -324,6 +325,7 @@ impl TodoApp {
     }
     fn task_list(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let (entries, total, completed_count, hierarchy) = self.prepare_entries();
+        let cards = card_slots(&entries);
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
@@ -339,24 +341,42 @@ impl TodoApp {
                         .unwrap_or_default();
                     app.entry_row(entry, layout, p, cx)
                 };
-                // Close each page group with a hairline at the column's content width. The
-                // next section header opens a new band 10px later; completed keeps its own
-                // heading and spacing, so it is deliberately not a group boundary here.
-                let group_end = i > 0
-                    && matches!(entries[i - 1], Entry::Task { .. })
-                    && entries.get(i).is_some_and(|next| {
-                        matches!(*next, Entry::Section { .. } | Entry::Activity { .. })
-                    });
+                // Each page group is one card: the header closes the top with rounded corners,
+                // every task row carries the sides, and the last row closes the bottom.
+                let slot = i
+                    .checked_sub(1)
+                    .and_then(|index| cards.get(index))
+                    .copied()
+                    .unwrap_or_default();
+                let gap = i
+                    .checked_sub(1)
+                    .and_then(|index| entries.get(index))
+                    .is_some_and(|entry| matches!(entry, Entry::Section { gap: true, .. }));
+                let card = div()
+                    .when(slot.header, |el| {
+                        el.border_1()
+                            .border_b_0()
+                            .border_color(rgb(p.line))
+                            .rounded_t(px(12.))
+                    })
+                    .when(slot.row, |el| {
+                        el.border_l_1().border_r_1().border_color(rgb(p.line))
+                    })
+                    .when(slot.last, |el| {
+                        el.border_b_1().border_color(rgb(p.line)).rounded_b(px(12.))
+                    })
+                    .when(slot.header || slot.row, |el| el.overflow_hidden());
                 div()
                     .w_full()
                     .flex()
                     .justify_center()
                     .child(
-                        div().w_full().max_w(px(748.)).px_6().child(
-                            div()
-                                .when(group_end, |el| el.border_b_1().border_color(rgb(p.line)))
-                                .child(row),
-                        ),
+                        div()
+                            .w_full()
+                            .max_w(px(748.))
+                            .px_6()
+                            .when(gap, |el| el.pt(px(10.)))
+                            .child(card.child(row)),
                     )
                     .into_any_element()
             })
@@ -468,4 +488,35 @@ impl Render for TodoApp {
                     ),
             )
     }
+}
+
+/// Which part of a page card an entry draws: the rounded header, a side-bordered row, or the
+/// closing row that rounds the bottom.
+#[derive(Clone, Copy, Default)]
+struct CardSlot {
+    header: bool,
+    row: bool,
+    last: bool,
+}
+
+/// One card per section header and the task rows that follow it; everything else (completed,
+/// activity) keeps its own spacing and stays outside the cards.
+fn card_slots(entries: &[Entry]) -> Vec<CardSlot> {
+    let mut slots = vec![CardSlot::default(); entries.len()];
+    let mut i = 0;
+    while i < entries.len() {
+        if matches!(entries[i], Entry::Section { .. }) {
+            slots[i].header = true;
+            let mut j = i + 1;
+            while j < entries.len() && matches!(entries[j], Entry::Task { .. }) {
+                slots[j].row = true;
+                j += 1;
+            }
+            slots[if j > i + 1 { j - 1 } else { i }].last = true;
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    slots
 }

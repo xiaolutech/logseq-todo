@@ -155,7 +155,6 @@ impl TodoApp {
         section: Group,
         task: &Task,
         count: usize,
-        gap: bool,
         p: Palette,
     ) -> Div {
         let (label, icon) = match section {
@@ -166,9 +165,9 @@ impl TodoApp {
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),
         };
         // B2 group band: a 30px tinted strip with 12px gutters and a hairline underneath.
-        // 20% rail over canvas resolves to #fcfcfd in the light theme; the gap sits outside
-        // the band so the tint never spills into the 10px between sections.
-        div().when(gap, |el| el.pt(px(10.))).child(
+        // 20% rail over canvas resolves to #fcfcfd in the light theme. The caller adds the
+        // 10px gap outside the card, so the tint never spills between sections.
+        div().child(
             div()
                 .min_h(px(30.))
                 .flex()
