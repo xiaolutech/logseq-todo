@@ -81,6 +81,13 @@ pub fn endpoint_path() -> Option<PathBuf> {
 /// why the settings restart through [`Server::stop`] rather than by starting a second one.
 pub struct Server {
     address: std::net::SocketAddr,
+    /// The file a bridge follows, kept so a live server can republish after another process clobbers
+    /// it. A dev server that starts before the app writes its own address here, then exits; without
+    /// a re-publish the app would keep listening on a different port while bridges follow the dead
+    /// one and silently become a second writer (ADR-0014's single-writer rule broken).
+    endpoint: PathBuf,
+    salt: String,
+    credential: String,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -89,6 +96,15 @@ impl Server {
     /// The address actually bound, which is not the chosen port when that one was taken.
     pub fn address(&self) -> std::net::SocketAddr {
         self.address
+    }
+
+    /// Rewrite the endpoint file with this server's live address and proof.
+    ///
+    /// Idempotent: a bridge that read the endpoint before the rewrite still holds a credential that
+    /// this server accepts, because the salt and the derived proof do not change. Callers use this
+    /// to repair an endpoint left behind by a process that no longer listens.
+    pub fn republish(&self) -> Result<()> {
+        write_endpoint(&self.endpoint, self.address, &self.salt, &self.credential)
     }
 
     /// Close the socket and wait for the accept loop to end, so its port is free.
@@ -138,9 +154,13 @@ fn start_at(
     write_endpoint(path, address, &salt, &credential)?;
     let stop = Arc::new(AtomicBool::new(false));
     let serving = stop.clone();
+    let server_credential = credential.clone();
     let thread = std::thread::spawn(move || serve(listener, credential, queue, LIMITS, serving));
     Ok(Some(Server {
         address,
+        endpoint: path.to_owned(),
+        salt,
+        credential: server_credential,
         stop,
         thread: Some(thread),
     }))
@@ -532,6 +552,37 @@ mod tests {
             "the token itself must not be stored"
         );
         assert_eq!(super::proof("chosen-token", lines[1]), lines[2]);
+    }
+
+    #[test]
+    fn republish_repairs_an_endpoint_another_process_left_behind() {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("mcp-endpoint");
+        let (queue, _incoming) = async_channel::unbounded::<super::Envelope>();
+        let settings = Mcp {
+            enabled: true,
+            port: Some(port),
+            token: Some("chosen-token".to_owned()),
+        };
+
+        let server = start_at(&file, queue, &settings).unwrap().unwrap();
+        let original = std::fs::read_to_string(&file).unwrap();
+        let dead = "127.0.0.1:9\nstale-salt\nstale-proof\n".to_string();
+        std::fs::write(&file, &dead).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), dead);
+
+        server.republish().unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            original,
+            "a bridge must again be sent to the port this server holds"
+        );
+        server.stop();
     }
 
     #[test]

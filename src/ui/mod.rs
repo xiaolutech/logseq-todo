@@ -8,6 +8,7 @@ mod day;
 mod editor;
 mod events;
 mod filter;
+mod mcp_endpoint;
 mod motion;
 mod session;
 mod settings_window;
@@ -58,6 +59,8 @@ pub struct TodoApp {
     clock: Box<dyn Fn() -> DateTime<Local>>,
     _day_timer: gpui::Task<()>,
     _day_activation: gpui::Subscription,
+    _mcp_endpoint_timer: gpui::Task<()>,
+    _mcp_endpoint_activation: gpui::Subscription,
     _mcp: gpui::Task<()>,
     mcp_queue: async_channel::Sender<mcp::Envelope>,
     mcp_server: Option<mcp::Server>,
@@ -130,6 +133,7 @@ impl TodoApp {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let (_day_timer, _day_activation) = day::observe(window, cx);
+        let (_mcp_endpoint_timer, _mcp_endpoint_activation) = mcp_endpoint::observe(window, cx);
         let today = clock().date_naive();
         let (mcp_queue, mcp_incoming) = async_channel::unbounded::<mcp::Envelope>();
         let mcp_server = if cfg!(test) {
@@ -181,6 +185,8 @@ impl TodoApp {
             clock: Box::new(clock),
             _day_timer,
             _day_activation,
+            _mcp_endpoint_timer,
+            _mcp_endpoint_activation,
             _mcp,
             mcp_queue,
             mcp_server,
@@ -325,6 +331,21 @@ impl TodoApp {
         if let Err(error) = on_disk.save_to(file) {
             self.error = Some(self.locale.error(error_key, error));
         }
+    }
+
+    /// Rewrite the endpoint file with the address this process listens on now.
+    ///
+    /// The file is shared with the dev server, so a dev server that ran before the app leaves its
+    /// own address behind. A bridge following that dead port serves the graph from a second process
+    /// and the app never sees the write. Returns whether a server was republished.
+    pub(super) fn republish_mcp(&self) -> bool {
+        let Some(server) = self.mcp_server.as_ref() else {
+            return false;
+        };
+        if let Err(error) = server.republish() {
+            eprintln!("MCP endpoint could not be republished: {error:#}");
+        }
+        true
     }
 
     /// Listen again with the settings that were just changed.
