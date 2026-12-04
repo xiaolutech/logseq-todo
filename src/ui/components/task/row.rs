@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, IntoElement, Pixels, RenderOnce, Window, div,
-    prelude::*, px, rgb,
+    Animation, AnimationExt as _, AnyElement, App, ElementId, IntoElement, Pixels, RenderOnce,
+    Window, div, prelude::*, px, rgb,
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::Task;
@@ -115,6 +115,7 @@ impl RenderOnce for TaskRow {
                 on_change: activate.clone(),
             }))
             .child(TaskTitle {
+                id: ElementId::named_usize("task-title", self.index),
                 text: title,
                 active: task.is_active(),
                 done: task.status == TaskMarker::Done,
