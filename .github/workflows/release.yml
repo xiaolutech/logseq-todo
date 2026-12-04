@@ -169,7 +169,10 @@ jobs:
 
           if gh release view nightly >/dev/null 2>&1; then
             gh release upload nightly "$zip" "$setup" --clobber
-            gh release edit nightly --prerelease --latest=false --notes "$notes"
+            # A nightly can already exist as a draft — staged by hand, or left by a run that
+            # predates this job. The build is meant to be usable the moment it finishes, so this
+            # publishes it rather than waiting for someone to press the button.
+            gh release edit nightly --draft=false --prerelease --latest=false --notes "$notes"
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
               --raw-field sha="$GITHUB_SHA" --field force=true
           else
