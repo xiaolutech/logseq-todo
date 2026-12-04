@@ -314,23 +314,6 @@ task text belongs to the task tools.
 the block states no `id::`: the edit changed the block's own text, and a block whose own text changed
 is a different block, so its ephemeral id is a new one. A caller that edits twice uses the reference
 the first answer carried.
-||||||| parent of 39c5cfd (fix(mcp): add get_bullet, protect multiline notes, and reject marker-only appends)
-`block_id` is the `id:` a bullet states — the id `append_progress`, `get_task_context`, or
-`create_task` returned, or any other durable id. The `id:` prefix is optional. `version` is the
-content token returned alongside the bullet by `get_task_context`, `append_progress`, or a
-previous `edit_bullet`. The id is resolved against a forced scan (`Freshness::CheckNow`), so a
-stale id cannot address whatever moved into its place: a missing id answers `not_found`, an id
-stated on several pages answers `ambiguous`, and a bullet that the graph indexes as a task answers
-`wrong_target` because task text belongs to the task tools.
-=======
-`block_id` is the `id:` a bullet states — the id `append_progress`, `get_task_context`,
-`get_bullet`, or `create_task` returned, or any other durable id. The `id:` prefix is optional.
-`version` is the content token returned alongside the bullet by `get_bullet`, `get_task_context`,
-`append_progress`, or a previous `edit_bullet`. The id is resolved against a forced scan (`Freshness::CheckNow`), so a
-stale id cannot address whatever moved into its place: a missing id answers `not_found`, an id
-stated on several pages answers `ambiguous`, and a bullet that the graph indexes as a task answers
-`wrong_target` because task text belongs to the task tools.
->>>>>>> 39c5cfd (fix(mcp): add get_bullet, protect multiline notes, and reject marker-only appends)
 
 `edit_bullet` replaces the block's editable text only, through `PageCommit` and
 `PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line,
@@ -344,18 +327,6 @@ can only be deleted.
 caller's selector: replacing the page's bytes re-mints every ephemeral id on it, so the selector
 that addressed the block before the write no longer names it. That is why a successful edit is not
 reported as a conflict.
-||||||| parent of 39c5cfd (fix(mcp): add get_bullet, protect multiline notes, and reject marker-only appends)
-`PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line and
-its children are untouched. The new text must parse as one plain-text block that still is not indexed
-as a task once `id::` is preserved below it; a task marker or a property line in it answers
-`invalid_arguments`.
-=======
-`PageOperation::EditText` — the same call `edit_title` makes for a task. The block's `id::` line and
-its children are untouched. The new text must parse as one plain-text block that still is not indexed
-as a task once `id::` is preserved below it; a task marker or a property line in it answers
-`invalid_arguments`. A note whose current text spans more than one line answers `multiline`: a
-one-line replacement would silently drop the other lines, so such a note can only be deleted.
->>>>>>> 39c5cfd (fix(mcp): add get_bullet, protect multiline notes, and reject marker-only appends)
 
 `delete_bullet` commits `PageOperation::UnwrapBlock`: the block goes and its children move up into
 its place, the same shape as Logseq's own delete. Neither tool moves a block, edits a task, or
