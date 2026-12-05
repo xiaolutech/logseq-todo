@@ -12,7 +12,7 @@ use super::shortcuts::{Shortcut, ShortcutLegend};
 use crate::BRAND_ICON;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 #[derive(Clone)]
 pub(in crate::ui) enum SidebarEvent {
@@ -41,7 +41,7 @@ impl Sidebar {
     /// The rail's surface without content, for chrome that must line up with it.
     pub(in crate::ui) fn frame(p: Palette) -> Div {
         div()
-            .w(px(240.))
+            .w(Tokens::SIDEBAR_WIDTH)
             .flex_shrink_0()
             .bg(rgb(p.rail))
             .border_r_1()
@@ -55,13 +55,13 @@ impl Sidebar {
             .items_center()
             .min_h(px(32.))
             .gap_2()
-            .px(px(10.))
+            .px(Tokens::SPACE_10)
             .child(img(BRAND_ICON).size(px(16.)).flex_shrink_0())
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(11.))
+                    .text_size(Tokens::TEXT_SMALL)
                     .text_color(rgb(p.muted))
                     .child(self.locale.text("app-name")),
             )
@@ -92,9 +92,9 @@ impl Sidebar {
                     div()
                         .mt_4()
                         .pt_1()
-                        .mb(px(6.))
-                        .px(px(10.))
-                        .text_size(px(11.))
+                        .mb(Tokens::SPACE_6)
+                        .px(Tokens::SPACE_10)
+                        .text_size(Tokens::TEXT_SMALL)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(p.faint))
                         .child(self.locale.text("by-status")),
@@ -127,7 +127,7 @@ impl RenderOnce for Sidebar {
             .flex()
             .flex_col()
             .text_color(rgb(p.rail_ink))
-            .px(px(10.))
+            .px(Tokens::SPACE_10)
             .pt_12()
             .pb_3()
             .when(self.compact_header, |el| el.pt_2())

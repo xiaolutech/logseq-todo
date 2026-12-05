@@ -13,8 +13,8 @@ use logseq_todo::{
 
 use super::super::day::to_civil;
 use super::super::{Group, TodoApp};
-use super::{Entry, MACOS_TITLEBAR, TITLEBAR_HEIGHT};
-use crate::ui::theme::Palette;
+use super::{Entry, MACOS_TITLEBAR};
+use crate::ui::theme::{Palette, Tokens};
 use crate::ui::widgets::button;
 
 impl TodoApp {
@@ -183,7 +183,7 @@ impl TodoApp {
                 .into_any_element(),
             Entry::Activity { known, gap } => div()
                 .when(gap, |el| el.pt(px(22.)))
-                .pb(px(6.))
+                .pb(Tokens::SPACE_6)
                 .border_b_1()
                 .border_color(rgb(p.line))
                 .text_xs()
@@ -249,9 +249,9 @@ impl TodoApp {
             .id("titlebar-drag-region")
             .absolute()
             .top_0()
-            .left(px(80.))
+            .left(Tokens::ROW_PRIORITY_GUTTER)
             .right_0()
-            .h(TITLEBAR_HEIGHT)
+            .h(Tokens::TITLEBAR_HEIGHT)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|app, _, _, _| app.titlebar_pressed = true),
@@ -312,13 +312,15 @@ impl TodoApp {
                         el.border_1()
                             .border_b_0()
                             .border_color(rgb(p.line))
-                            .rounded_t(px(12.))
+                            .rounded_t(Tokens::RADIUS_XL)
                     })
                     .when(slot.row, |el| {
                         el.border_l_1().border_r_1().border_color(rgb(p.line))
                     })
                     .when(slot.last, |el| {
-                        el.border_b_1().border_color(rgb(p.line)).rounded_b(px(12.))
+                        el.border_b_1()
+                            .border_color(rgb(p.line))
+                            .rounded_b(Tokens::RADIUS_XL)
                     })
                     .when(slot.header || slot.row, |el| el.overflow_hidden());
                 div()
@@ -328,9 +330,9 @@ impl TodoApp {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(748.))
+                            .max_w(Tokens::LIST_COLUMN_WIDTH)
                             .px_6()
-                            .when(gap, |el| el.pt(px(10.)))
+                            .when(gap, |el| el.pt(Tokens::SPACE_10))
                             .child(card.child(row)),
                     )
                     .into_any_element()
@@ -353,7 +355,7 @@ impl TodoApp {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(748.))
+                            .max_w(Tokens::LIST_COLUMN_WIDTH)
                             .px_6()
                             .pb_3()
                             .border_b_1()
@@ -415,7 +417,7 @@ impl Render for TodoApp {
                 el.child(
                     div()
                         .relative()
-                        .h(TITLEBAR_HEIGHT)
+                        .h(Tokens::TITLEBAR_HEIGHT)
                         .flex_shrink_0()
                         .child(Self::sidebar_frame(p).h_full())
                         .when(!window.is_fullscreen(), |el| {

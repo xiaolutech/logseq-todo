@@ -3,7 +3,7 @@ use logseq_todo::tasks::View;
 
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::{Palette, Tokens, mixed_color};
 use crate::ui::widgets::glyph;
 
 /// One navigable view and its task count; views without a count show none.
@@ -41,10 +41,10 @@ impl RenderOnce for NavItem {
             .h(px(28.))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(10.))
-            .text_size(px(13.))
-            .rounded(px(6.))
+            .gap(Tokens::SPACE_8)
+            .px(Tokens::SPACE_10)
+            .text_size(Tokens::TEXT_BODY_MEDIUM)
+            .rounded(Tokens::RADIUS_MD)
             .when(selected, |el| {
                 el.bg(rgb(p.selected))
                     .text_color(rgb(p.blue_ink))
@@ -78,7 +78,9 @@ impl RenderOnce for NavItem {
             .child(
                 div()
                     .flex_1()
-                    .when(matches!(view, View::Status(_)), |el| el.text_size(px(12.)))
+                    .when(matches!(view, View::Status(_)), |el| {
+                        el.text_size(Tokens::TEXT_BODY)
+                    })
                     .child(self.locale.view(view)),
             )
             .when_some(count, |el, count| {
@@ -86,7 +88,7 @@ impl RenderOnce for NavItem {
                     div()
                         .min_w(px(16.))
                         .text_right()
-                        .text_size(px(12.))
+                        .text_size(Tokens::TEXT_BODY)
                         .text_color(rgb(if selected {
                             p.blue_ink
                         } else if view == View::Overdue {
