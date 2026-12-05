@@ -129,31 +129,43 @@ impl TodoApp {
             Group::Month(date) => (self.locale.month(date), "icons/archive.svg"),
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),
         };
-        // B2 group band: a 30px tinted strip with 12px gutters and a hairline underneath.
-        // 20% rail over canvas resolves to #fcfcfd in the light theme. The caller adds the
-        // 10px gap outside the card, so the tint never spills between sections.
-        div().child(
-            div()
-                .min_h(px(30.))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .px(px(12.))
-                .bg(mix(p.canvas, p.rail, 0.2))
-                .border_b_1()
-                .border_color(rgb(p.line))
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(p.ink))
-                .child(glyph(icon, 12., p.faint))
-                .child(label)
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(rgb(p.faint))
-                        .child(count.to_string()),
-                ),
-        )
+        div().child(self.section_band(label, icon, count, p))
+    }
+
+    /// The completed section is a section like the others; it only differs in label and icon.
+    pub(super) fn completed_header(&self, count: usize, p: Palette) -> Div {
+        div().child(self.section_band(
+            self.locale.text("completed-group"),
+            "icons/check.svg",
+            count,
+            p,
+        ))
+    }
+
+    /// One section band: a 30px tinted strip with 12px gutters and a hairline underneath.
+    /// 20% rail over canvas resolves to #fcfcfd in the light theme. The caller adds the 10px gap
+    /// outside the card, so the tint never spills between sections.
+    fn section_band(&self, label: String, icon: &'static str, count: usize, p: Palette) -> Div {
+        div()
+            .min_h(px(30.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .px(px(12.))
+            .bg(mix(p.canvas, p.rail, 0.2))
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(p.ink))
+            .child(glyph(icon, 12., p.faint))
+            .child(label)
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(rgb(p.faint))
+                    .child(count.to_string()),
+            )
     }
 }

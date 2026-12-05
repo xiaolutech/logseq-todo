@@ -258,7 +258,6 @@ impl TodoApp {
                         app.motion = None;
                         app.undo = None;
                         app.completed.clear();
-                        app.show_completed = false;
                         app.activity = activity.unwrap_or_else(|error| {
                             app.error = Some(app.locale.error("error-load-activity", error));
                             Activity::default()

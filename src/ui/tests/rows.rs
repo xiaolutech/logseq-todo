@@ -481,7 +481,6 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
                 ["client", "other"]
             );
             app.set_tag(tags.into_iter().next(), cx);
-            app.toggle_completed(cx);
         });
     });
     draw(&mut window);
@@ -559,7 +558,7 @@ fn search_stays_keyboard_accessible_when_task_rows_scroll(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
-fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
+fn completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{ListOffset, point, px, size};
 
     let source = (0..200)
@@ -583,14 +582,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
         app.store = Some(store);
         app.root = Some(root);
         app.tasks = tasks;
-        app.show_completed = false;
         app
-    });
-    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone().into_any_element()
-    });
-    window.update(|_, cx| {
-        view.update(cx, |app, cx| app.toggle_completed(cx));
     });
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
         view.clone().into_any_element()

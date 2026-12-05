@@ -15,7 +15,7 @@ use super::super::day::to_civil;
 use super::super::{Group, TodoApp};
 use super::{Entry, MACOS_TITLEBAR, TITLEBAR_HEIGHT};
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{button, glyph};
+use crate::ui::widgets::button;
 
 impl TodoApp {
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -93,21 +93,20 @@ impl TodoApp {
         let completed = self.completed_indices().collect::<Vec<_>>();
         let completed_count = completed.len();
         if !completed.is_empty() {
-            entries.push(Entry::Completed(completed.len()));
-            if self.show_completed {
-                total += completed_count;
-                let completed_hierarchy = task_hierarchy(&self.tasks, &completed);
-                let groups =
-                    nest_task_groups(&self.tasks, vec![((), completed)], &completed_hierarchy);
-                hierarchy.extend(completed_hierarchy);
-                entries.extend(
-                    groups
-                        .into_iter()
-                        .flat_map(|(_, tasks)| tasks)
-                        .filter(|index| self.subtask_visible(*index, &hierarchy))
-                        .map(|index| Entry::Task { index }),
-                );
-            }
+            // Completed work is a section like any other, not a disclosure at the end of the
+            // list: it keeps its own card header and always shows its rows.
+            entries.push(Entry::Completed(completed_count));
+            total += completed_count;
+            let completed_hierarchy = task_hierarchy(&self.tasks, &completed);
+            let groups = nest_task_groups(&self.tasks, vec![((), completed)], &completed_hierarchy);
+            hierarchy.extend(completed_hierarchy);
+            entries.extend(
+                groups
+                    .into_iter()
+                    .flat_map(|(_, tasks)| tasks)
+                    .filter(|index| self.subtask_visible(*index, &hierarchy))
+                    .map(|index| Entry::Task { index }),
+            );
         }
         let len = entries.len() + 1;
         let old_len = self.entries.len() + 1;
@@ -181,31 +180,8 @@ impl TodoApp {
                 .into_any_element(),
             Entry::Task { index } => self.task_row(index, hierarchy, p, cx),
             Entry::Completed(count) => div()
-                .id("completed")
-                .mt_6()
-                .py_2()
-                .px_3()
-                .rounded(px(6.))
-                .text_color(rgb(p.faint))
-                .text_xs()
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(glyph(
-                    if self.show_completed {
-                        "icons/chevron-down.svg"
-                    } else {
-                        "icons/chevron-right.svg"
-                    },
-                    14.,
-                    p.muted,
-                ))
-                .child(lang.count("completed-count", count))
-                .hover(move |el| el.bg(rgb(p.hover)))
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.toggle_completed(cx);
-                }))
+                .pt(px(10.))
+                .child(self.completed_header(count, p))
                 .into_any_element(),
             Entry::Activity { known, gap } => div()
                 .when(gap, |el| el.pt(px(22.)))
@@ -480,7 +456,7 @@ fn card_slots(entries: &[Entry]) -> Vec<CardSlot> {
     let mut slots = vec![CardSlot::default(); entries.len()];
     let mut i = 0;
     while i < entries.len() {
-        if matches!(entries[i], Entry::Section { .. }) {
+        if matches!(entries[i], Entry::Section { .. } | Entry::Completed(_)) {
             slots[i].header = true;
             let mut j = i + 1;
             while j < entries.len() && matches!(entries[j], Entry::Task { .. }) {
