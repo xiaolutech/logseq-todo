@@ -50,7 +50,6 @@ fn sidebar_reports_navigation_graph_choice_and_shortcut_disclosure(cx: &mut gpui
     let (events, on_event) = recorder();
     let window = draw(cx, move |_, _| {
         Sidebar {
-            compact_header: false,
             locale: Locale::resolve(None),
             palette: Palette::new(false),
             selected: View::Today,
@@ -106,7 +105,6 @@ fn sidebar_brand_leaves_the_version_to_settings(cx: &mut gpui::TestAppContext) {
     let (_, on_event) = recorder();
     let window = draw(cx, move |_, _| {
         Sidebar {
-            compact_header: false,
             locale: Locale::resolve(None),
             palette: Palette::new(false),
             selected: View::Today,

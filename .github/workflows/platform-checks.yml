@@ -26,6 +26,8 @@ on:
       - 'tests/windows*'
   pull_request:
     paths: *platform_paths
+  # A layout fix can sit in files the path list does not watch; run both platforms on demand.
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -11,7 +11,6 @@ use super::super::components::task::{
 };
 use super::super::events::EventHandler;
 use super::super::{Editor, TodoApp};
-use super::MACOS_TITLEBAR;
 use super::page_label;
 use crate::locale::Locale;
 use crate::ui::components::calendar::{Calendar, CalendarEntry, CalendarEvent};
@@ -145,7 +144,6 @@ impl TodoApp {
             locale: self.locale,
             palette: p,
             selected: self.view,
-            compact_header: MACOS_TITLEBAR,
             graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
             views: View::PLANNING
                 .into_iter()
@@ -229,7 +227,7 @@ impl TodoApp {
             .flex()
             .flex_col()
             .px_6()
-            .pt(if MACOS_TITLEBAR { px(20.) } else { px(44.) })
+            .pt(px(20.))
             .pb_6()
             .child(Calendar {
                 locale: self.locale,
