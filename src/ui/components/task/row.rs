@@ -81,14 +81,17 @@ impl RenderOnce for TaskRow {
         let gutter = Tokens::ROW_PRIORITY_GUTTER;
         // A row without dates, progress or an activity stamp keeps one line: the metadata strip is
         // omitted instead of leaving an empty band under every task.
-        let has_meta = task.date(PlanningKind::Scheduled).is_some()
-            || task.date(PlanningKind::Deadline).is_some()
+        let scheduled = task.planned(PlanningKind::Scheduled);
+        let deadline = task.planned(PlanningKind::Deadline);
+        let has_meta = scheduled.is_some()
+            || deadline.is_some()
             || self.progress.is_some_and(|(_, total)| total > 0)
             || self.activity_time.is_some();
         let meta = TaskMeta {
+            row: self.index,
             progress: self.progress,
-            scheduled: task.date(PlanningKind::Scheduled),
-            deadline: task.date(PlanningKind::Deadline),
+            scheduled,
+            deadline,
             active: task.is_active(),
             activity_time: self.activity_time,
             today: self.today,

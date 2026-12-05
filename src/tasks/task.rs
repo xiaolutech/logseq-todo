@@ -174,6 +174,16 @@ pub enum DateKind {
     Written,
 }
 
+/// A planning date with the local start time the block wrote.
+///
+/// Logseq keeps the time of a planning stamp; the task list used to discard it. The time is
+/// optional because most stamps are date-only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Planned {
+    pub day: NaiveDate,
+    pub time: Option<(u8, u8)>,
+}
+
 impl DateKind {
     /// How strongly this kind claims a day when two of them fall on the same one.
     fn precedence(self) -> u8 {
@@ -296,9 +306,18 @@ impl Task {
         self.logbook_time
     }
 
+    /// A planning date with the local start time the block wrote, if any.
+    pub fn planned(&self, kind: PlanningKind) -> Option<Planned> {
+        let stamp = self.block.planning(kind)?;
+        let day = stamp.day();
+        Some(Planned {
+            day: NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)?,
+            time: stamp.time(),
+        })
+    }
+
     pub fn date(&self, kind: PlanningKind) -> Option<NaiveDate> {
-        let day = self.block.planning(kind)?.day();
-        NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)
+        self.planned(kind).map(|planned| planned.day)
     }
 
     /// The earliest day the task asks for attention: the day it is planned for — an explicit

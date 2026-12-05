@@ -28,6 +28,21 @@ fn fixture() -> (TempDir, TaskStore, PathBuf) {
 }
 
 #[test]
+fn a_planning_stamp_keeps_its_start_time() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        &file,
+        "- TODO Timed\n  DEADLINE: <2026-12-01 Tue 10:30-11:00>\n",
+    )
+    .unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let deadline = tasks[0].planned(PlanningKind::Deadline).unwrap();
+    assert_eq!(deadline.day, date(1));
+    assert_eq!(deadline.time, Some((10, 30)));
+    assert_eq!(tasks[0].date(PlanningKind::Deadline), Some(date(1)));
+}
+
+#[test]
 fn folding_a_multiline_task_keeps_its_title_editable() {
     let (_tmp, mut store, file) = fixture();
     fs::write(
