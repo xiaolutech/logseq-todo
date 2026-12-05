@@ -118,3 +118,79 @@ pub(in crate::ui) fn mixed_color(from: u32, to: u32, progress: f32) -> u32 {
     };
     channel(16) | channel(8) | channel(0)
 }
+
+/// Visual constants shared across UI files, so the same radius, text size or
+/// column width cannot drift between a task row and a calendar chip.
+///
+/// Values are intentional visual decisions, not layout accidents: changing one
+/// changes the whole app, which is the point. Geometry that only one component
+/// reads stays in that component (for example `Bullet::STEP`). Nothing here
+/// differs between themes, so there is no dark/light split.
+pub(in crate::ui) struct Tokens;
+
+impl Tokens {
+    // --- corner radius -------------------------------------------------------
+    /// Small interactive surfaces: shortcut key caps, date chips, menu items.
+    pub const RADIUS_SM: gpui::Pixels = gpui::px(4.);
+    /// General elements: task rows, section strips, update banners.
+    pub const RADIUS_MD: gpui::Pixels = gpui::px(6.);
+    /// Cards and popups: page group cards, day popups.
+    pub const RADIUS_LG: gpui::Pixels = gpui::px(8.);
+    /// Page group cards and the task details panel.
+    pub const RADIUS_XL: gpui::Pixels = gpui::px(12.);
+
+    // --- text scale ----------------------------------------------------------
+    /// Status pill marker and fine print.
+    pub const TEXT_TINY: gpui::Pixels = gpui::px(9.);
+    /// Sidebar version line and calendar chip dates.
+    pub const TEXT_XSMALL: gpui::Pixels = gpui::px(10.);
+    /// Task meta, navigation small labels, calendar chip titles.
+    pub const TEXT_SMALL: gpui::Pixels = gpui::px(11.);
+    /// Section header count (`12 / 4`), one-off detail chips.
+    pub const TEXT_SMALL_MEDIUM: gpui::Pixels = gpui::px(11.5);
+    /// Date fields, calendar day numbers, field labels.
+    pub const TEXT_BODY: gpui::Pixels = gpui::px(12.);
+    /// Section headers, heading subtitles, navigation items.
+    pub const TEXT_BODY_MEDIUM: gpui::Pixels = gpui::px(13.);
+    /// Nested note body under a task.
+    pub const TEXT_NOTE: gpui::Pixels = gpui::px(13.5);
+    /// Outline detail text, text field labels.
+    pub const TEXT_DETAIL_SMALL: gpui::Pixels = gpui::px(14.);
+    /// Task title.
+    pub const TEXT_TITLE: gpui::Pixels = gpui::px(15.);
+    /// Task details title.
+    pub const TEXT_ZOOM_TITLE: gpui::Pixels = gpui::px(24.);
+    /// View headings (`Today`, `Overdue` …).
+    pub const TEXT_VIEW_HEADING: gpui::Pixels = gpui::px(28.);
+    /// Calendar toolbar month label.
+    pub const TEXT_CALENDAR_TOOLBAR: gpui::Pixels = gpui::px(30.);
+
+    // --- spacing -------------------------------------------------------------
+    /// Tiny gaps: hover control columns, meta chip separators.
+    pub const SPACE_2: gpui::Pixels = gpui::px(2.);
+    /// Small gaps: list section gaps, chip padding.
+    pub const SPACE_4: gpui::Pixels = gpui::px(4.);
+    /// Standard gaps between related items.
+    pub const SPACE_6: gpui::Pixels = gpui::px(6.);
+    /// Tight gaps between sibling controls.
+    pub const SPACE_8: gpui::Pixels = gpui::px(8.);
+    /// Comfortable gaps between sections.
+    pub const SPACE_10: gpui::Pixels = gpui::px(10.);
+    /// Default padding on cards and columns.
+    pub const SPACE_12: gpui::Pixels = gpui::px(12.);
+    // --- layout --------------------------------------------------------------
+    /// Navigation rail width.
+    pub const SIDEBAR_WIDTH: gpui::Pixels = gpui::px(240.);
+    /// Task list content column width (mirrors the details column).
+    pub const LIST_COLUMN_WIDTH: gpui::Pixels = gpui::px(748.);
+    /// Task details content column width.
+    pub const DETAILS_COLUMN_WIDTH: gpui::Pixels = gpui::px(768.);
+    /// Top bar height on macOS.
+    pub const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
+    /// Width reserved for the priority slot at the head of a task row.
+    pub const ROW_PRIORITY_GUTTER: gpui::Pixels = gpui::px(80.);
+    /// Narrow viewport breakpoint: below it, tasks indent less.
+    pub const NARROW_VIEWPORT_WIDTH: gpui::Pixels = gpui::px(1040.);
+    /// Narrow column used by the calendar filter area and the opening-graph path hint.
+    pub const NARROW_COLUMN_WIDTH: gpui::Pixels = gpui::px(320.);
+}

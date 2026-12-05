@@ -9,7 +9,7 @@ use super::chip::TaskChips;
 use super::{CalendarEntry, CalendarEvent};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// Every task of one day; it asks to close on its close button or a press outside it.
 #[derive(IntoElement)]
@@ -34,7 +34,7 @@ impl RenderOnce for DayPopup {
             .on_mouse_down_out(self.events.listener(CalendarEvent::CloseDay(day)))
             .on_click(|_, _, cx| cx.stop_propagation())
             .w(px(265.))
-            .rounded(px(8.))
+            .rounded(Tokens::RADIUS_LG)
             .shadow_lg()
             .border_1()
             .border_color(rgb(p.line))

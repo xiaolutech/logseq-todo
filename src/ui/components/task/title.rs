@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use super::highlight::render_inline;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// Logseq block text with its inline Markdown rendered and its external links clickable.
 ///
@@ -49,7 +49,7 @@ impl RenderOnce for TaskTitle {
             .flex_1()
             .min_w_0()
             .line_clamp(2)
-            .text_size(px(15.))
+            .text_size(Tokens::TEXT_TITLE)
             .line_height(px(24.))
             .when(!self.active, |el| el.text_color(rgb(p.muted)))
             .when(self.done, |el| el.line_through())

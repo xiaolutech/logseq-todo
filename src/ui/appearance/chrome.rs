@@ -9,7 +9,7 @@ use gpui_component::{
 use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
-use crate::ui::theme::{Palette, mix};
+use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
 
 impl TodoApp {
@@ -177,14 +177,14 @@ impl TodoApp {
                 .bg(mix(p.canvas, p.rail, 0.2))
                 .border_b_1()
                 .border_color(rgb(p.line))
-                .text_size(px(13.))
+                .text_size(Tokens::TEXT_BODY_MEDIUM)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(p.ink))
                 .child(glyph(icon, 12., p.faint))
                 .child(label)
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(Tokens::TEXT_SMALL_MEDIUM)
                         .font_weight(FontWeight::NORMAL)
                         .text_color(rgb(p.faint))
                         .child(count.to_string()),

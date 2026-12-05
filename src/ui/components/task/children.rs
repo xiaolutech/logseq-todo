@@ -8,7 +8,7 @@ use super::open::OpenTask;
 use super::title::rich_text;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// The notes nested under a task, drawn as bullets of their own so they share the task row's
 /// indent, hover controls and hit boxes. Nested tasks have list rows of their own.
@@ -59,13 +59,13 @@ impl RenderOnce for ChildPreview {
             let group: SharedString = format!("bullet-{row}-{index}").into();
             let marker = div()
                 .size(px(5.))
-                .mt(px(8.))
+                .mt(Tokens::SPACE_8)
                 .rounded_full()
                 .bg(rgb(p.faint));
             let text = div()
                 .min_w_0()
                 .line_clamp(2)
-                .text_size(px(13.5))
+                .text_size(Tokens::TEXT_NOTE)
                 .line_height(px(21.))
                 .text_color(rgb(p.muted))
                 .child(rich_text(
@@ -105,7 +105,7 @@ impl RenderOnce for ChildPreview {
             div()
                 .ml(px(STEP))
                 .pl(px(74.))
-                .text_size(px(12.))
+                .text_size(Tokens::TEXT_BODY)
                 .line_height(px(18.))
                 .text_color(rgb(p.faint))
                 .child(locale.count("more-bullets", hidden))
@@ -114,7 +114,7 @@ impl RenderOnce for ChildPreview {
             .debug_selector(|| "task-children".into())
             .flex()
             .flex_col()
-            .when(has_rows || hidden > 0, |el| el.pt(px(6.)))
+            .when(has_rows || hidden > 0, |el| el.pt(Tokens::SPACE_6))
             .children(lines)
             .children(more)
     }

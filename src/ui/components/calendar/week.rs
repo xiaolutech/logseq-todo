@@ -7,7 +7,7 @@ use super::CalendarDays;
 use super::CalendarEntry;
 use super::chip::TaskChips;
 use crate::locale::Locale;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::{Palette, Tokens, mixed_color};
 
 /// Seven Monday-first columns of the anchor's week; days outside the calendar range stay empty.
 #[derive(IntoElement)]
@@ -85,7 +85,7 @@ impl RenderOnce for WeekDay {
                     .id(("calendar-week-heading", day_id))
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(Tokens::SPACE_4)
                     .justify_center()
                     .items_center()
                     .h(px(58.))
@@ -95,10 +95,13 @@ impl RenderOnce for WeekDay {
                     .bg(rgb(p.panel))
                     .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                     .child(
-                        div().text_size(px(11.)).text_color(rgb(p.muted)).child(
-                            self.locale
-                                .weekday_short(day.weekday().number_from_monday()),
-                        ),
+                        div()
+                            .text_size(Tokens::TEXT_SMALL)
+                            .text_color(rgb(p.muted))
+                            .child(
+                                self.locale
+                                    .weekday_short(day.weekday().number_from_monday()),
+                            ),
                     )
                     .child(
                         div()
@@ -106,8 +109,8 @@ impl RenderOnce for WeekDay {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(6.))
-                            .text_size(px(12.))
+                            .rounded(Tokens::RADIUS_MD)
+                            .text_size(Tokens::TEXT_BODY)
                             .font_weight(FontWeight::MEDIUM)
                             .when(today, |el| el.bg(rgb(p.blue)).text_color(rgb(p.button_ink)))
                             .child(day.day().to_string()),
@@ -120,7 +123,7 @@ impl RenderOnce for WeekDay {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p(px(6.))
+                    .p(Tokens::SPACE_6)
                     .children(self.entries.iter().map(|entry| self.chips.chip(entry))),
             )
     }

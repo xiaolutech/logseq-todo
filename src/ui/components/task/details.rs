@@ -21,7 +21,7 @@ use super::source::TaskSource;
 use crate::locale::Locale;
 use crate::ui::day::to_civil;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 #[derive(Clone)]
 pub(in crate::ui) enum TaskDetailsEvent {
@@ -76,7 +76,7 @@ impl RenderOnce for TaskDetails {
                 div().w_full().flex().justify_center().child(
                     div()
                         .w_full()
-                        .max_w(px(768.))
+                        .max_w(Tokens::DETAILS_COLUMN_WIDTH)
                         .px_6()
                         .pb_4()
                         .child(div().ml(px(32.)).mb_2().child(source))
@@ -107,36 +107,41 @@ impl RenderOnce for TaskDetails {
                 ),
             );
         // The only scrolling content: the outline, in the same centered 768px column.
-        let outline = div()
-            .id(gpui::SharedString::from(format!(
-                "task-zoom-{}",
-                self.task.id()
-            )))
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .items_start()
-            .justify_center()
-            .when(!self.task.fold().collapsed(), |el| {
-                el.child(
-                    div().w_full().max_w(px(768.)).px_6().pb_10().child(
-                        div().ml(px(32.)).mt_3().child(TaskOutline {
-                            locale: self.locale,
-                            rows: std::mem::take(&mut self.outline),
-                            busy: self.busy,
-                            palette: p,
-                            on_select: self.on_event.map(TaskDetailsEvent::Select),
-                            on_change: self
-                                .on_event
-                                .map(|(id, action)| TaskDetailsEvent::EditSubtask(id, action)),
-                            on_fold: self.on_event.map(|(block, collapsed)| {
-                                TaskDetailsEvent::FoldBlock(block, collapsed)
-                            }),
-                        }),
-                    ),
-                )
-            });
+        let outline =
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "task-zoom-{}",
+                    self.task.id()
+                )))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .items_start()
+                .justify_center()
+                .when(!self.task.fold().collapsed(), |el| {
+                    el.child(
+                        div()
+                            .w_full()
+                            .max_w(Tokens::DETAILS_COLUMN_WIDTH)
+                            .px_6()
+                            .pb_10()
+                            .child(div().ml(px(32.)).mt_3().child(TaskOutline {
+                                locale: self.locale,
+                                rows: std::mem::take(&mut self.outline),
+                                busy: self.busy,
+                                palette: p,
+                                on_select: self.on_event.map(TaskDetailsEvent::Select),
+                                on_change:
+                                    self.on_event.map(|(id, action)| {
+                                        TaskDetailsEvent::EditSubtask(id, action)
+                                    }),
+                                on_fold: self.on_event.map(|(block, collapsed)| {
+                                    TaskDetailsEvent::FoldBlock(block, collapsed)
+                                }),
+                            })),
+                    )
+                });
         div()
             .id("task-details")
             .debug_selector(|| "task-zoom".into())
@@ -193,7 +198,7 @@ impl TaskDetails {
             })
             .flex()
             .items_start()
-            .gap(px(12.))
+            .gap(Tokens::SPACE_12)
             .child(StatusCircle {
                 status: self.task.status,
                 priority: self.task.priority(),
@@ -210,7 +215,7 @@ impl TaskDetails {
                         .aria_label(lang.text("task-text"))
                         .px_0()
                         .py_0()
-                        .text_size(px(24.))
+                        .text_size(Tokens::TEXT_ZOOM_TITLE)
                         .line_height(px(32.))
                         .font_weight(FontWeight::BOLD),
                 ),
@@ -233,11 +238,11 @@ impl TaskDetails {
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgb(p.panel))
-                .text_size(px(13.))
+                .text_size(Tokens::TEXT_BODY_MEDIUM)
         };
         let field = |label: String| {
             div()
-                .text_size(px(12.))
+                .text_size(Tokens::TEXT_BODY)
                 .text_color(rgb(p.muted))
                 .child(label)
         };

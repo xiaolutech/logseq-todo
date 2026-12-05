@@ -1,8 +1,8 @@
-use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, rgb};
 
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// A quiet source breadcrumb that opens the original block in Logseq.
 #[derive(IntoElement)]
@@ -33,7 +33,7 @@ impl RenderOnce for TaskSource {
             .min_w_0()
             .items_center()
             .gap_2()
-            .text_size(px(12.))
+            .text_size(Tokens::TEXT_BODY)
             .text_color(rgb(p.muted))
             .child(self.view)
             .child(div().text_color(rgb(p.faint)).child("›"))

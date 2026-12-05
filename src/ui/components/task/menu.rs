@@ -12,7 +12,7 @@ use super::TaskAction;
 use super::priority::priority_flag;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::{Palette, mix};
+use crate::ui::theme::{Palette, Tokens, mix};
 
 const PRIORITY_PICKER_CONTEXT: &str = "PriorityPicker";
 
@@ -193,8 +193,8 @@ pub(super) fn priority_menu(
                         .flex()
                         .items_center()
                         .gap(px(3.))
-                        .px(px(6.))
-                        .rounded(px(4.))
+                        .px(Tokens::SPACE_6)
+                        .rounded(Tokens::RADIUS_SM)
                         .when(is_selected, |el| el.bg(mix(palette.canvas, tone, 0.13)))
                         .when(!is_selected, |el| {
                             el.hover(|style| style.bg(rgb(palette.hover)))
@@ -209,8 +209,8 @@ pub(super) fn priority_menu(
                             None => div()
                                 .flex()
                                 .items_center()
-                                .gap(px(2.))
-                                .text_size(px(11.))
+                                .gap(Tokens::SPACE_2)
+                                .text_size(Tokens::TEXT_SMALL)
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(palette.faint))
                                 .child("–")

@@ -3,7 +3,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use logseq_todo::tasks::View;
 
 use super::super::TodoApp;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::{Palette, Tokens, mixed_color};
 use crate::ui::widgets::{button, glyph};
 
 impl TodoApp {
@@ -28,7 +28,7 @@ impl TodoApp {
                 div()
                     .flex()
                     .items_center()
-                    .text_size(px(28.))
+                    .text_size(Tokens::TEXT_VIEW_HEADING)
                     .font_weight(FontWeight::BOLD)
                     .child(lang.view(self.view)),
             )
@@ -36,7 +36,7 @@ impl TodoApp {
                 div()
                     .flex()
                     .items_center()
-                    .text_size(px(13.))
+                    .text_size(Tokens::TEXT_BODY_MEDIUM)
                     .text_color(rgb(p.muted))
                     .child(if self.view == View::Upcoming {
                         lang.text("upcoming-range")
@@ -122,8 +122,8 @@ impl TodoApp {
                     )
                     .child(
                         div()
-                            .mt(px(6.))
-                            .max_w(px(320.))
+                            .mt(Tokens::SPACE_6)
+                            .max_w(Tokens::NARROW_COLUMN_WIDTH)
                             .text_color(rgb(p.muted))
                             .child(lang.text("empty-today-hint")),
                     )
@@ -243,7 +243,7 @@ impl TodoApp {
             )
             .child(
                 div()
-                    .max_w(px(320.))
+                    .max_w(Tokens::NARROW_COLUMN_WIDTH)
                     .text_color(rgb(p.muted))
                     .child(lang.text("open-graph-hint")),
             )
