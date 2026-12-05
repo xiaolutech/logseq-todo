@@ -16,7 +16,7 @@ use super::fold::FoldToggle;
 use super::marker::StatusCircle;
 use super::menu::{priority_menu, status_menu};
 use super::outline::{OutlineRow, TaskOutline};
-use super::priority::priority_tag;
+use super::priority::{priority_flag, priority_ghost};
 use super::source::TaskSource;
 use crate::locale::Locale;
 use crate::ui::day::to_civil;
@@ -54,7 +54,7 @@ pub(in crate::ui) struct TaskDetails {
 }
 
 impl RenderOnce for TaskDetails {
-    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.palette;
         let source = TaskSource {
             view: self.view.clone(),
@@ -81,7 +81,7 @@ impl RenderOnce for TaskDetails {
                         .pb_4()
                         .child(div().ml(px(32.)).mb_2().child(source))
                         .child(self.text())
-                        .child(div().ml(px(32.)).child(self.fields()))
+                        .child(div().ml(px(32.)).child(self.fields(window, cx)))
                         .when_some(self.error.clone(), |el, error| {
                             el.child(
                                 div()
@@ -218,7 +218,7 @@ impl TaskDetails {
     }
 
     /// One wrapping row of field chips: a muted label and its value.
-    fn fields(&self) -> Div {
+    fn fields(&self, window: &mut Window, cx: &mut App) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let on_change = self.on_event.map(TaskDetailsEvent::Edit);
         let chip = || {
@@ -241,16 +241,21 @@ impl TaskDetails {
                 .text_color(rgb(p.muted))
                 .child(label)
         };
+        let priority_label = match self.task.priority() {
+            Some(priority) => format!("{} {}", lang.text("priority"), priority.as_str()),
+            None => format!("{}: {}", lang.text("priority"), lang.text("no-priority")),
+        };
         let priority = match self.task.priority() {
             Some(priority) => Button::new("detail-priority")
                 .small()
                 .ghost()
-                .child(priority_tag(Some(priority), p)),
+                .child(priority_flag(priority, p)),
             None => Button::new("detail-priority")
                 .small()
                 .ghost()
-                .label(lang.text("no-priority")),
+                .child(priority_ghost(p)),
         }
+        .accessibility_label(priority_label)
         .disabled(self.busy);
         div()
             .mt_3()
@@ -276,8 +281,11 @@ impl TaskDetails {
                     .child(priority_menu(
                         self.task.priority(),
                         priority,
+                        usize::MAX,
                         lang,
                         &on_change,
+                        window,
+                        cx,
                     )),
             )
             .child(

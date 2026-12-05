@@ -28,6 +28,11 @@ impl AssetSource for Icons {
                 include_bytes!("../packaging/icon.svg").as_slice(),
             )));
         }
+        if path == "icons/flag-ghost.svg" {
+            return Ok(Some(Cow::Borrowed(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 3" d="M5 22V3m0 1c5-5 9 5 15 0v12c-6 5-10-5-15 0"/></svg>"#.as_slice(),
+            )));
+        }
         let icon = match path {
             "icons/arrow-left.svg" => "M20 12H4m7-7-7 7 7 7",
             "icons/arrow-right.svg" => "M4 12h16m-7-7 7 7-7 7",
@@ -194,6 +199,7 @@ fn main() {
         .run(move |cx: &mut App| {
             let locale = locale::Locale::resolve(config.language.as_deref());
             gpui_component::init(cx);
+            ui::init(cx);
             gpui_component::set_locale(locale.code());
             let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
             cx.on_window_closed(|cx, _| {
