@@ -4,11 +4,7 @@ use gpui::{
     AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Render, WeakEntity, Window,
     deferred, div, list, prelude::*, px, rgb,
 };
-use gpui_component::{
-    Icon, InteractiveElementExt as _, Sizable,
-    button::{Button, ButtonVariants},
-    calendar::Date,
-};
+use gpui_component::{InteractiveElementExt as _, calendar::Date};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{
     presentation::{TaskHierarchy, nest_task_groups, task_hierarchy},
@@ -19,7 +15,7 @@ use super::super::day::to_civil;
 use super::super::{Group, TodoApp};
 use super::{Entry, MACOS_TITLEBAR, TITLEBAR_HEIGHT};
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{button, glyph};
+use crate::ui::widgets::button;
 
 impl TodoApp {
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -97,21 +93,20 @@ impl TodoApp {
         let completed = self.completed_indices().collect::<Vec<_>>();
         let completed_count = completed.len();
         if !completed.is_empty() {
-            entries.push(Entry::Completed(completed.len()));
-            if self.show_completed {
-                total += completed_count;
-                let completed_hierarchy = task_hierarchy(&self.tasks, &completed);
-                let groups =
-                    nest_task_groups(&self.tasks, vec![((), completed)], &completed_hierarchy);
-                hierarchy.extend(completed_hierarchy);
-                entries.extend(
-                    groups
-                        .into_iter()
-                        .flat_map(|(_, tasks)| tasks)
-                        .filter(|index| self.subtask_visible(*index, &hierarchy))
-                        .map(|index| Entry::Task { index }),
-                );
-            }
+            // Completed work is a section like any other, not a disclosure at the end of the
+            // list: it keeps its own card header and always shows its rows.
+            entries.push(Entry::Completed(completed_count));
+            total += completed_count;
+            let completed_hierarchy = task_hierarchy(&self.tasks, &completed);
+            let groups = nest_task_groups(&self.tasks, vec![((), completed)], &completed_hierarchy);
+            hierarchy.extend(completed_hierarchy);
+            entries.extend(
+                groups
+                    .into_iter()
+                    .flat_map(|(_, tasks)| tasks)
+                    .filter(|index| self.subtask_visible(*index, &hierarchy))
+                    .map(|index| Entry::Task { index }),
+            );
         }
         let len = entries.len() + 1;
         let old_len = self.entries.len() + 1;
@@ -178,38 +173,13 @@ impl TodoApp {
                 section,
                 first,
                 count,
-                gap,
+                ..
             } => div()
-                .when(gap, |el| el.pt(px(10.)))
                 .child(self.section_header(section, &self.tasks[first], count, p))
                 .into_any_element(),
             Entry::Task { index } => self.task_row(index, hierarchy, p, cx),
             Entry::Completed(count) => div()
-                .id("completed")
-                .mt_6()
-                .py_2()
-                .px_3()
-                .rounded(px(6.))
-                .text_color(rgb(p.faint))
-                .text_xs()
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(glyph(
-                    if self.show_completed {
-                        "icons/chevron-down.svg"
-                    } else {
-                        "icons/chevron-right.svg"
-                    },
-                    14.,
-                    p.muted,
-                ))
-                .child(lang.count("completed-count", count))
-                .hover(move |el| el.bg(rgb(p.hover)))
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.toggle_completed(cx);
-                }))
+                .child(self.completed_header(count, p))
                 .into_any_element(),
             Entry::Activity { known, gap } => div()
                 .when(gap, |el| el.pt(px(22.)))
@@ -274,26 +244,6 @@ impl TodoApp {
         )
     }
 
-    fn theme_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let lang = self.locale;
-        div().absolute().top_3().right_8().child(
-            Button::new("toolbar-theme")
-                .small()
-                .ghost()
-                .icon(Icon::empty().path(if self.dark {
-                    "icons/sun.svg"
-                } else {
-                    "icons/moon.svg"
-                }))
-                .tooltip(lang.text(if self.dark {
-                    "theme-light"
-                } else {
-                    "theme-dark"
-                }))
-                .on_click(cx.listener(|app, _, window, cx| app.toggle_theme(window, cx))),
-        )
-    }
-
     fn titlebar_drag_region(cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("titlebar-drag-region")
@@ -351,7 +301,12 @@ impl TodoApp {
                 let gap = i
                     .checked_sub(1)
                     .and_then(|index| entries.get(index))
-                    .is_some_and(|entry| matches!(entry, Entry::Section { gap: true, .. }));
+                    .is_some_and(|entry| {
+                        matches!(
+                            entry,
+                            Entry::Section { gap: true, .. } | Entry::Completed(_)
+                        )
+                    });
                 let card = div()
                     .when(slot.header, |el| {
                         el.border_1()
@@ -483,8 +438,7 @@ impl Render for TodoApp {
                             .child(content)
                             .when_some(self.undo_toast(p, cx), |el, toast| {
                                 el.child(deferred(toast).with_priority(2))
-                            })
-                            .when(self.editor.is_none(), |el| el.child(self.theme_toolbar(cx))),
+                            }),
                     ),
             )
     }
@@ -505,7 +459,7 @@ fn card_slots(entries: &[Entry]) -> Vec<CardSlot> {
     let mut slots = vec![CardSlot::default(); entries.len()];
     let mut i = 0;
     while i < entries.len() {
-        if matches!(entries[i], Entry::Section { .. }) {
+        if matches!(entries[i], Entry::Section { .. } | Entry::Completed(_)) {
             slots[i].header = true;
             let mut j = i + 1;
             while j < entries.len() && matches!(entries[j], Entry::Task { .. }) {
@@ -519,4 +473,39 @@ fn card_slots(entries: &[Entry]) -> Vec<CardSlot> {
         }
     }
     slots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A completed section is a section: it opens a card, its rows sit inside it, and the card
+    /// closes on the last row — the same shape as any other group.
+    #[test]
+    fn a_completed_section_wraps_its_rows_in_one_card() {
+        let entries = vec![
+            Entry::Section {
+                section: Group::Working,
+                first: 0,
+                count: 1,
+                gap: false,
+            },
+            Entry::Task { index: 0 },
+            Entry::Completed(2),
+            Entry::Task { index: 1 },
+            Entry::Task { index: 2 },
+        ];
+        let slots = card_slots(&entries);
+        assert!(slots[0].header && !slots[0].row && !slots[0].last);
+        assert!(
+            !slots[1].header && slots[1].row && slots[1].last,
+            "a one-row section closes on that row"
+        );
+        assert!(slots[2].header, "completed opens its own card");
+        assert!(slots[3].row && !slots[3].last);
+        assert!(
+            slots[4].row && slots[4].last,
+            "the completed card closes on its last row"
+        );
+    }
 }

@@ -4,7 +4,6 @@ use gpui_component::Disableable;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
 };
 use logseq_todo::tasks::Task;
 
@@ -15,52 +14,18 @@ use crate::ui::widgets::glyph;
 impl TodoApp {
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.locale;
-        let has_graph = self.graph_open();
-        let can_check = self.updates.status.can_check();
-        let open_app = cx.weak_entity();
-        let check_app = cx.weak_entity();
-        let refresh_app = cx.weak_entity();
+        // One click, one destination: the gear opens the settings window. Update checks and the
+        // graph rescan live there now, so the gear no longer has to be a menu.
         Button::new("settings")
+            .debug_selector(|| "settings".into())
             .small()
             .ghost()
+            .h(px(28.))
+            .w(px(28.))
             .icon(gpui_component::Icon::empty().path("icons/settings.svg"))
             .accessibility_label(lang.text("settings"))
             .tooltip(lang.text("settings"))
-            .dropdown_menu(move |menu, _window, _cx| {
-                let open_app = open_app.clone();
-                let check_app = check_app.clone();
-                let refresh_app = refresh_app.clone();
-                let menu = menu
-                    .item(PopupMenuItem::new(lang.text("settings-open")).on_click(
-                        move |_, window, cx| {
-                            open_app
-                                .update(cx, |app, cx| app.open_settings(window, cx))
-                                .ok();
-                        },
-                    ))
-                    .separator()
-                    .item(
-                        PopupMenuItem::new(lang.text("check-for-updates"))
-                            .disabled(!can_check)
-                            .on_click(move |_, _, cx| {
-                                check_app
-                                    .update(cx, |app, cx| app.check_for_updates(true, cx))
-                                    .ok();
-                            }),
-                    );
-                if has_graph {
-                    menu.separator()
-                        .item(
-                            PopupMenuItem::new(lang.text("refresh")).on_click(move |_, _, cx| {
-                                refresh_app
-                                    .update(cx, |app, cx| app.update_graph(None, cx))
-                                    .ok();
-                            }),
-                        )
-                } else {
-                    menu
-                }
-            })
+            .on_click(cx.listener(|app, _, window, cx| app.open_settings(window, cx)))
     }
 
     pub(super) fn update_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
@@ -164,31 +129,43 @@ impl TodoApp {
             Group::Month(date) => (self.locale.month(date), "icons/archive.svg"),
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),
         };
-        // B2 group band: a 30px tinted strip with 12px gutters and a hairline underneath.
-        // 20% rail over canvas resolves to #fcfcfd in the light theme. The caller adds the
-        // 10px gap outside the card, so the tint never spills between sections.
-        div().child(
-            div()
-                .min_h(px(30.))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .px(px(12.))
-                .bg(mix(p.canvas, p.rail, 0.2))
-                .border_b_1()
-                .border_color(rgb(p.line))
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(p.ink))
-                .child(glyph(icon, 12., p.faint))
-                .child(label)
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(rgb(p.faint))
-                        .child(count.to_string()),
-                ),
-        )
+        div().child(self.section_band(label, icon, count, p))
+    }
+
+    /// The completed section is a section like the others; it only differs in label and icon.
+    pub(super) fn completed_header(&self, count: usize, p: Palette) -> Div {
+        div().child(self.section_band(
+            self.locale.text("completed-group"),
+            "icons/check.svg",
+            count,
+            p,
+        ))
+    }
+
+    /// One section band: a 30px tinted strip with 12px gutters and a hairline underneath.
+    /// 20% rail over canvas resolves to #fcfcfd in the light theme. The caller adds the 10px gap
+    /// outside the card, so the tint never spills between sections.
+    fn section_band(&self, label: String, icon: &'static str, count: usize, p: Palette) -> Div {
+        div()
+            .min_h(px(30.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .px(px(12.))
+            .bg(mix(p.canvas, p.rail, 0.2))
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(p.ink))
+            .child(glyph(icon, 12., p.faint))
+            .child(label)
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(rgb(p.faint))
+                    .child(count.to_string()),
+            )
     }
 }

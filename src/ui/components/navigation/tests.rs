@@ -102,7 +102,7 @@ fn sidebar_reports_navigation_graph_choice_and_shortcut_disclosure(cx: &mut gpui
 }
 
 #[gpui::test]
-fn sidebar_brand_shows_the_crate_version(cx: &mut gpui::TestAppContext) {
+fn sidebar_brand_leaves_the_version_to_settings(cx: &mut gpui::TestAppContext) {
     let (_, on_event) = recorder();
     let window = draw(cx, move |_, _| {
         Sidebar {
@@ -120,8 +120,46 @@ fn sidebar_brand_shows_the_crate_version(cx: &mut gpui::TestAppContext) {
         }
         .into_any_element()
     });
-    let bounds = window.debug_bounds("app-version").expect("version label");
-    assert!(bounds.size.height > px(0.));
+    assert!(
+        window.debug_bounds("app-version").is_none(),
+        "the version belongs to the settings window, not the rail"
+    );
+}
+
+#[gpui::test]
+fn the_filter_row_controls_share_one_height(cx: &mut gpui::TestAppContext) {
+    let (_, on_tag) = recorder::<Option<Tag>>();
+    let input = Rc::new(RefCell::new(None));
+    let window = draw(cx, {
+        let input = input.clone();
+        move |window, cx| {
+            let input = input
+                .borrow_mut()
+                .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)))
+                .clone();
+            FilterBar {
+                input,
+                selected: None,
+                tags: Vec::new(),
+                compact: true,
+                dark: false,
+                locale: Locale::resolve(None),
+                palette: Palette::new(false),
+                on_tag: on_tag.clone(),
+                on_theme: EventHandler::new(|(), _, _| {}),
+            }
+            .into_any_element()
+        }
+    });
+    let search = window.debug_bounds("toolbar-search").expect("search");
+    let tag = window.debug_bounds("toolbar-tag").expect("tag filter");
+    let theme = window.debug_bounds("toolbar-theme").expect("theme toggle");
+    assert_eq!(search.size.height, tag.size.height, "search and tag align");
+    assert_eq!(
+        search.size.height, theme.size.height,
+        "search and theme align"
+    );
+    assert_eq!(tag.right(), theme.left() - px(8.), "one 8pt gap");
 }
 
 #[gpui::test]
@@ -144,9 +182,11 @@ fn filter_bar_clears_only_the_tag(cx: &mut gpui::TestAppContext) {
                 selected: Some(tag.clone()),
                 tags: vec![tag],
                 compact: true,
+                dark: false,
                 locale: Locale::resolve(None),
                 palette: Palette::new(false),
                 on_tag: on_tag.clone(),
+                on_theme: EventHandler::new(|(), _, _| {}),
             }
             .into_any_element()
         }

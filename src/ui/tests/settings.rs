@@ -41,6 +41,8 @@ fn the_settings_window_shows_every_persisted_choice(cx: &mut gpui::TestAppContex
         "settings-mcp-enabled",
         "settings-graph-actions",
         "settings-update-actions",
+        "settings-rescan-graph",
+        "settings-version",
     ] {
         assert!(
             window.debug_bounds(id).is_some(),
@@ -104,6 +106,21 @@ fn opening_settings_from_the_main_window_does_not_panic(cx: &mut gpui::TestAppCo
     cx.run_until_parked();
 
     assert_eq!(cx.windows().len(), 2, "the settings window is open");
+}
+
+#[gpui::test]
+fn the_settings_gear_opens_the_window_in_one_click(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let locale = Locale::resolve(None);
+    let (_app, mut window) = window_view(cx, |window, cx| {
+        TodoApp::with_config(locale, fixture_clock, Config::default(), None, window, cx)
+    });
+
+    let gear = window.debug_bounds("settings").expect("the gear");
+    window.simulate_click(gear.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+
+    assert_eq!(cx.windows().len(), 2, "the gear opens settings directly");
 }
 
 #[gpui::test]

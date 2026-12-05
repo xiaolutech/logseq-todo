@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::NaiveDate;
-use gpui::{Context, ListOffset, Window, px};
+use gpui::{Context, Window};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
     presentation::{
@@ -73,7 +73,6 @@ impl TodoApp {
         self.view = view;
         self.calendar_popup = None;
         self.motion = None;
-        self.show_completed = false;
         self.selected = None;
         self.list.reset(0);
         self.focus.focus(window, cx);
@@ -92,26 +91,6 @@ impl TodoApp {
             self.calendar_popup = None;
             cx.notify();
         }
-    }
-
-    pub(super) fn toggle_completed(&mut self, cx: &mut Context<Self>) {
-        let anchor = self
-            .entries
-            .iter()
-            .position(|entry| matches!(entry, appearance::Entry::Completed(_)))
-            .map(|index| index + 1);
-        self.show_completed = !self.show_completed;
-        self.list.reset(0);
-        if let Some(item_ix) = anchor {
-            self.external_anchor = Some((
-                ListOffset {
-                    item_ix,
-                    offset_in_item: px(0.),
-                },
-                None,
-            ));
-        }
-        cx.notify();
     }
 
     pub(super) fn groups(&self) -> Vec<(Group, Vec<usize>)> {

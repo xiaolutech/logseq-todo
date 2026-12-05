@@ -1,7 +1,7 @@
 use gpui::{App, Entity, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 use gpui_component::{
     Icon, Sizable,
-    button::Button,
+    button::{Button, ButtonVariants},
     input::{Input, InputState},
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -19,28 +19,55 @@ pub(in crate::ui) struct FilterBar {
     pub selected: Option<Tag>,
     pub tags: Vec<Tag>,
     pub compact: bool,
+    pub dark: bool,
     pub locale: Locale,
     pub palette: Palette,
     pub on_tag: EventHandler<Option<Tag>>,
+    pub on_theme: EventHandler<()>,
 }
 
 impl RenderOnce for FilterBar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
+        let dark = self.dark;
+        let theme_label = self
+            .locale
+            .text(if dark { "theme-light" } else { "theme-dark" });
+        let theme = Button::new("toolbar-theme")
+            .debug_selector(|| "toolbar-theme".into())
+            .small()
+            .ghost()
+            .h_6()
+            .w_6()
+            .icon(Icon::empty().path(if dark {
+                "icons/sun.svg"
+            } else {
+                "icons/moon.svg"
+            }))
+            .accessibility_label(theme_label.clone())
+            .tooltip(theme_label)
+            .on_click(self.on_theme.listener(()));
         div()
+            .w_full()
             .when(!self.compact, |el| {
                 el.mt_5().pb_5().border_b_1().border_color(rgb(p.line))
             })
             .flex()
             .items_center()
+            .justify_end()
             .gap_2()
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.input)
-                        .small()
-                        .prefix(glyph("icons/search.svg", 14., p.muted))
-                        .cleanable(true),
-                ),
+                div()
+                    .debug_selector(|| "toolbar-search".into())
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(320.))
+                    .child(
+                        Input::new(&self.input)
+                            .small()
+                            .prefix(glyph("icons/search.svg", 14., p.muted))
+                            .cleanable(true),
+                    ),
             )
             .child(TagFilter {
                 selected: self.selected,
@@ -48,6 +75,7 @@ impl RenderOnce for FilterBar {
                 locale: self.locale,
                 on_select: self.on_tag,
             })
+            .child(theme)
     }
 }
 
@@ -74,7 +102,9 @@ impl RenderOnce for TagFilter {
             .gap_2()
             .child(
                 Button::new("tag-filter")
+                    .debug_selector(|| "toolbar-tag".into())
                     .small()
+                    .h_6()
                     .outline()
                     .max_w(px(160.))
                     .child(div().truncate().child(label(self.selected.as_ref())))
@@ -99,6 +129,7 @@ impl RenderOnce for TagFilter {
                     div().debug_selector(|| "clear-tag-filter".into()).child(
                         Button::new("clear-tag-filter")
                             .small()
+                            .h_6()
                             .outline()
                             .icon(Icon::empty().path("icons/close.svg"))
                             .accessibility_label(label.clone())
