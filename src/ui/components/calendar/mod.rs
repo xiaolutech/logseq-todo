@@ -82,6 +82,8 @@ impl RenderOnce for Calendar {
             events: events.clone(),
         };
         div()
+            .id("calendar-body")
+            .debug_selector(|| "calendar-body".into())
             .flex_1()
             .min_h_0()
             .flex()

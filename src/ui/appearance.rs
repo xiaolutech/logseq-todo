@@ -6,7 +6,7 @@ mod list;
 use super::Group;
 
 pub(in crate::ui) const MACOS_TITLEBAR: bool = cfg!(target_os = "macos");
-const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
+pub(in crate::ui) const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
 
 fn page_label(task: &logseq_todo::tasks::Task, locale: crate::locale::Locale) -> String {
     task.journal_date()

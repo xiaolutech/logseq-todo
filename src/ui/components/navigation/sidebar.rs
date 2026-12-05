@@ -27,7 +27,6 @@ pub(in crate::ui) struct Sidebar {
     pub locale: Locale,
     pub palette: Palette,
     pub selected: View,
-    pub compact_header: bool,
     pub graph: Option<PathBuf>,
     pub views: Vec<NavEntry>,
     pub statuses: Vec<NavEntry>,
@@ -128,9 +127,8 @@ impl RenderOnce for Sidebar {
             .flex_col()
             .text_color(rgb(p.rail_ink))
             .px(px(10.))
-            .pt_12()
+            .pt_2()
             .pb_3()
-            .when(self.compact_header, |el| el.pt_2())
             .child(graph)
             .child(views)
             .child(shortcuts)
