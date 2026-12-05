@@ -10,7 +10,7 @@ use super::popup::DayPopup;
 use super::{CalendarDays, CalendarEntry, CalendarEvent};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::{Palette, Tokens, mixed_color};
 
 const CELL_HEADER: f32 = 38.;
 
@@ -36,7 +36,7 @@ impl RenderOnce for MonthGrid {
                 .flex_1()
                 .py_3()
                 .text_center()
-                .text_size(px(11.))
+                .text_size(Tokens::TEXT_SMALL)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(p.muted))
                 .child(self.locale.weekday_short(day))
@@ -151,8 +151,8 @@ impl RenderOnce for MonthDay {
                 .debug_selector(move || format!("calendar-day-{day}"))
                 .relative()
                 .size_full()
-                .px(px(6.))
-                .pt(px(6.))
+                .px(Tokens::SPACE_6)
+                .pt(Tokens::SPACE_6)
                 .bg(rgb(if in_month { p.canvas } else { p.panel }))
                 .when(today, |el| {
                     el.bg(rgb(mixed_color(p.canvas, p.blue_tint, 0.3)))
@@ -163,11 +163,11 @@ impl RenderOnce for MonthDay {
                     div()
                         .mb_1()
                         .size(px(24.))
-                        .rounded(px(6.))
+                        .rounded(Tokens::RADIUS_MD)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(12.))
+                        .text_size(Tokens::TEXT_BODY)
                         .font_weight(FontWeight::MEDIUM)
                         .when(today, |el| el.bg(rgb(p.blue)).text_color(rgb(p.button_ink)))
                         .when(!today && !in_month, |el| el.text_color(rgb(p.faint)))
@@ -197,16 +197,18 @@ impl RenderOnce for MonthDay {
                 .when(self.open, |el| {
                     el.child(
                         div().absolute().top_0().left_0().child(
-                            deferred(anchored().snap_to_window_with_margin(px(8.)).child(
-                                DayPopup {
-                                    day,
-                                    entries: self.entries,
-                                    chips: self.chips,
-                                    locale: self.locale,
-                                    palette: p,
-                                    events: self.events,
-                                },
-                            ))
+                            deferred(
+                                anchored()
+                                    .snap_to_window_with_margin(Tokens::SPACE_8)
+                                    .child(DayPopup {
+                                        day,
+                                        entries: self.entries,
+                                        chips: self.chips,
+                                        locale: self.locale,
+                                        palette: p,
+                                        events: self.events,
+                                    }),
+                            )
                             .with_priority(1),
                         ),
                     )

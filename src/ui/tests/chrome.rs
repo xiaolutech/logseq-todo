@@ -6,14 +6,15 @@
 //! native caption.
 
 use super::*;
-use crate::ui::appearance::{MACOS_TITLEBAR, TITLEBAR_HEIGHT};
+use crate::ui::appearance::MACOS_TITLEBAR;
+use crate::ui::theme::Tokens;
 
 /// The first row of the rail, measured from the top of the app's content area rather than the top
 /// of the window, so the platform's own chrome does not count.
 fn top_inset(bounds: gpui::Bounds<gpui::Pixels>) -> gpui::Pixels {
     bounds.top()
         - if MACOS_TITLEBAR {
-            TITLEBAR_HEIGHT
+            Tokens::TITLEBAR_HEIGHT
         } else {
             px(0.)
         }
@@ -25,7 +26,7 @@ fn the_rail_starts_where_the_page_does(cx: &mut gpui::TestAppContext) {
     let rail = window.debug_bounds("open-graph").expect("the graph row");
     assert_eq!(
         top_inset(rail),
-        px(8.),
+        Tokens::SPACE_8,
         "the rail's first row sits under the window's chrome, not a titlebar further down"
     );
 }

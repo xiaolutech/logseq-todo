@@ -6,7 +6,6 @@ mod list;
 use super::Group;
 
 pub(in crate::ui) const MACOS_TITLEBAR: bool = cfg!(target_os = "macos");
-pub(in crate::ui) const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
 
 fn page_label(task: &logseq_todo::tasks::Task, locale: crate::locale::Locale) -> String {
     task.journal_date()
@@ -14,8 +13,8 @@ fn page_label(task: &logseq_todo::tasks::Task, locale: crate::locale::Locale) ->
 }
 
 pub(super) fn apply_theme(dark: bool, window: &mut gpui::Window, cx: &mut gpui::App) {
-    use crate::ui::theme::{Palette, mixed_color};
-    use gpui::{px, rgb};
+    use crate::ui::theme::{Palette, Tokens, mixed_color};
+    use gpui::rgb;
     use gpui_component::{Theme, ThemeMode};
 
     Theme::change(
@@ -29,7 +28,7 @@ pub(super) fn apply_theme(dark: bool, window: &mut gpui::Window, cx: &mut gpui::
     );
     let p = Palette::new(dark);
     Theme::update(cx, |theme| {
-        theme.radius = px(6.);
+        theme.radius = Tokens::RADIUS_MD;
         let colors = &mut theme.colors;
         colors.background = rgb(p.canvas).into();
         colors.foreground = rgb(p.ink).into();

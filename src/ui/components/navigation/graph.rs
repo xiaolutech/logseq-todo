@@ -4,7 +4,7 @@ use gpui::{App, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px
 
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// The open graph's name, with its home-relative path as a tooltip; clicking asks for another.
 #[derive(IntoElement)]
@@ -38,14 +38,14 @@ impl RenderOnce for GraphChoice {
             .id("open-graph")
             .debug_selector(|| "open-graph".into())
             .mb_1()
-            .px(px(10.))
+            .px(Tokens::SPACE_10)
             .h(px(28.))
-            .rounded(px(6.))
+            .rounded(Tokens::RADIUS_MD)
             .hover(move |el| el.bg(rgb(p.hover)))
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(13.))
+            .text_size(Tokens::TEXT_BODY_MEDIUM)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(p.ink))
             .cursor_pointer()

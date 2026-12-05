@@ -6,7 +6,7 @@ use logseq_todo::tasks::{DateKind, TaskId};
 use super::{CalendarEntry, CalendarEvent};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::{Palette, mixed_color};
+use crate::ui::theme::{Palette, Tokens, mixed_color};
 use crate::ui::widgets::glyph;
 
 pub(super) const CHIP_HEIGHT: f32 = 20.;
@@ -92,7 +92,7 @@ impl RenderOnce for TaskChip {
             .px_1()
             .bg(rgb(if self.selected { p.selected } else { bg }))
             .text_color(rgb(color))
-            .text_size(px(11.))
+            .text_size(Tokens::TEXT_SMALL)
             .cursor_pointer()
             .hover(move |el| el.bg(rgb(mixed_color(bg, p.selected, 0.55))))
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
