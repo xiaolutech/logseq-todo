@@ -84,8 +84,38 @@ impl RenderOnce for PriorityChip {
     }
 }
 
-/// The same slot for a task without a priority. It stays hidden (but keeps its width) until the
-/// row is hovered or selected, then opens the same menu so a priority can be added from the list.
+/// How visible an empty priority slot is when nothing is hovered. It has to stay above zero: a
+/// hover-only entrance is invisible to anyone scanning the list, and both GNOME's and KDE's HIG
+/// forbid revealing an action that way. A light canvas mutes the same alpha much more than a dark
+/// one, so the two themes get their own value rather than sharing one number.
+const RESTING_GHOST_LIGHT: f32 = 0.25;
+const RESTING_GHOST_DARK: f32 = 0.2;
+
+/// The palette carries no dark flag, and the surface the ghost sits on is what decides how it
+/// reads, so measure the canvas instead of asking the theme.
+fn resting_ghost(palette: Palette) -> f32 {
+    if luminance(palette.canvas) < 0.18 {
+        RESTING_GHOST_DARK
+    } else {
+        RESTING_GHOST_LIGHT
+    }
+}
+
+/// Relative luminance of a packed `0xRRGGBB` colour, as WCAG defines it.
+fn luminance(color: u32) -> f32 {
+    let channel = |shift: u32| {
+        let value = ((color >> shift) & 0xff) as f32 / 255.;
+        if value <= 0.039_28 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// The same slot for a task without a priority. It keeps its width and shows a faint dashed flag at
+/// rest, brightens when the row is hovered or selected, and opens the same menu as a priority flag.
 #[derive(IntoElement)]
 pub(super) struct PriorityGhostChip {
     pub group: SharedString,
@@ -113,7 +143,11 @@ impl RenderOnce for PriorityGhostChip {
                 .h(px(20.))
                 .w(px(24.))
                 .px(px(0.))
-                .opacity(if self.selected { 1. } else { 0. })
+                .opacity(if self.selected {
+                    1.
+                } else {
+                    resting_ghost(self.palette)
+                })
                 .group_hover(self.group, |style| style.opacity(1.))
                 .child(priority_ghost(self.palette))
                 .accessibility_label(label)
@@ -124,5 +158,24 @@ impl RenderOnce for PriorityGhostChip {
             window,
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The empty slot has to read as "a priority could go here" without being mistaken for one, so
+    /// it sits between invisible and a real flag — in both themes, whichever way the palette lands.
+    #[test]
+    fn the_empty_priority_slot_stays_visible_without_becoming_a_symbol() {
+        for dark in [false, true] {
+            let opacity = resting_ghost(Palette::new(dark));
+            assert!(opacity > 0.05, "invisible at rest: {dark} -> {opacity}");
+            assert!(
+                opacity < 0.5,
+                "reads as a flag at rest: {dark} -> {opacity}"
+            );
+        }
     }
 }
