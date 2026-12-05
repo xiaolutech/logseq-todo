@@ -184,7 +184,7 @@ impl TodoApp {
                 .child(label)
                 .child(
                     div()
-                        .text_size(Tokens::TEXT_SMALL_MEDIUM)
+                        .text_size(Tokens::TEXT_BODY)
                         .font_weight(FontWeight::NORMAL)
                         .text_color(rgb(p.faint))
                         .child(count.to_string()),

@@ -146,15 +146,11 @@ impl Tokens {
     pub const TEXT_XSMALL: gpui::Pixels = gpui::px(10.);
     /// Task meta, navigation small labels, calendar chip titles.
     pub const TEXT_SMALL: gpui::Pixels = gpui::px(11.);
-    /// Section header count (`12 / 4`), one-off detail chips.
-    pub const TEXT_SMALL_MEDIUM: gpui::Pixels = gpui::px(11.5);
-    /// Date fields, calendar day numbers, field labels.
+    /// Date fields, calendar day numbers, field labels, section header counts.
     pub const TEXT_BODY: gpui::Pixels = gpui::px(12.);
     /// Section headers, heading subtitles, navigation items.
     pub const TEXT_BODY_MEDIUM: gpui::Pixels = gpui::px(13.);
-    /// Nested note body under a task.
-    pub const TEXT_NOTE: gpui::Pixels = gpui::px(13.5);
-    /// Outline detail text, text field labels.
+    /// Nested note body and outline detail text.
     pub const TEXT_DETAIL_SMALL: gpui::Pixels = gpui::px(14.);
     /// Task title.
     pub const TEXT_TITLE: gpui::Pixels = gpui::px(15.);

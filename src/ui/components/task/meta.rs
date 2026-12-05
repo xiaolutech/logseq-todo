@@ -136,7 +136,11 @@ impl RenderOnce for TaskDate {
             .line_height(px(16.))
             .text_color(rgb(tone));
         if let Some(tint) = tint {
-            chip = chip.bg(tint).px(px(5.)).py(px(1.)).rounded(px(5.));
+            chip = chip
+                .bg(tint)
+                .px(px(5.))
+                .py(px(1.))
+                .rounded(Tokens::RADIUS_MD);
         }
         chip.child(match self.kind {
             PlanningKind::Scheduled => glyph("icons/calendar.svg", 10., tone),

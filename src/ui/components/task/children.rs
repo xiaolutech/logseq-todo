@@ -65,7 +65,7 @@ impl RenderOnce for ChildPreview {
             let text = div()
                 .min_w_0()
                 .line_clamp(2)
-                .text_size(Tokens::TEXT_NOTE)
+                .text_size(Tokens::TEXT_DETAIL_SMALL)
                 .line_height(px(21.))
                 .text_color(rgb(p.muted))
                 .child(rich_text(

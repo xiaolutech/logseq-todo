@@ -142,7 +142,7 @@ pub(super) fn priority_menu(
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .rounded(px(7.))
+                .rounded(Tokens::RADIUS_LG)
                 .border_1()
                 .border_color(rgb(palette.line))
                 .bg(rgb(palette.canvas))
