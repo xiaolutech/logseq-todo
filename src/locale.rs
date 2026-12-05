@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, fmt::Display, sync::LazyLock};
 use chrono::{Datelike, NaiveDate};
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use include_dir::{Dir, include_dir};
+use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{TaskEditError, View};
 
 static CATALOGS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/locales");
@@ -154,6 +155,25 @@ impl Locale {
 
     pub fn full_date(self, date: NaiveDate) -> String {
         self.date("date-full", date)
+    }
+
+    /// The exact planning date and start time, for the chip's hover label.
+    pub fn planned_date(
+        self,
+        kind: PlanningKind,
+        date: NaiveDate,
+        time: Option<(u8, u8)>,
+    ) -> String {
+        let label = self.text(match kind {
+            PlanningKind::Scheduled => "scheduled",
+            PlanningKind::Deadline => "deadline",
+        });
+        match time {
+            Some((hour, minute)) => {
+                format!("{label} · {} {hour:02}:{minute:02}", self.full_date(date))
+            }
+            None => format!("{label} · {}", self.full_date(date)),
+        }
     }
 
     pub fn task_date(self, date: NaiveDate, today: NaiveDate) -> String {

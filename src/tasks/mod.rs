@@ -11,5 +11,7 @@ mod view;
 
 pub use change::{Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError};
 pub use store::{CreateResult, NewTaskParent, PartialCreate, TaskStore};
-pub use task::{BlockFold, ChildBullet, DateKind, OutlineEntry, Tag, Task, TaskId, TaskSearch};
+pub use task::{
+    BlockFold, ChildBullet, DateKind, OutlineEntry, Planned, Tag, Task, TaskId, TaskSearch,
+};
 pub use view::{View, deadline_soon, status_group};
