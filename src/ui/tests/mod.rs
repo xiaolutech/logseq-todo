@@ -154,6 +154,7 @@ where
 {
     let window = cx
         .update(|cx| {
+            crate::ui::init(cx);
             cx.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::maximized(

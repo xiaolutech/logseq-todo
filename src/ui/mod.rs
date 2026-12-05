@@ -26,8 +26,8 @@ use std::{
 
 use chrono::{DateTime, Local, NaiveDate};
 use gpui::{
-    Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, PathPromptOptions,
-    Window, px,
+    App, Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState,
+    PathPromptOptions, Window, px,
 };
 use logseq_todo::config::{Config, Density, Theme};
 use logseq_todo::mcp;
@@ -470,6 +470,12 @@ impl TodoApp {
         }
         cx.stop_propagation();
     }
+}
+
+/// Bind the keys the app's own controls listen for. `gpui_component::init` handles the shared
+/// widgets; this adds the task controls layered on top.
+pub(crate) fn init(cx: &mut App) {
+    components::task::init(cx);
 }
 
 /// Whether the operating system asks this window for dark colours.

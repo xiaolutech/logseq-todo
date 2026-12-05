@@ -874,6 +874,53 @@ fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_task_without_priority_keeps_the_slot_and_can_add_one(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (tmp, _view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING [#A] Priced task\n  SCHEDULED: <2026-12-01 Tue>\n- TODO Plain task\n  SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    let flag = window.debug_bounds("task-priority").unwrap();
+    let slot = window.debug_bounds("task-priority-slot").unwrap();
+    let title = window.debug_bounds("task-title").unwrap();
+    assert_eq!(
+        flag.left(),
+        slot.left(),
+        "the empty slot keeps the flag's column: {flag:?} -> {slot:?}"
+    );
+    assert!(
+        slot.right() <= title.left(),
+        "the slot sits before an unprioritised title: {slot:?} -> {title:?}"
+    );
+
+    window.simulate_click(slot.center(), Modifiers::default());
+    window.run_until_parked();
+    let choice = window
+        .debug_bounds("priority-choice-2")
+        .expect("the picker lists B");
+    window.simulate_click(choice.center(), Modifiers::default());
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&tmp)).unwrap();
+    assert!(page.contains("TODO [#B] Plain task"), "{page}");
+}
+
+#[gpui::test]
+fn the_priority_picker_moves_with_arrows_and_enter(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (tmp, _view, mut window) =
+        open_rooted_graph(cx, "- TODO Plain task\n  SCHEDULED: <2026-12-01 Tue>\n");
+    let slot = window.debug_bounds("task-priority-slot").unwrap();
+    window.simulate_click(slot.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&tmp)).unwrap();
+    assert!(page.contains("TODO [#B] Plain task"), "{page}");
+}
+
+#[gpui::test]
 fn a_prioritised_row_keeps_its_metadata_on_the_title_edge(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 

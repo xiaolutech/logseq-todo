@@ -13,7 +13,7 @@ use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
 use super::meta::TaskMeta;
 use super::open::OpenTask;
-use super::priority::PriorityChip;
+use super::priority::{PriorityChip, PriorityGhostChip};
 use super::title::TaskTitle;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
@@ -76,9 +76,9 @@ impl RenderOnce for TaskRow {
         let narrow = window.viewport_size().width < px(1040.);
         let max_indent = if narrow { 3 } else { 8 };
         let priority = task.priority();
-        // The flag leads the title, so the metadata starts one flag further right to keep its
-        // left edge on the title's.
-        let gutter = if priority.is_some() { 80. } else { 48. };
+        // The priority slot is always there (a flag, or its hidden ghost), so titles and metadata
+        // start at the same edge whether or not the task has a priority.
+        let gutter = 80.;
         // A row without dates, progress or an activity stamp keeps one line: the metadata strip is
         // omitted instead of leaving an empty band under every task.
         let has_meta = task.date(PlanningKind::Scheduled).is_some()
@@ -95,6 +95,7 @@ impl RenderOnce for TaskRow {
             locale: self.locale,
             palette: p,
         };
+        let group: SharedString = format!("bullet-{}", self.index).into();
         let body = div()
             .flex_1()
             .min_w_0()
@@ -119,11 +120,25 @@ impl RenderOnce for TaskRow {
                     .when_some(priority, |el, priority| {
                         el.child(PriorityChip {
                             priority,
+                            key: self.index,
                             enabled: self.editable,
                             locale: self.locale,
                             palette: p,
                             on_change: self.on_event.map(TaskRowEvent::Edit),
                         })
+                    })
+                    .when(priority.is_none(), |el| {
+                        el.child(div().debug_selector(|| "task-priority-slot".into()).child(
+                            PriorityGhostChip {
+                                group: group.clone(),
+                                key: self.index,
+                                selected,
+                                enabled: self.editable,
+                                locale: self.locale,
+                                palette: p,
+                                on_change: self.on_event.map(TaskRowEvent::Edit),
+                            },
+                        ))
                     })
                     .child(TaskTitle {
                         id: ElementId::named_usize("task-title", self.index),
@@ -141,7 +156,6 @@ impl RenderOnce for TaskRow {
                         .child(meta),
                 )
             });
-        let group: SharedString = format!("bullet-{}", self.index).into();
         let row = div()
             .id(("task", self.index))
             .debug_selector(move || format!("task-row-{}", self.index))
