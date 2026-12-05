@@ -1,8 +1,12 @@
-use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+    rgb,
+};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
 use super::TaskAction;
+use super::bullet::{Bullet, BulletFront};
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
 use super::open::OpenTask;
@@ -20,6 +24,8 @@ pub(in crate::ui) struct OutlineRow {
     pub expanded: Option<bool>,
 }
 
+/// The zoom page's outline. It is the list's bullet with the page's own markers, so a nested block
+/// here steps in and reveals its controls exactly like a row in the list does.
 #[derive(IntoElement)]
 pub(super) struct TaskOutline {
     pub rows: Vec<OutlineRow>,
@@ -33,98 +39,129 @@ pub(super) struct TaskOutline {
 
 impl RenderOnce for TaskOutline {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let p = self.palette;
+        let Self {
+            rows,
+            busy,
+            locale,
+            palette: p,
+            on_select,
+            on_change,
+            on_fold,
+        } = self;
         div()
             .debug_selector(|| "task-outline".into())
             .flex()
             .flex_col()
             .gap(px(2.))
-            .children(self.rows.into_iter().enumerate().map(|(index, row)| {
-                let nested = row.level.saturating_sub(1);
-                let mut line = div()
-                    .id(("outline-row", index))
-                    .ml(px(nested.min(3) as f32 * 18.))
-                    .py(px(5.))
-                    .flex()
-                    .items_start()
-                    .gap(px(10.))
-                    .text_size(px(14.))
-                    .line_height(px(22.))
-                    .when(nested > 0, |el| {
-                        el.pl_3().border_l_1().border_color(rgb(p.line))
-                    })
-                    .child(div().w(px(24.)).flex_shrink_0().when_some(
-                        row.expanded,
-                        |el, expanded| {
-                            el.child(FoldToggle {
-                                id: "toggle-outline",
-                                expanded,
-                                enabled: !self.busy,
-                                compact: false,
-                                locale: self.locale,
-                                on_change: self
-                                    .on_fold
-                                    .map(move |expanded: bool| (row.fold.clone(), !expanded)),
-                            })
-                        },
-                    ));
-                if let Some(task) = row.task {
+            .children(rows.into_iter().enumerate().map(move |(index, row)| {
+                let depth = row.level.saturating_sub(1).min(3) as usize;
+                let group: SharedString = format!("outline-{index}").into();
+                let fold = row.fold.clone();
+                let open = row.task.as_ref().map(|task| {
                     let id = task.id().clone();
-                    let on_change = self.on_change.map(move |action| (id.clone(), action));
-                    line = line
-                        .child(StatusCircle {
-                            status: task.status,
-                            priority: task.priority(),
-                            before: None,
-                            enabled: !self.busy,
-                            palette: p,
-                            on_change: on_change.clone(),
-                        })
-                        .child(StatusPill {
-                            status: task.status,
-                            before: None,
-                            enabled: !self.busy,
-                            palette: p,
-                            on_change,
-                        })
-                        .child(
-                            div()
-                                .id("zoom-subtask")
-                                .flex_1()
-                                .min_w_0()
-                                .cursor_pointer()
-                                .when(!task.is_active(), |el| el.text_color(rgb(p.muted)))
-                                .when(task.status == TaskMarker::Done, |el| el.line_through())
-                                .on_click(self.on_select.listener(task.id().clone()))
-                                .child(rich_text(
-                                    ElementId::named_usize("outline-task-text", index),
-                                    task.title.clone(),
-                                    p,
-                                )),
-                        )
-                        .child(OpenTask {
-                            dots: false,
-                            locale: self.locale,
-                            palette: p,
-                            on_open: self.on_select.map(move |()| task.id().clone()),
-                        });
-                } else {
-                    line = line
-                        .child(
-                            div()
-                                .mt(px(9.))
+                    OpenTask {
+                        locale,
+                        palette: p,
+                        dots: true,
+                        on_open: on_select.map(move |()| id.clone()),
+                    }
+                    .into_any_element()
+                });
+                let chevron = row.expanded.map(|expanded| {
+                    FoldToggle {
+                        id: "toggle-outline",
+                        expanded,
+                        enabled: !busy,
+                        compact: true,
+                        locale,
+                        on_change: on_fold.map(move |expanded: bool| (fold.clone(), !expanded)),
+                    }
+                    .into_any_element()
+                });
+                let (marker, body, on_click): (AnyElement, AnyElement, Option<EventHandler<()>>) =
+                    match row.task.as_ref() {
+                        Some(task) => {
+                            let id = task.id().clone();
+                            let change = on_change.map({
+                                let id = id.clone();
+                                move |action| (id.clone(), action)
+                            });
+                            let marker = StatusCircle {
+                                status: task.status,
+                                priority: task.priority(),
+                                before: None,
+                                enabled: !busy,
+                                palette: p,
+                                on_change: change.clone(),
+                            }
+                            .into_any_element();
+                            let body = div()
+                                .flex()
+                                .items_start()
+                                .gap(px(8.))
+                                .child(StatusPill {
+                                    status: task.status,
+                                    before: None,
+                                    enabled: !busy,
+                                    palette: p,
+                                    on_change: change,
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(14.))
+                                        .line_height(px(22.))
+                                        .when(!task.is_active(), |el| el.text_color(rgb(p.muted)))
+                                        .when(task.status == TaskMarker::Done, |el| {
+                                            el.line_through()
+                                        })
+                                        .child(rich_text(
+                                            ElementId::named_usize("outline-task-text", index),
+                                            task.title.clone(),
+                                            p,
+                                        )),
+                                )
+                                .into_any_element();
+                            let select = on_select.map(move |()| id.clone());
+                            (marker, body, Some(select))
+                        }
+                        None => {
+                            let marker = div()
                                 .size(px(5.))
+                                .mt(px(8.))
                                 .rounded_full()
-                                .flex_shrink_0()
-                                .bg(rgb(p.faint)),
-                        )
-                        .child(div().flex_1().min_w_0().child(rich_text(
-                            ElementId::named_usize("outline-text", index),
-                            row.text,
-                            p,
-                        )));
+                                .bg(rgb(p.faint))
+                                .into_any_element();
+                            let body = div()
+                                .text_size(px(14.))
+                                .line_height(px(22.))
+                                .child(rich_text(
+                                    ElementId::named_usize("outline-text", index),
+                                    row.text,
+                                    p,
+                                ))
+                                .into_any_element();
+                            (marker, body, None)
+                        }
+                    };
+                Bullet {
+                    id: ElementId::Name(format!("outline-row-{index}").into()),
+                    debug: format!("outline-row-{index}"),
+                    depth,
+                    group: group.clone(),
+                    padding: 5.,
+                    selected: false,
+                    palette: p,
+                    front: BulletFront {
+                        group,
+                        open,
+                        fold: chevron,
+                    },
+                    marker,
+                    body,
+                    on_click,
                 }
-                line
             }))
     }
 }

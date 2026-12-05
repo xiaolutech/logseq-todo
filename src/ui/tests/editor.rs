@@ -45,6 +45,50 @@ fn folding_a_completed_subtask_preserves_its_local_completion_history(
 }
 
 #[gpui::test]
+fn zoom_outline_steps_in_like_the_list(cx: &mut gpui::TestAppContext) {
+    let (_graph, _view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - First note\n    - A detail\n  - Second note\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let first = window.debug_bounds("outline-row-0").unwrap();
+    let nested = window.debug_bounds("outline-row-1").unwrap();
+    assert_eq!(
+        nested.left() - first.left(),
+        px(26.),
+        "the zoom outline steps in by the bullet's 26px: {first:?} -> {nested:?}"
+    );
+}
+
+#[gpui::test]
+fn zoom_notes_fold_but_offer_no_detail_of_their_own(cx: &mut gpui::TestAppContext) {
+    let (_graph, _view, mut window) =
+        open_rooted_graph(cx, "- DOING Parent\n  - A note\n    - A detail\n");
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("toggle-outline").is_some(),
+        "a note with a child folds in place: the graph owns its fold"
+    );
+    assert!(
+        window.debug_bounds("open-task").is_none(),
+        "a note has no zoom page of its own, so it gets no open control"
+    );
+}
+
+#[gpui::test]
+fn zoom_task_rows_still_enter_their_own_detail(cx: &mut gpui::TestAppContext) {
+    let (_graph, _view, mut window) = open_rooted_graph(cx, "- DOING Parent\n  - DOING Child\n");
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("open-task").is_some(),
+        "a nested task keeps the way into its own zoom"
+    );
+}
+
+#[gpui::test]
 fn blank_outline_branches_keep_their_own_fold_controls(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 

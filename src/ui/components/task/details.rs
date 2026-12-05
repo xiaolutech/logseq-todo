@@ -169,13 +169,9 @@ impl TaskDetails {
                     .tooltip(lang.text("back-to-list"))
                     .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
             )
-            .child(
-                Button::new("open-in-logseq")
-                    .small()
-                    .ghost()
-                    .label(lang.text("open-in-logseq"))
-                    .on_click(self.on_event.listener(TaskDetailsEvent::OpenSource)),
-            )
+            // The source breadcrumb and the `o` shortcut are the ways back to Logseq; the header
+            // keeps only the way out, so the top bar stays quiet.
+            .child(div())
     }
 
     fn text(&self) -> Div {
