@@ -188,6 +188,7 @@ impl TaskDetails {
                     id: "toggle-root-outline",
                     expanded: !fold.collapsed(),
                     enabled: !self.busy,
+                    compact: false,
                     locale: lang,
                     on_change: self.on_event.map(move |expanded: bool| {
                         TaskDetailsEvent::FoldBlock(fold.clone(), !expanded)

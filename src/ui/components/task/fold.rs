@@ -1,4 +1,4 @@
-use gpui::{App, InteractiveElement as _, IntoElement, RenderOnce, Window};
+use gpui::{App, InteractiveElement as _, IntoElement, RenderOnce, Window, prelude::*, px};
 use gpui_component::{
     Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -12,6 +12,8 @@ pub(super) struct FoldToggle {
     pub id: &'static str,
     pub expanded: bool,
     pub enabled: bool,
+    /// The bullet head's chevron: a 12px slot, without the button's own padding.
+    pub compact: bool,
     pub locale: Locale,
     pub on_change: EventHandler<bool>,
 }
@@ -27,6 +29,9 @@ impl RenderOnce for FoldToggle {
             .debug_selector(move || self.id.into())
             .ghost()
             .small()
+            .when(self.compact, |button| {
+                button.w(px(12.)).h(px(20.)).px(px(0.))
+            })
             .disabled(!self.enabled)
             .icon(Icon::empty().path(if self.expanded {
                 "icons/chevron-down.svg"

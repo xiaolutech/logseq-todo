@@ -7,11 +7,10 @@ use crate::locale::Locale;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::glyph;
 
-/// The ancestors and planning information aligned under a task's title.
+/// The planning information aligned under a task's title.
 #[derive(IntoElement)]
 pub(super) struct TaskMeta {
     pub progress: Option<(usize, usize)>,
-    pub ancestors: Vec<String>,
     pub scheduled: Option<NaiveDate>,
     pub deadline: Option<NaiveDate>,
     pub active: bool,
@@ -41,19 +40,9 @@ impl RenderOnce for TaskMeta {
             .min_w_0()
             .items_center()
             .gap(px(8.))
-            .pl(px(48.))
             .text_size(px(11.))
             .line_height(px(16.))
             .text_color(rgb(p.muted))
-            .when(!self.ancestors.is_empty(), |el| {
-                el.child(
-                    div()
-                        .max_w(px(160.))
-                        .truncate()
-                        .text_color(rgb(p.faint))
-                        .child(self.ancestors.join(" › ")),
-                )
-            })
             .children(
                 [
                     (PlanningKind::Scheduled, self.scheduled),

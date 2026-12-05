@@ -46,9 +46,8 @@ impl RenderOnce for TaskTitle {
         let p = self.palette;
         div()
             .debug_selector(|| "task-title".into())
+            .flex_1()
             .min_w_0()
-            // The status pill is absolutely positioned to the left of this text.
-            .pl(px(48.))
             .line_clamp(2)
             .text_size(px(15.))
             .line_height(px(24.))

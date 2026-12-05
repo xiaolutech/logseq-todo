@@ -723,7 +723,7 @@ fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppConte
         .debug_bounds("task-children")
         .expect("a task with nested bullets paints its preview");
     assert!(
-        bounds.size.height >= px(60.) && bounds.size.height < px(90.),
+        bounds.size.height >= px(60.) && bounds.size.height <= px(96.),
         "three bullets paint an outline, not a two-line preview: {:?}",
         bounds.size.height
     );
@@ -794,29 +794,100 @@ fn nested_bullets_indent_one_step_per_level(cx: &mut gpui::TestAppContext) {
     });
     let first = window.debug_bounds("task-child-0").unwrap();
     let nested = window.debug_bounds("task-child-1").unwrap();
-    assert!(
-        nested.left() >= first.left() + px(20.),
-        "a nested bullet steps in from its parent: {first:?} -> {nested:?}"
+    assert_eq!(
+        nested.left() - first.left(),
+        px(26.),
+        "one outline level steps in 26px: {first:?} -> {nested:?}"
     );
 }
 
 #[gpui::test]
-fn priority_sits_in_the_right_column_not_before_the_title(cx: &mut gpui::TestAppContext) {
+fn a_note_and_a_nested_task_step_in_together(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING Parent\n  - DOING Child\n  - A note\n");
+    window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
+        view.clone().into_element()
+    });
+    let child = window.debug_bounds("task-row-1").unwrap();
+    let note = window.debug_bounds("task-child-0").unwrap();
+    assert_eq!(
+        child.left(),
+        note.left(),
+        "a nested task and a nested note are the same bullet, so they indent alike: {child:?} -> {note:?}"
+    );
+}
+
+#[gpui::test]
+fn notes_carry_the_same_open_control_as_their_task(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, size};
+
+    let (_tmp, view, window) = open_graph(cx, "- DOING Parent\n  - A note\n  - Another note\n");
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    let opens = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"open-task".into()).len()
+    });
+    assert_eq!(
+        opens, 3,
+        "the task and each of its notes reveal their own control"
+    );
+    let note_open = window.update(|window, _| {
+        gpui_base::test_support::find_all(window, &[], &"open-task".into())
+            .last()
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(note_open.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app
+            .editor
+            .as_ref()
+            .expect("a note opens the task it hangs under");
+        let index = app.task_index(&editor.task).unwrap();
+        assert_eq!(app.tasks[index].title, "Parent");
+    });
+}
+
+#[gpui::test]
+fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
     let (_tmp, view, window) = open_graph(cx, "- DOING [#A] Priced task\n");
     window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
         view.clone().into_element()
     });
+    let flag = window.debug_bounds("task-priority").unwrap();
     let title = window.debug_bounds("task-title").unwrap();
-    let right = window.debug_bounds("task-right-column").unwrap();
     assert!(
-        right.left() >= title.right(),
-        "the priority flag owns the right column: {title:?} -> {right:?}"
+        flag.right() <= title.left(),
+        "the flag sits before the title: {flag:?} -> {title:?}"
     );
     assert!(
-        right.right() > title.right(),
-        "the right column is to the right of the title: {title:?} -> {right:?}"
+        window.debug_bounds("task-right-column").is_none(),
+        "the flag no longer floats at the far right of the row"
+    );
+}
+
+#[gpui::test]
+fn a_prioritised_row_keeps_its_metadata_on_the_title_edge(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, window) = open_graph(
+        cx,
+        "- DOING [#A] Review the launch brief\n  SCHEDULED: <2030-01-02 Wed>\n",
+    );
+    window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
+        view.clone().into_element()
+    });
+    let title = window.debug_bounds("task-title").unwrap();
+    let metadata = window.debug_bounds("task-metadata").unwrap();
+    assert!(
+        (metadata.left() - title.left()).abs() <= px(1.),
+        "the flag pushes the metadata with the title: {title:?} -> {metadata:?}"
     );
 }
 

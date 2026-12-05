@@ -34,13 +34,13 @@ pub(super) fn priority_tag(
         ))
 }
 
-/// The row's priority marker: a coloured flag and its letter, kept in the row's right column.
+/// The row's priority marker: a coloured flag and its letter, at the head of the title line.
 pub(super) fn priority_flag(priority: Priority, palette: Palette) -> impl IntoElement + use<> {
     let tone = palette.priority(priority);
     div()
         .flex()
         .items_center()
-        .justify_end()
+        .justify_start()
         .flex_shrink_0()
         .gap(px(2.))
         .text_size(px(11.))
@@ -50,7 +50,7 @@ pub(super) fn priority_flag(priority: Priority, palette: Palette) -> impl IntoEl
         .child(priority.as_str())
 }
 
-/// The inline flag chip in a task row's right column; it opens the priority menu.
+/// The flag that leads a task's title; it opens the priority menu.
 #[derive(IntoElement)]
 pub(super) struct PriorityChip {
     pub priority: Priority,
@@ -65,10 +65,11 @@ impl RenderOnce for PriorityChip {
         priority_menu(
             Some(self.priority),
             Button::new("row-priority")
+                .debug_selector(|| "task-priority".into())
                 .ghost()
                 .mt(px(4.))
                 .h(px(20.))
-                .w(px(30.))
+                .w(px(24.))
                 .px(px(0.))
                 .child(priority_flag(self.priority, self.palette))
                 .accessibility_label(format!("#{}", self.priority.as_str()))

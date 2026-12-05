@@ -50,10 +50,6 @@ impl TodoApp {
                 .then(|| self.list_expanded(task.id(), hierarchy.depth)),
             locale: self.locale,
             today: self.today,
-            page: (hierarchy.depth == 0
-                && (self.terminal_view()
-                    || matches!(self.view, View::Today | View::Upcoming | View::Someday)))
-            .then(|| page_label(task, self.locale)),
             activity_time: self
                 .terminal_view()
                 .then(|| self.activity.time(task))

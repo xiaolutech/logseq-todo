@@ -1,5 +1,6 @@
 //! Task presentation components.
 
+mod bullet;
 mod children;
 mod details;
 mod fold;

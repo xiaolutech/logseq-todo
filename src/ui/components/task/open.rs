@@ -17,8 +17,8 @@ use crate::{
 pub(super) struct OpenTask {
     pub locale: Locale,
     pub palette: Palette,
-    /// The list row's leading dot, which keeps the affordance out of the title's way.
-    pub dot: bool,
+    /// The bullet head's `⋯`, which stays out of the way until the pointer is over the row.
+    pub dots: bool,
     pub on_open: EventHandler<()>,
 }
 
@@ -34,13 +34,21 @@ impl RenderOnce for OpenTask {
             .tooltip(label.clone())
             .accessibility_label(label)
             .on_click(self.on_open.stopping_listener(()));
-        if self.dot {
+        if self.dots {
+            let dot = || {
+                div()
+                    .size(px(2.5))
+                    .rounded_full()
+                    .bg(mix(p.canvas, p.muted, 0.72))
+            };
             button.w(px(14.)).h(px(20.)).px(px(0.)).child(
                 div()
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(mix(p.canvas, p.faint, 0.55))
-                    .hover(move |el| el.bg(rgb(p.muted))),
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(dot())
+                    .child(dot())
+                    .child(dot()),
             )
         } else {
             button.icon(Icon::empty().path("icons/maximize-2.svg"))

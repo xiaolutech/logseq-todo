@@ -60,6 +60,7 @@ impl RenderOnce for TaskOutline {
                                 id: "toggle-outline",
                                 expanded,
                                 enabled: !self.busy,
+                                compact: false,
                                 locale: self.locale,
                                 on_change: self
                                     .on_fold
@@ -102,7 +103,7 @@ impl RenderOnce for TaskOutline {
                                 )),
                         )
                         .child(OpenTask {
-                            dot: false,
+                            dots: false,
                             locale: self.locale,
                             palette: p,
                             on_open: self.on_select.map(move |()| task.id().clone()),

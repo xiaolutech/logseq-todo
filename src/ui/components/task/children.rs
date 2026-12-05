@@ -1,26 +1,38 @@
-use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
+use gpui::{
+    App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
+};
 use logseq_todo::tasks::ChildBullet;
 
+use super::bullet::{Bullet, BulletFront, STEP};
+use super::open::OpenTask;
 use super::title::rich_text;
 use crate::locale::Locale;
+use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
 
-/// Child notes hang under their task as an outline. Nested tasks have their own list rows.
+/// The notes nested under a task, drawn as bullets of their own so they share the task row's
+/// indent, hover controls and hit boxes. Nested tasks have list rows of their own.
 #[derive(IntoElement)]
 pub(super) struct ChildPreview {
+    /// The task row this preview hangs under; element ids and hover groups are derived from it.
+    pub row: usize,
     pub children: Vec<ChildBullet>,
     pub compact: bool,
     pub locale: Locale,
     pub palette: Palette,
+    /// `⋯` on a note enters the task that owns it.
+    pub on_open: EventHandler<()>,
 }
 
 impl RenderOnce for ChildPreview {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
+            row,
             children,
             compact,
             locale,
             palette: p,
+            on_open,
         } = self;
 
         // Compact keeps the old two-direct-bullet budget; comfortable shows the whole outline.
@@ -44,52 +56,55 @@ impl RenderOnce for ChildPreview {
 
         let has_rows = !visible.is_empty();
         let lines = visible.into_iter().enumerate().map(|(index, child)| {
-            let indent = child.level().saturating_sub(1) as f32 * 22.;
-            div()
-                .debug_selector(move || format!("task-child-{index}"))
-                .ml(px(indent))
-                .pl(px(22.))
-                .py(px(2.))
-                .relative()
-                .child(
-                    // The rail runs past the row's padding so consecutive bullets read as one
-                    // continuous guide instead of a dashed line.
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(-2.))
-                        .bottom(px(-2.))
-                        .w(px(1.))
-                        .bg(rgb(p.line)),
-                )
-                .flex()
-                .items_start()
-                .gap(px(9.))
-                .child(
-                    div()
-                        .size(px(5.))
-                        .mt(px(8.))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(rgb(p.faint)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .line_clamp(2)
-                        .text_size(px(13.5))
-                        .line_height(px(21.))
-                        .text_color(rgb(p.muted))
-                        .child(rich_text(
-                            ElementId::named_usize("task-child-text", index),
-                            child.text().to_owned(),
-                            p,
-                        )),
-                )
+            let group: SharedString = format!("bullet-{row}-{index}").into();
+            let marker = div()
+                .size(px(5.))
+                .mt(px(8.))
+                .rounded_full()
+                .bg(rgb(p.faint));
+            let text = div()
+                .min_w_0()
+                .line_clamp(2)
+                .text_size(px(13.5))
+                .line_height(px(21.))
+                .text_color(rgb(p.muted))
+                .child(rich_text(
+                    ElementId::named_usize("task-child-text", index),
+                    child.text().to_owned(),
+                    p,
+                ));
+            Bullet {
+                id: ElementId::Name(format!("task-child-{row}-{index}").into()),
+                debug: format!("task-child-{index}"),
+                // The row already sits at its own depth; a level-1 note is one step further in.
+                depth: child.level() as usize,
+                group: group.clone(),
+                padding: 3.,
+                selected: false,
+                palette: p,
+                front: BulletFront {
+                    group,
+                    open: Some(
+                        OpenTask {
+                            locale,
+                            palette: p,
+                            dots: true,
+                            on_open: on_open.clone(),
+                        }
+                        .into_any_element(),
+                    ),
+                    // A note's own children are not foldable in the list, so it gets no chevron.
+                    fold: None,
+                },
+                marker: marker.into_any_element(),
+                body: text.into_any_element(),
+                on_click: None,
+            }
         });
         let more = (hidden > 0).then(|| {
             div()
-                .pl(px(22.))
+                .ml(px(STEP))
+                .pl(px(74.))
                 .text_size(px(12.))
                 .line_height(px(18.))
                 .text_color(rgb(p.faint))
