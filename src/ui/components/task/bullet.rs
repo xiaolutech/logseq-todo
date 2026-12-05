@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// How far one outline level steps in. A nested task and a nested note step in by the same amount.
 pub(super) const STEP: f32 = 26.;
@@ -31,12 +31,12 @@ impl RenderOnce for BulletFront {
         div()
             .w(px(28.))
             .h(px(20.))
-            .mt(px(2.))
+            .mt(Tokens::SPACE_2)
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(2.))
+            .gap(Tokens::SPACE_2)
             // Hidden, not removed: the layout keeps its column and the controls keep their hit
             // boxes, so the row does not shift when the pointer arrives.
             .opacity(0.)
@@ -78,8 +78,8 @@ impl RenderOnce for Bullet {
             .debug_selector(move || debug)
             .group(self.group)
             .ml(px(self.depth as f32 * STEP))
-            .rounded(px(8.))
-            .px(px(12.))
+            .rounded(Tokens::RADIUS_LG)
+            .px(Tokens::SPACE_12)
             .py(px(self.padding))
             .when(selected, |el| el.bg(rgb(p.selected)))
             .hover(move |el| el.bg(rgb(if selected { p.selected } else { p.hover })))

@@ -4,7 +4,7 @@ use gpui_component::progress::ProgressCircle;
 use logseq_graph::domain::PlanningKind;
 
 use crate::locale::Locale;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 use crate::ui::widgets::glyph;
 
 /// The planning information aligned under a task's title.
@@ -39,8 +39,8 @@ impl RenderOnce for TaskMeta {
             .flex_wrap()
             .min_w_0()
             .items_center()
-            .gap(px(8.))
-            .text_size(px(11.))
+            .gap(Tokens::SPACE_8)
+            .text_size(Tokens::TEXT_SMALL)
             .line_height(px(16.))
             .text_color(rgb(p.muted))
             .children(
@@ -67,7 +67,7 @@ impl RenderOnce for TaskMeta {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.))
+                            .gap(Tokens::SPACE_4)
                             .child(
                                 ProgressCircle::new("child-progress")
                                     .size(px(12.))
@@ -131,12 +131,16 @@ impl RenderOnce for TaskDate {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .text_size(px(11.))
+            .gap(Tokens::SPACE_4)
+            .text_size(Tokens::TEXT_SMALL)
             .line_height(px(16.))
             .text_color(rgb(tone));
         if let Some(tint) = tint {
-            chip = chip.bg(tint).px(px(5.)).py(px(1.)).rounded(px(5.));
+            chip = chip
+                .bg(tint)
+                .px(px(5.))
+                .py(px(1.))
+                .rounded(Tokens::RADIUS_MD);
         }
         chip.child(match self.kind {
             PlanningKind::Scheduled => glyph("icons/calendar.svg", 10., tone),

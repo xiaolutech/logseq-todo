@@ -8,7 +8,7 @@ use logseq_todo::{presentation::work_status, tasks::status_group};
 use super::TaskAction;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::STATUS_ANIMATION;
-use crate::ui::theme::{Palette, mix, mixed_color};
+use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 use crate::ui::widgets::{ease_out, glyph};
 
 /// The completion circle: a ring tinted by priority that fills with a check when done. `before`
@@ -114,7 +114,7 @@ impl RenderOnce for StatusPill {
         let tone = p.status(status);
         let pill = div()
             .id("row-status")
-            .mt(px(4.))
+            .mt(Tokens::SPACE_4)
             .flex_shrink_0()
             .h(px(17.))
             .px(px(5.))
@@ -122,7 +122,7 @@ impl RenderOnce for StatusPill {
             .border_color(rgb(mixed_color(p.canvas, tone, 0.45)))
             .rounded_full()
             .line_height(px(15.))
-            .text_size(px(9.))
+            .text_size(Tokens::TEXT_TINY)
             .font_weight(FontWeight::SEMIBOLD)
             .when(status_group(status) == TaskMarker::Canceled, |el| {
                 el.line_through()

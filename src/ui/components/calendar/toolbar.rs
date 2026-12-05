@@ -11,7 +11,7 @@ use logseq_todo::presentation::{CalendarMode, calendar_week};
 use super::CalendarEvent;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// Period title, Today and previous/next navigation, the Month/Week switch and a trailing slot.
 #[derive(IntoElement)]
@@ -54,7 +54,7 @@ impl RenderOnce for CalendarToolbar {
             .gap_3()
             .child(
                 div()
-                    .text_size(px(30.))
+                    .text_size(Tokens::TEXT_CALENDAR_TOOLBAR)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
@@ -85,7 +85,7 @@ impl RenderOnce for CalendarToolbar {
                     div()
                         .flex_1()
                         .min_w(px(168.))
-                        .max_w(px(320.))
+                        .max_w(Tokens::NARROW_COLUMN_WIDTH)
                         .ml_auto()
                         .child(filter),
                 )

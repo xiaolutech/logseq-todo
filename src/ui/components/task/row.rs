@@ -18,7 +18,7 @@ use super::title::TaskTitle;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 use crate::ui::widgets::ease_out;
 
 /// A status change the row animates: from `before`, optionally collapsing a row that leaves.
@@ -73,12 +73,12 @@ impl RenderOnce for TaskRow {
             task.title.clone()
         };
         let children = task.children();
-        let narrow = window.viewport_size().width < px(1040.);
+        let narrow = window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH;
         let max_indent = if narrow { 3 } else { 8 };
         let priority = task.priority();
         // The priority slot is always there (a flag, or its hidden ghost), so titles and metadata
         // start at the same edge whether or not the task has a priority.
-        let gutter = 80.;
+        let gutter = Tokens::ROW_PRIORITY_GUTTER;
         // A row without dates, progress or an activity stamp keeps one line: the metadata strip is
         // omitted instead of leaving an empty band under every task.
         let has_meta = task.date(PlanningKind::Scheduled).is_some()
@@ -102,7 +102,7 @@ impl RenderOnce for TaskRow {
             .relative()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(Tokens::SPACE_2)
             // The pill keeps its own column so titles line up whether or not a task is started.
             .child(div().absolute().left(px(0.)).top(px(0.)).child(StatusPill {
                 status: task.status,
@@ -115,7 +115,7 @@ impl RenderOnce for TaskRow {
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(8.))
+                    .gap(Tokens::SPACE_8)
                     .pl(px(48.))
                     .when_some(priority, |el, priority| {
                         el.child(PriorityChip {
@@ -151,7 +151,7 @@ impl RenderOnce for TaskRow {
             .when(has_meta, |el| {
                 el.child(
                     div()
-                        .ml(px(gutter))
+                        .ml(gutter)
                         .debug_selector(|| "task-metadata".into())
                         .child(meta),
                 )

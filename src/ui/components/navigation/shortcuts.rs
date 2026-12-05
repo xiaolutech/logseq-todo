@@ -6,7 +6,7 @@ use gpui_component::{
 
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 use crate::ui::widgets::glyph;
 
 /// A key binding as the legend shows it.
@@ -70,17 +70,17 @@ impl RenderOnce for ShortcutLegend {
                         .items_center()
                         .gap_2()
                         .px_2()
-                        .py(px(2.))
+                        .py(Tokens::SPACE_2)
                         .child(
                             div().min_w(px(34.)).child(
                                 div()
                                     .px_1()
-                                    .rounded(px(4.))
+                                    .rounded(Tokens::RADIUS_SM)
                                     .border_1()
                                     .border_color(rgb(p.line))
                                     .bg(rgb(p.canvas))
                                     .font_family("monospace")
-                                    .text_size(px(10.))
+                                    .text_size(Tokens::TEXT_XSMALL)
                                     .child(keys),
                             ),
                         )

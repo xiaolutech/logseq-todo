@@ -13,7 +13,7 @@ use super::open::OpenTask;
 use super::title::rich_text;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{Palette, Tokens};
 
 /// One source-ordered block, resolved by the composition boundary, not by the view.
 pub(in crate::ui) struct OutlineRow {
@@ -52,7 +52,7 @@ impl RenderOnce for TaskOutline {
             .debug_selector(|| "task-outline".into())
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(Tokens::SPACE_2)
             .children(rows.into_iter().enumerate().map(move |(index, row)| {
                 let depth = row.level.saturating_sub(1).min(3) as usize;
                 let group: SharedString = format!("outline-{index}").into();
@@ -98,7 +98,7 @@ impl RenderOnce for TaskOutline {
                             let body = div()
                                 .flex()
                                 .items_start()
-                                .gap(px(8.))
+                                .gap(Tokens::SPACE_8)
                                 .child(StatusPill {
                                     status: task.status,
                                     before: None,
@@ -110,7 +110,7 @@ impl RenderOnce for TaskOutline {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(14.))
+                                        .text_size(Tokens::TEXT_DETAIL_SMALL)
                                         .line_height(px(22.))
                                         .when(!task.is_active(), |el| el.text_color(rgb(p.muted)))
                                         .when(task.status == TaskMarker::Done, |el| {
@@ -129,12 +129,12 @@ impl RenderOnce for TaskOutline {
                         None => {
                             let marker = div()
                                 .size(px(5.))
-                                .mt(px(8.))
+                                .mt(Tokens::SPACE_8)
                                 .rounded_full()
                                 .bg(rgb(p.faint))
                                 .into_any_element();
                             let body = div()
-                                .text_size(px(14.))
+                                .text_size(Tokens::TEXT_DETAIL_SMALL)
                                 .line_height(px(22.))
                                 .child(rich_text(
                                     ElementId::named_usize("outline-text", index),
