@@ -23,7 +23,7 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
     let root = graph_root(&_graph);
     cx.update(gpui_component::init);
     let executor = cx.executor().clone();
-    let window = cx.add_empty_window();
+    let mut window = empty_window(cx);
     let view = window.update(|window, cx| {
         cx.new(|cx| {
             let mut app =

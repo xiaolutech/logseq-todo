@@ -77,7 +77,7 @@ fn large_graph_pipeline(cx: &mut gpui::TestAppContext) {
     report("initial load (fresh SQLite index)", initial);
 
     cx.update(gpui_component::init);
-    let window = cx.add_empty_window();
+    let mut window = empty_window(cx);
     let view = window.update(|window, cx| {
         cx.new(|cx| {
             let mut app = TodoApp::with_clock(Locale::resolve(None), move || now, window, cx);

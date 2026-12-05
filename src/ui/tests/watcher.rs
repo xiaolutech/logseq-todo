@@ -7,7 +7,7 @@ use super::*;
 #[gpui::test]
 fn continuous_file_events_cannot_postpone_a_refresh(cx: &mut gpui::TestAppContext) {
     let executor = cx.executor();
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
     let path = page_path(&graph);
     let root = graph.path().join("graph");
     let (send, events) = async_channel::unbounded();
@@ -21,5 +21,5 @@ fn continuous_file_events_cannot_postpone_a_refresh(cx: &mut gpui::TestAppContex
         executor.advance_clock(Duration::from_millis(40));
     }
     window.run_until_parked();
-    assert!(ids_by_title(window, &view).contains_key("updated alpha"));
+    assert!(ids_by_title(&mut window, &view).contains_key("updated alpha"));
 }

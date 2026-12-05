@@ -12,7 +12,7 @@ fn switching_lists_resets_local_note_disclosure(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
     let source = "- DOING Parent\n  - Note\n    - Nested note\n";
-    let (graph, view, window) = open_rooted_graph(cx, source);
+    let (graph, view, mut window) = open_rooted_graph(cx, source);
     assert!(window.debug_bounds("task-children").is_some());
     let toggle = window.debug_bounds("toggle-subtasks").unwrap();
     window.simulate_click(toggle.center(), Modifiers::default());
@@ -34,7 +34,7 @@ fn returning_from_a_hidden_subtask_keeps_the_list_selection(cx: &mut gpui::TestA
     use gpui::Modifiers;
     use logseq_graph::domain::TaskMarker;
 
-    let (_graph, view, window) =
+    let (_graph, view, mut window) =
         open_rooted_graph(cx, "- DOING Unrelated\n- DOING Parent\n  - DOING Child\n");
     let toggle = window.debug_bounds("toggle-subtasks").unwrap();
     window.simulate_click(toggle.center(), Modifiers::default());
@@ -91,7 +91,7 @@ fn subtasks_collapse_without_opening_zoom_and_search_reveals_matches(
 ) {
     use gpui::Modifiers;
 
-    let (_graph, view, window) = open_rooted_graph(
+    let (_graph, view, mut window) = open_rooted_graph(
         cx,
         "- DOING Parent\n  - DOING Child\n    - DOING Grandchild\n- DOING Other\n",
     );
@@ -147,7 +147,7 @@ fn subtasks_collapse_without_opening_zoom_and_search_reveals_matches(
 fn hierarchical_rows_indent_and_enter_opens_the_selected_subtask(cx: &mut gpui::TestAppContext) {
     use gpui::size;
 
-    let (_graph, view, window) = open_rooted_graph(
+    let (_graph, view, mut window) = open_rooted_graph(
         cx,
         "- DOING Parent\n  - DOING Child\n    - DOING Grandchild\n",
     );
@@ -188,7 +188,7 @@ fn hierarchical_rows_indent_and_enter_opens_the_selected_subtask(cx: &mut gpui::
 fn wide_row_metadata_opens_the_task(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 
-    let (_tmp, view, window) = open_graph(
+    let (_tmp, view, mut window) = open_graph(
         cx,
         "- DOING Review the launch brief\n  SCHEDULED: <2030-01-02 Wed>\n",
     );
@@ -204,7 +204,7 @@ fn wide_row_metadata_opens_the_task(cx: &mut gpui::TestAppContext) {
 fn wide_rows_place_metadata_below_the_title(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, _view, window) = open_graph(
+    let (_tmp, _view, mut window) = open_graph(
         cx,
         "- DOING Review the launch brief\n  SCHEDULED: <2030-01-02 Wed>\n",
     );
@@ -227,7 +227,7 @@ fn wide_rows_place_metadata_below_the_title(cx: &mut gpui::TestAppContext) {
 fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
-    let (_tmp, view, window) =
+    let (_tmp, view, mut window) =
         open_graph(cx, include_str!("../../../fixtures/demo/pages/Studio.md"));
     window.update(|_, cx| {
         assert_eq!(view.read(cx).status_views().len(), 5);
@@ -244,7 +244,7 @@ fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::
 
 #[gpui::test]
 fn calendar_tags_include_visible_days_from_adjoining_months(cx: &mut gpui::TestAppContext) {
-    let (_tmp, view, window) = open_graph(
+    let (_tmp, view, mut window) = open_graph(
         cx,
         concat!(
             "- TODO Before the grid #before\n  SCHEDULED: <2026-11-29 Sun>\n",
@@ -269,7 +269,7 @@ fn calendar_week_filters_tags_to_its_columns_and_remembers_the_mode(cx: &mut gpu
     use gpui::size;
     use logseq_todo::presentation::CalendarMode;
 
-    let (_tmp, view, window) = open_graph(
+    let (_tmp, view, mut window) = open_graph(
         cx,
         concat!(
             "- TODO Before #before\n  SCHEDULED: <2026-11-29 Sun>\n",
@@ -326,7 +326,7 @@ fn calendar_month_week_round_trip_preserves_the_anchor_at_a_year_boundary(
     use chrono::NaiveDate;
     use logseq_todo::presentation::{CalendarMode, calendar_week};
 
-    let (_tmp, view, window) = open_graph(cx, "");
+    let (_tmp, view, mut window) = open_graph(cx, "");
     let january = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
     window.simulate_keystrokes("c");
     window.update(|_, cx| {
@@ -349,7 +349,7 @@ fn calendar_overflow_stays_in_a_dismissible_day_popup(cx: &mut gpui::TestAppCont
     let source = (0..8)
         .map(|index| format!("- TODO Task {index}\n  SCHEDULED: <2026-12-01 Tue>\n"))
         .collect::<String>();
-    let (_tmp, view, window) = open_graph(cx, &source);
+    let (_tmp, view, mut window) = open_graph(cx, &source);
     window.update(|_, cx| {
         view.update(cx, |app, _| {
             app.root = Some(app.store.as_ref().unwrap().root().to_owned())
@@ -380,7 +380,7 @@ fn calendar_undo_can_be_clicked_over_the_day_popup(cx: &mut gpui::TestAppContext
     let source = (0..8)
         .map(|index| format!("- TODO Task {index}\n  SCHEDULED: <2026-12-30 Wed>\n"))
         .collect::<String>();
-    let (_tmp, view, window) = open_graph(cx, &source);
+    let (_tmp, view, mut window) = open_graph(cx, &source);
     window.update(|_, cx| {
         view.update(cx, |app, _| {
             app.root = Some(app.store.as_ref().unwrap().root().to_owned())
@@ -420,7 +420,7 @@ fn calendar_undo_can_be_clicked_over_the_day_popup(cx: &mut gpui::TestAppContext
 fn clearing_the_tag_control_keeps_the_search_query(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING Journal #Client\n");
+    let (_tmp, view, mut window) = open_graph(cx, "- DOING Journal #Client\n");
     window.simulate_keystrokes("/ j");
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
@@ -445,7 +445,7 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
     use gpui::{point, size};
     use logseq_graph::domain::TaskMarker;
 
-    let (_tmp, view, window) = open_graph(
+    let (_tmp, view, mut window) = open_graph(
         cx,
         concat!(
             "- DOING Journal draft #Client\n",
@@ -484,9 +484,9 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
             app.toggle_completed(cx);
         });
     });
-    draw(window);
+    draw(&mut window);
     assert_eq!(
-        titles(window),
+        titles(&mut window),
         [
             "Journal draft #Client",
             "Mockups #Client",
@@ -494,7 +494,7 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
         ]
     );
     window.simulate_keystrokes("/ j");
-    draw(window);
+    draw(&mut window);
     window.update(|window, cx| {
         let app = view.read(cx);
         assert!(app.search_focused(window, cx));
@@ -503,7 +503,7 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
         assert_eq!(app.view_count(View::Today), 3);
     });
     assert_eq!(
-        titles(window),
+        titles(&mut window),
         ["Journal draft #Client", "Journal sent #client"]
     );
 
@@ -512,14 +512,14 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
             app.switch_view(View::Status(TaskMarker::Done), window, cx)
         });
     });
-    draw(window);
-    assert_eq!(titles(window), ["Journal sent #client"]);
+    draw(&mut window);
+    assert_eq!(titles(&mut window), ["Journal sent #client"]);
     window.simulate_keystrokes("escape");
-    draw(window);
-    assert_eq!(titles(window), ["Journal sent #client"]);
+    draw(&mut window);
+    assert_eq!(titles(&mut window), ["Journal sent #client"]);
     window.simulate_keystrokes("escape");
-    draw(window);
-    assert_eq!(titles(window).len(), 2);
+    draw(&mut window);
+    assert_eq!(titles(&mut window).len(), 2);
 }
 
 #[gpui::test]
@@ -529,7 +529,7 @@ fn search_stays_keyboard_accessible_when_task_rows_scroll(cx: &mut gpui::TestApp
     let source: String = (0..100)
         .map(|index| format!("- DOING Journal {index}\n"))
         .collect();
-    let (_tmp, view, window) = open_graph(cx, &source);
+    let (_tmp, view, mut window) = open_graph(cx, &source);
     let scroll = |window: &mut gpui::VisualTestContext| {
         window.update(|_, cx| view.read(cx).list.scroll_to_end());
         window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
@@ -541,7 +541,7 @@ fn search_stays_keyboard_accessible_when_task_rows_scroll(cx: &mut gpui::TestApp
     };
 
     window.simulate_keystrokes("/ j");
-    scroll(window);
+    scroll(&mut window);
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         let app = view.read(cx);
@@ -549,7 +549,7 @@ fn search_stays_keyboard_accessible_when_task_rows_scroll(cx: &mut gpui::TestApp
         assert!(app.filters.input.read(cx).value().is_empty());
     });
     window.simulate_keystrokes("escape");
-    scroll(window);
+    scroll(&mut window);
     window.simulate_keystrokes("/");
     window.update(|window, cx| {
         let app = view.read(cx);
@@ -578,7 +578,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
     let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
     let root = graph_root(&_tmp);
     cx.update(gpui_component::init);
-    let (view, window) = cx.add_window_view(|window, cx| {
+    let (view, mut window) = window_view(cx, |window, cx| {
         let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
         app.store = Some(store);
         app.root = Some(root);
@@ -706,7 +706,7 @@ fn expanded_completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui
 fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, view, window) = open_graph(
+    let (_tmp, view, mut window) = open_graph(
         cx,
         concat!(
             "- DOING Parent\n",
@@ -742,7 +742,7 @@ fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppConte
 fn task_rows_without_nested_bullets_paint_no_preview(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING Solo\n");
+    let (_tmp, view, mut window) = open_graph(cx, "- DOING Solo\n");
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
         view.clone().into_element()
     });
@@ -756,7 +756,7 @@ fn calendar_chip_selects_its_task_and_closes_the_day_popup(cx: &mut gpui::TestAp
     let source = (0..8)
         .map(|index| format!("- TODO Task {index}\n  SCHEDULED: <2026-12-01 Tue>\n"))
         .collect::<String>();
-    let (_tmp, view, window) = open_graph(cx, &source);
+    let (_tmp, view, mut window) = open_graph(cx, &source);
     window.update(|_, cx| {
         view.update(cx, |app, _| {
             app.root = Some(app.store.as_ref().unwrap().root().to_owned())
@@ -788,7 +788,8 @@ fn calendar_chip_selects_its_task_and_closes_the_day_popup(cx: &mut gpui::TestAp
 fn nested_bullets_indent_one_step_per_level(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING Parent\n  - First step\n    - A detail\n");
+    let (_tmp, view, mut window) =
+        open_graph(cx, "- DOING Parent\n  - First step\n    - A detail\n");
     window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
         view.clone().into_element()
     });
@@ -805,7 +806,7 @@ fn nested_bullets_indent_one_step_per_level(cx: &mut gpui::TestAppContext) {
 fn a_note_and_a_nested_task_step_in_together(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING Parent\n  - DOING Child\n  - A note\n");
+    let (_tmp, view, mut window) = open_graph(cx, "- DOING Parent\n  - DOING Child\n  - A note\n");
     window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
         view.clone().into_element()
     });
@@ -822,7 +823,7 @@ fn a_note_and_a_nested_task_step_in_together(cx: &mut gpui::TestAppContext) {
 fn notes_carry_the_same_open_control_as_their_task(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING Parent\n  - A note\n  - Another note\n");
+    let (_tmp, view, mut window) = open_graph(cx, "- DOING Parent\n  - A note\n  - Another note\n");
     window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
         view.clone().into_element()
     });
@@ -856,7 +857,7 @@ fn notes_carry_the_same_open_control_as_their_task(cx: &mut gpui::TestAppContext
 fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING [#A] Priced task\n");
+    let (_tmp, view, mut window) = open_graph(cx, "- DOING [#A] Priced task\n");
     window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
         view.clone().into_element()
     });
@@ -876,7 +877,7 @@ fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
 fn a_prioritised_row_keeps_its_metadata_on_the_title_edge(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, view, window) = open_graph(
+    let (_tmp, view, mut window) = open_graph(
         cx,
         "- DOING [#A] Review the launch brief\n  SCHEDULED: <2030-01-02 Wed>\n",
     );
@@ -895,7 +896,7 @@ fn a_prioritised_row_keeps_its_metadata_on_the_title_edge(cx: &mut gpui::TestApp
 fn rows_without_metadata_keep_a_single_line(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
-    let (_tmp, view, window) = open_graph(cx, "- DOING Plain task\n");
+    let (_tmp, view, mut window) = open_graph(cx, "- DOING Plain task\n");
     window.draw(point(px(0.), px(0.)), size(px(1280.), px(800.)), |_, _| {
         view.clone().into_element()
     });

@@ -87,7 +87,7 @@ fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
     for (dark, toggle) in [(false, true), (true, true), (false, false)] {
         let config = Config::load_from(&file);
         let saved = file.clone();
-        let (view, window) = cx.add_window_view(|window, cx| {
+        let (view, mut window) = window_view(cx, |window, cx| {
             TodoApp::with_config(
                 Locale::resolve(None),
                 fixture_clock,
@@ -117,7 +117,7 @@ fn restores_density_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
     for (compact, toggle) in [(false, true), (true, true), (false, false)] {
         let config = Config::load_from(&file);
         let saved = file.clone();
-        let (view, window) = cx.add_window_view(|window, cx| {
+        let (view, mut window) = window_view(cx, |window, cx| {
             TodoApp::with_config(
                 Locale::resolve(None),
                 fixture_clock,
@@ -137,20 +137,55 @@ fn restores_density_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
     assert_eq!(Config::load_from(&file).density, Density::Comfortable);
 }
 
+/// Opens a window rooted on `build_root_view` and returns the view and its [`gpui::VisualTestContext`].
+///
+/// Not [`gpui::TestAppContext::add_window_view`]: that leaks its context until the app's `quit`,
+/// which the `#[gpui::test]` teardown never calls, so every windowed test would keep its whole
+/// app alive for the rest of the run. Each one holds its SQLite index open, and the `ui::tests`
+/// module has enough windows to exceed the 256 file descriptors macOS grants a process by default.
+/// Owned here, the context drops with the test and releases the app and its index.
+fn window_view<F, V>(
+    cx: &mut gpui::TestAppContext,
+    build_root_view: F,
+) -> (Entity<V>, gpui::VisualTestContext)
+where
+    F: FnOnce(&mut gpui::Window, &mut Context<V>) -> V,
+    V: 'static + gpui::Render,
+{
+    let window = cx
+        .update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::maximized(
+                        None, cx,
+                    ))),
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| build_root_view(window, cx)),
+            )
+        })
+        .unwrap();
+    let view = window.root(cx).unwrap();
+    let window = gpui::VisualTestContext::from_window(window.into(), cx);
+    window.run_until_parked();
+    (view, window)
+}
+
+/// Opens an empty window the way [`window_view`] opens a rooted one.
+fn empty_window(cx: &mut gpui::TestAppContext) -> gpui::VisualTestContext {
+    window_view(cx, |_, _| gpui::Empty).1
+}
+
 /// Loads `source` into a temporary graph and opens it in the app, rendering once.
-fn open_graph<'a>(
-    cx: &'a mut gpui::TestAppContext,
+fn open_graph(
+    cx: &mut gpui::TestAppContext,
     source: &str,
-) -> (
-    tempfile::TempDir,
-    Entity<TodoApp>,
-    &'a mut gpui::VisualTestContext,
-) {
+) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
     use gpui::{point, size};
 
     let (tmp, store, tasks, root) = fixture(source);
     cx.update(gpui_component::init);
-    let (view, window) = cx.add_window_view(|window, cx| {
+    let (view, mut window) = window_view(cx, |window, cx| {
         let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
         app.store = Some(store);
         app.root = Some(root);
@@ -169,18 +204,14 @@ fn open_graph<'a>(
 /// it in the same pass. `VisualTestContext::draw` clears the element arena before the window's next
 /// draw reaches that element, so a window rooted after the fact panics; building the window rooted
 /// and letting it draw itself keeps the tests on the path production runs.
-fn open_rooted_graph<'a>(
-    cx: &'a mut gpui::TestAppContext,
+fn open_rooted_graph(
+    cx: &mut gpui::TestAppContext,
     source: &str,
-) -> (
-    tempfile::TempDir,
-    Entity<TodoApp>,
-    &'a mut gpui::VisualTestContext,
-) {
+) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
     let (tmp, store, tasks, root) = fixture(source);
     cx.update(gpui_component::init);
     let mut app = None;
-    let (_, window) = cx.add_window_view(|window, cx| {
+    let (_, window) = window_view(cx, |window, cx| {
         let view = cx.new(|cx| {
             let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
             app.store = Some(store);

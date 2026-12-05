@@ -25,7 +25,7 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
         ("copy-draft", "copy-draft"),
         ("refresh", "error-refresh"),
     ] {
-        let (_tmp, view, window) =
+        let (_tmp, view, mut window) =
             open_rooted_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
         if action == "undo" {
             window.simulate_keystrokes("j x");
@@ -42,7 +42,7 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
             });
         }
         window.run_until_parked();
-        tab_to_button(window, id);
+        tab_to_button(&mut window, id);
         let keystroke = gpui::Keystroke::parse("enter").unwrap();
         window.simulate_event(gpui::KeyDownEvent {
             keystroke: keystroke.clone(),
@@ -66,7 +66,7 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
 
 #[gpui::test]
 fn clicking_copy_draft_keeps_the_search_input_focused(cx: &mut gpui::TestAppContext) {
-    let (_tmp, view, window) = open_graph(cx, "- TODO Keyboard task\n");
+    let (_tmp, view, mut window) = open_graph(cx, "- TODO Keyboard task\n");
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
             app.external_draft = Some("unsaved draft".to_owned());
@@ -91,11 +91,11 @@ fn clicking_copy_draft_keeps_the_search_input_focused(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn undo_does_not_expire_while_keyboard_focused(cx: &mut gpui::TestAppContext) {
-    let (_tmp, view, window) =
+    let (_tmp, view, mut window) =
         open_rooted_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
     window.simulate_keystrokes("j x");
     window.run_until_parked();
-    tab_to_button(window, "undo");
+    tab_to_button(&mut window, "undo");
     window
         .executor()
         .advance_clock(std::time::Duration::from_secs(6));

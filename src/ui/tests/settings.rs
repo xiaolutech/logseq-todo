@@ -11,16 +11,16 @@ fn settings_window(
 ) -> (
     Entity<TodoApp>,
     Entity<SettingsView>,
-    &mut gpui::VisualTestContext,
+    gpui::VisualTestContext,
 ) {
     cx.update(gpui_component::init);
     let locale = Locale::resolve(None);
-    let (app, _main) = cx.add_window_view(|window, cx| {
+    let (app, _main) = window_view(cx, |window, cx| {
         TodoApp::with_config(locale, fixture_clock, Config::default(), None, window, cx)
     });
     let weak = app.downgrade();
-    let (view, window) =
-        cx.add_window_view(|window, cx| SettingsView::new(weak, locale, window, cx));
+    let (view, mut window) =
+        window_view(cx, |window, cx| SettingsView::new(weak, locale, window, cx));
     window.draw(point(px(0.), px(0.)), size(px(660.), px(620.)), |_, _| {
         view.clone().into_element()
     });
@@ -29,7 +29,7 @@ fn settings_window(
 
 #[gpui::test]
 fn the_settings_window_shows_every_persisted_choice(cx: &mut gpui::TestAppContext) {
-    let (_app, _view, window) = settings_window(cx);
+    let (_app, _view, mut window) = settings_window(cx);
 
     assert!(window.debug_bounds("settings-window").is_some());
     for id in [
@@ -51,7 +51,7 @@ fn the_settings_window_shows_every_persisted_choice(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn choosing_a_theme_writes_it_into_the_app_config(cx: &mut gpui::TestAppContext) {
-    let (app, _view, window) = settings_window(cx);
+    let (app, _view, mut window) = settings_window(cx);
 
     let dark = window.debug_bounds("settings-theme-dark").unwrap();
     window.simulate_click(dark.center(), gpui::Modifiers::default());
@@ -65,7 +65,7 @@ fn choosing_a_theme_writes_it_into_the_app_config(cx: &mut gpui::TestAppContext)
 
 #[gpui::test]
 fn choosing_a_density_writes_it_into_the_app_config(cx: &mut gpui::TestAppContext) {
-    let (app, _view, window) = settings_window(cx);
+    let (app, _view, mut window) = settings_window(cx);
 
     let compact = window.debug_bounds("settings-density-compact").unwrap();
     window.simulate_click(compact.center(), gpui::Modifiers::default());
@@ -79,7 +79,7 @@ fn choosing_a_density_writes_it_into_the_app_config(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn switching_mcp_off_reaches_the_app_config(cx: &mut gpui::TestAppContext) {
-    let (app, _view, window) = settings_window(cx);
+    let (app, _view, mut window) = settings_window(cx);
 
     let toggle = window.debug_bounds("settings-mcp-enabled").unwrap();
     window.simulate_click(toggle.center(), gpui::Modifiers::default());
@@ -92,7 +92,7 @@ fn switching_mcp_off_reaches_the_app_config(cx: &mut gpui::TestAppContext) {
 fn opening_settings_from_the_main_window_does_not_panic(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let locale = Locale::resolve(None);
-    let (view, window) = cx.add_window_view(|window, cx| {
+    let (view, mut window) = window_view(cx, |window, cx| {
         TodoApp::with_config(locale, fixture_clock, Config::default(), None, window, cx)
     });
 
@@ -115,7 +115,7 @@ fn one_instance_does_not_write_away_another_instances_settings(cx: &mut gpui::Te
     let locale = Locale::resolve(None);
 
     // The first instance switches to dark and saves.
-    let (first, window) = cx.add_window_view(|window, cx| {
+    let (first, mut window) = window_view(cx, |window, cx| {
         TodoApp::with_config(
             locale,
             fixture_clock,
@@ -130,7 +130,7 @@ fn one_instance_does_not_write_away_another_instances_settings(cx: &mut gpui::Te
     });
 
     // A second instance, holding the settings it read before that, changes only the density.
-    let (second, other) = cx.add_window_view(|window, cx| {
+    let (second, mut other) = window_view(cx, |window, cx| {
         TodoApp::with_config(
             locale,
             fixture_clock,

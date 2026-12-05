@@ -37,7 +37,7 @@ fn mcp_writes_dismiss_only_same_page_status_undo(cx: &mut gpui::TestAppContext) 
     use logseq_graph::domain::TaskMarker;
     use serde_json::json;
 
-    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    let (graph, view, mut window) = open_graph(cx, "- DOING alpha\n");
     std::fs::write(graph_root(&graph).join("pages/Other.md"), "- DOING beta\n").unwrap();
     window.update(|_, cx| view.update(cx, |app, cx| app.update_graph(None, cx)));
     window.run_until_parked();
@@ -85,7 +85,7 @@ fn mcp_writes_dismiss_only_same_page_status_undo(cx: &mut gpui::TestAppContext) 
             false,
         ),
     ] {
-        let response = call_mcp(&view, window, name, arguments);
+        let response = call_mcp(&view, &mut window, name, arguments);
         assert_eq!(response["isError"], json!(is_error), "{response}");
         window.update(|_, cx| {
             assert_eq!(
@@ -102,7 +102,7 @@ fn mcp_append_keeps_the_task_identity_and_the_unsaved_draft(cx: &mut gpui::TestA
     use logseq_graph::domain::TaskMarker;
     use serde_json::json;
 
-    let (_graph, view, window) = open_graph(cx, "- DOING Parent\n  - Note\n    - Leaf\n");
+    let (_graph, view, mut window) = open_graph(cx, "- DOING Parent\n  - Note\n    - Leaf\n");
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             app.update_graph(Some((0, Change::Status(TaskMarker::Done))), cx);
@@ -126,7 +126,7 @@ fn mcp_append_keeps_the_task_identity_and_the_unsaved_draft(cx: &mut gpui::TestA
     });
     let response = call_mcp(
         &view,
-        window,
+        &mut window,
         "append_progress",
         json!({"task_id": reference, "text": "Agent progress"}),
     );
@@ -153,7 +153,7 @@ fn mcp_append_rebinds_shifted_drafts_and_queued_edits_without_aliasing(
     use logseq_graph::domain::TaskMarker;
     use serde_json::json;
 
-    let (_graph, view, window) = open_graph(cx, "- DOING Same\n- DOING Same\n- DOING Same\n");
+    let (_graph, view, mut window) = open_graph(cx, "- DOING Same\n- DOING Same\n- DOING Same\n");
     let (reply, response) = async_channel::bounded(1);
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
@@ -206,7 +206,7 @@ fn mcp_append_rebinds_shifted_drafts_and_queued_edits_without_aliasing(
 fn folding_dismisses_status_undo_when_its_page_version_changes(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
-    let (graph, view, window) = open_graph(cx, "- DOING Parent\n  - Note\n    - Leaf\n");
+    let (graph, view, mut window) = open_graph(cx, "- DOING Parent\n  - Note\n    - Leaf\n");
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
@@ -237,7 +237,7 @@ fn folding_dismisses_status_undo_when_its_page_version_changes(cx: &mut gpui::Te
 fn non_writing_edits_keep_status_undo(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
-    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    let (graph, view, mut window) = open_graph(cx, "- DOING alpha\n");
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
@@ -274,7 +274,7 @@ fn non_writing_edits_keep_status_undo(cx: &mut gpui::TestAppContext) {
 fn folding_another_page_keeps_status_undo(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
-    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    let (graph, view, mut window) = open_graph(cx, "- DOING alpha\n");
     let other = graph_root(&graph).join("pages/Other.md");
     std::fs::write(&other, "- DOING beta\n  - Note\n").unwrap();
     window.update(|_, cx| view.update(cx, |app, cx| app.update_graph(None, cx)));
@@ -321,7 +321,7 @@ fn folding_another_page_keeps_status_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn jump_shortcut_opens_the_selected_blocks_logseq_url(cx: &mut gpui::TestAppContext) {
-    let (_graph, _view, window) = open_graph(cx, &durable_page("alpha"));
+    let (_graph, _view, mut window) = open_graph(cx, &durable_page("alpha"));
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("o");
@@ -337,7 +337,7 @@ fn jump_keeps_the_editor_and_queued_edit_on_the_new_id(cx: &mut gpui::TestAppCon
     use logseq_graph::domain::TaskMarker;
 
     let executor = cx.executor();
-    let (_graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    let (_graph, view, mut window) = open_graph(cx, "- DOING alpha\n");
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("e");
     let original = window.update(|_, cx| {
@@ -360,7 +360,7 @@ fn jump_keeps_the_editor_and_queued_edit_on_the_new_id(cx: &mut gpui::TestAppCon
         assert_eq!(app.selected.as_ref(), Some(task.id()));
         assert_eq!(task.status, TaskMarker::Todo);
     });
-    let id = ids_by_title(window, &view)["alpha"].clone();
+    let id = ids_by_title(&mut window, &view)["alpha"].clone();
     let block_id = id.as_ref().strip_prefix("id:").unwrap();
     assert_eq!(cx.opened_url(), None);
     executor.advance_clock(std::time::Duration::from_millis(2500));
@@ -378,7 +378,7 @@ fn jumping_from_a_deadline_task_saves_the_draft_and_leaves_it_editable(
     use logseq_graph::domain::TaskMarker;
 
     let deadline = "  DEADLINE: <2026-12-01 Tue>\n";
-    let (graph, view, window) = open_graph(cx, &format!("- DOING alpha\n{deadline}"));
+    let (graph, view, mut window) = open_graph(cx, &format!("- DOING alpha\n{deadline}"));
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("e");
     let original = window.update(|window, cx| {
@@ -423,7 +423,7 @@ fn jumping_from_a_deadline_task_saves_the_draft_and_leaves_it_editable(
 fn status_undo_survives_a_jump_that_assigns_an_id(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
-    let (graph, view, window) = open_graph(cx, "- DOING alpha\n");
+    let (graph, view, mut window) = open_graph(cx, "- DOING alpha\n");
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             app.update_graph(Some((0, Change::Status(TaskMarker::Todo))), cx);
@@ -437,7 +437,7 @@ fn status_undo_survives_a_jump_that_assigns_an_id(cx: &mut gpui::TestAppContext)
         });
     });
     window.run_until_parked();
-    let durable = ids_by_title(window, &view)["alpha"].clone();
+    let durable = ids_by_title(&mut window, &view)["alpha"].clone();
     let block_id = durable.as_ref().strip_prefix("id:").unwrap();
     window.update(|_, cx| view.update(cx, |app, cx| app.undo_status(cx)));
     window.run_until_parked();
@@ -445,15 +445,15 @@ fn status_undo_survives_a_jump_that_assigns_an_id(cx: &mut gpui::TestAppContext)
         std::fs::read_to_string(page_path(&graph)).unwrap(),
         format!("- DOING alpha\n  id:: {block_id}\n")
     );
-    assert_eq!(ids_by_title(window, &view)["alpha"], durable);
+    assert_eq!(ids_by_title(&mut window, &view)["alpha"], durable);
 }
 
 #[gpui::test]
 fn back_to_back_edits_both_take_effect(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
-    let ids = ids_by_title(window, &view);
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    let ids = ids_by_title(&mut window, &view);
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             let alpha = app.task_index(&ids["alpha"]).unwrap();
@@ -493,8 +493,8 @@ fn back_to_back_edits_both_take_effect(cx: &mut gpui::TestAppContext) {
 fn an_edit_issued_during_a_refresh_still_lands(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
-    let ids = ids_by_title(window, &view);
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    let ids = ids_by_title(&mut window, &view);
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             let alpha = app.task_index(&ids["alpha"]).unwrap();
@@ -529,15 +529,15 @@ fn an_edit_issued_during_a_refresh_still_lands(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn selection_survives_a_refresh_that_reorders_tasks(cx: &mut gpui::TestAppContext) {
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
-    let ids = ids_by_title(window, &view);
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    let ids = ids_by_title(&mut window, &view);
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("j");
     assert_eq!(
         window.update(|_, cx| view.read(cx).selected.clone()),
         Some(ids["beta"].clone())
     );
-    refresh(&graph, &reordered_page(), &view, window);
+    refresh(&graph, &reordered_page(), &view, &mut window);
     assert_eq!(
         window.update(|_, cx| view.read(cx).selected.clone()),
         Some(ids["beta"].clone())

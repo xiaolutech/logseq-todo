@@ -9,7 +9,7 @@ fn folding_a_completed_subtask_preserves_its_local_completion_history(
     use gpui::Modifiers;
     use logseq_graph::domain::TaskMarker;
 
-    let (_graph, view, window) = open_rooted_graph(
+    let (_graph, view, mut window) = open_rooted_graph(
         cx,
         "- DOING Parent\n  - DOING Child\n    SCHEDULED: <2026-12-01 Tue>\n    - Leaf\n",
     );
@@ -49,7 +49,7 @@ fn blank_outline_branches_keep_their_own_fold_controls(cx: &mut gpui::TestAppCon
     use gpui::Modifiers;
 
     let source = "- DOING Parent\n  - Previous note\n  -\n    - Child note\n  - Last note\n";
-    let (graph, view, window) = open_rooted_graph(cx, source);
+    let (graph, view, mut window) = open_rooted_graph(cx, source);
     window.simulate_keystrokes("j e");
     window.run_until_parked();
     let toggle = window.debug_bounds("toggle-outline").unwrap();
@@ -78,7 +78,7 @@ use gpui::Modifiers;
 fn zoom_folds_persist_for_tasks_and_notes_without_changing_list_folds(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (graph, view, window) = open_rooted_graph(
+    let (graph, view, mut window) = open_rooted_graph(
         cx,
         "- DOING Parent\n  - Notes\n    - Leaf\n  - DOING Child\n    - DOING Grandchild\n  - Last note\n",
     );
@@ -97,14 +97,14 @@ fn zoom_folds_persist_for_tasks_and_notes_without_changing_list_folds(
             .debug_bounds("task-outline")
             .map(|bounds| bounds.size.height)
     };
-    let mut previous = height(window).unwrap();
+    let mut previous = height(&mut window).unwrap();
     for index in [0, 1] {
         let toggle = window.update(|window, _| {
             gpui_base::test_support::find_all(window, &[], &"toggle-outline".into())[index].bounds()
         });
         window.simulate_click(toggle.center(), Modifiers::default());
         window.run_until_parked();
-        let current = height(window).unwrap();
+        let current = height(&mut window).unwrap();
         assert!(
             current < previous,
             "folding hides descendants: {current:?} < {previous:?}"
@@ -119,11 +119,11 @@ fn zoom_folds_persist_for_tasks_and_notes_without_changing_list_folds(
     );
     window.simulate_keystrokes("escape e");
     window.run_until_parked();
-    assert_eq!(height(window), Some(previous));
+    assert_eq!(height(&mut window), Some(previous));
     let root_toggle = window.debug_bounds("toggle-root-outline").unwrap();
     window.simulate_click(root_toggle.center(), Modifiers::default());
     window.run_until_parked();
-    assert_eq!(height(window), None);
+    assert_eq!(height(&mut window), None);
     window.simulate_keystrokes("escape");
     window.run_until_parked();
     window.update(|_, cx| {
@@ -140,16 +140,17 @@ fn zoom_folds_persist_for_tasks_and_notes_without_changing_list_folds(
     });
     window.simulate_keystrokes("e");
     window.run_until_parked();
-    assert_eq!(height(window), None);
+    assert_eq!(height(&mut window), None);
     let root_toggle = window.debug_bounds("toggle-root-outline").unwrap();
     window.simulate_click(root_toggle.center(), Modifiers::default());
     window.run_until_parked();
-    assert_eq!(height(window), Some(previous));
+    assert_eq!(height(&mut window), Some(previous));
 }
 
 #[gpui::test]
 fn folding_zoom_keeps_an_unsaved_title_and_logseq_properties(cx: &mut gpui::TestAppContext) {
-    let (graph, view, window) = open_rooted_graph(cx, "- DOING Parent\n  - Notes\n    - Leaf\n");
+    let (graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING Parent\n  - Notes\n    - Leaf\n");
     window.simulate_keystrokes("j e");
     window.update(|window, cx| {
         let input = view.read(cx).editor.as_ref().unwrap().input.clone();
@@ -179,7 +180,7 @@ fn explicit_open_buttons_drill_through_nested_task_zoom(cx: &mut gpui::TestAppCo
     let source: String = (0..12)
         .map(|level| format!("{}- DOING Level {level}\n", "  ".repeat(level)))
         .collect();
-    let (_graph, view, window) = open_rooted_graph(cx, &source);
+    let (_graph, view, mut window) = open_rooted_graph(cx, &source);
     for level in 0..12 {
         let open = window.update(|window, _| {
             gpui_base::test_support::find_all(window, &[], &"open-task".into())
@@ -218,7 +219,7 @@ fn narrow_zoom_scrolls_the_entire_outline(cx: &mut gpui::TestAppContext) {
             .map(|i| format!("  - Note {i}\n"))
             .collect::<String>()
     );
-    let (_graph, _view, window) = open_rooted_graph(cx, &source);
+    let (_graph, _view, mut window) = open_rooted_graph(cx, &source);
     window.simulate_resize(size(px(860.), px(550.)));
     window.simulate_keystrokes("j e");
     window.run_until_parked();
@@ -253,7 +254,7 @@ fn zoom_header_and_chips_stay_put_while_the_outline_scrolls(cx: &mut gpui::TestA
             .map(|i| format!("  - Note {i}\n"))
             .collect::<String>()
     );
-    let (_graph, _view, window) = open_rooted_graph(cx, &source);
+    let (_graph, _view, mut window) = open_rooted_graph(cx, &source);
     window.simulate_resize(size(px(860.), px(550.)));
     window.simulate_keystrokes("j e");
     window.run_until_parked();
@@ -304,7 +305,7 @@ fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
         "- DOING {}\n",
         "Review onboarding copy 中文检查 with accessibility and localized privacy notes ".repeat(4)
     );
-    let (_graph, view, window) = open_rooted_graph(cx, &source);
+    let (_graph, view, mut window) = open_rooted_graph(cx, &source);
     window.simulate_keystrokes("j e");
     window.run_until_parked();
     let input = window.update(|_, cx| view.read(cx).editor.as_ref().unwrap().input.clone());
@@ -324,7 +325,7 @@ fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn zoom_replaces_the_list_and_escape_saves_before_returning(cx: &mut gpui::TestAppContext) {
-    let (graph, view, window) = open_rooted_graph(
+    let (graph, view, mut window) = open_rooted_graph(
         cx,
         "- DOING Parent\n  - Note before\n  - TODO Child\n    - Nested note\n",
     );
@@ -353,7 +354,7 @@ fn zoom_replaces_the_list_and_escape_saves_before_returning(cx: &mut gpui::TestA
 
 #[gpui::test]
 fn switching_views_from_zoom_saves_the_draft(cx: &mut gpui::TestAppContext) {
-    let (graph, view, window) = open_rooted_graph(cx, "- DOING Parent\n");
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Parent\n");
     window.simulate_keystrokes("j e");
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
@@ -381,8 +382,8 @@ fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppCo
     use gpui_component::menu::PopupMenuItem;
     use logseq_graph::domain::{Priority, TaskMarker};
 
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
-    let ids = ids_by_title(window, &view);
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    let ids = ids_by_title(&mut window, &view);
     let items = window.update(|_, cx| {
         view.update(cx, |app, cx| {
             let edits = app
@@ -404,7 +405,7 @@ fn open_task_menu_items_follow_their_task_after_reorder(cx: &mut gpui::TestAppCo
             ]
         })
     });
-    refresh(&graph, &reordered_page(), &view, window);
+    refresh(&graph, &reordered_page(), &view, &mut window);
     for item in items {
         let PopupMenuItem::Item {
             handler: Some(handler),
@@ -428,8 +429,8 @@ fn task_menu_actions_are_scoped_to_the_graph_that_created_them(cx: &mut gpui::Te
     use logseq_graph::domain::TaskMarker;
 
     let source = durable_page("alpha");
-    let (previous, view, window) = open_graph(cx, &source);
-    let id = ids_by_title(window, &view)["alpha"].clone();
+    let (previous, view, mut window) = open_graph(cx, &source);
+    let id = ids_by_title(&mut window, &view)["alpha"].clone();
     let item = window.update(|_, cx| {
         view.update(cx, |app, cx| {
             task_menu_item(
@@ -454,7 +455,7 @@ fn task_menu_actions_are_scoped_to_the_graph_that_created_them(cx: &mut gpui::Te
         });
     });
     window.run_until_parked();
-    assert_eq!(ids_by_title(window, &view)["another graph's task"], id);
+    assert_eq!(ids_by_title(&mut window, &view)["another graph's task"], id);
     let PopupMenuItem::Item {
         handler: Some(handler),
         ..
@@ -476,8 +477,8 @@ fn task_menu_actions_are_scoped_to_the_graph_that_created_them(cx: &mut gpui::Te
 
 #[gpui::test]
 fn the_editor_stays_bound_to_its_task_across_a_refresh(cx: &mut gpui::TestAppContext) {
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
-    let ids = ids_by_title(window, &view);
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    let ids = ids_by_title(&mut window, &view);
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("e");
     assert_eq!(
@@ -488,7 +489,7 @@ fn the_editor_stays_bound_to_its_task_across_a_refresh(cx: &mut gpui::TestAppCon
             .map(|editor| editor.task.clone())),
         Some(ids["alpha"].clone())
     );
-    refresh(&graph, &reordered_page(), &view, window);
+    refresh(&graph, &reordered_page(), &view, &mut window);
     let editing = window.update(|_, cx| {
         let app = view.read(cx);
         let editor = app.editor.as_ref()?;
@@ -500,7 +501,7 @@ fn the_editor_stays_bound_to_its_task_across_a_refresh(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn an_external_title_change_keeps_the_unsaved_draft(cx: &mut gpui::TestAppContext) {
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("e");
     window.update(|window, cx| {
@@ -511,7 +512,7 @@ fn an_external_title_change_keeps_the_unsaved_draft(cx: &mut gpui::TestAppContex
                 .update(cx, |input, cx| input.set_value("unsaved draft", window, cx));
         });
     });
-    refresh(&graph, &durable_page("alpha rewritten"), &view, window);
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
     assert_eq!(
         window.update(|_, cx| view.read(cx).external_draft.clone()),
         Some("unsaved draft".to_owned())
@@ -521,7 +522,7 @@ fn an_external_title_change_keeps_the_unsaved_draft(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn a_rejected_title_save_does_not_retry_against_the_external_title(cx: &mut gpui::TestAppContext) {
-    let (graph, view, window) = open_graph(cx, &durable_page("alpha"));
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
     window.simulate_keystrokes("j");
     window.simulate_keystrokes("e");
     window.update(|window, cx| {
