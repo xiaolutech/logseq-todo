@@ -61,22 +61,9 @@ impl Sidebar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(p.muted))
-                            .child(self.locale.text("app-name")),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "app-version".into())
-                            .text_size(px(10.))
-                            .line_height(px(13.))
-                            .text_color(rgb(p.faint))
-                            .child(format!("v{}", logseq_todo::VERSION)),
-                    ),
+                    .text_size(px(11.))
+                    .text_color(rgb(p.muted))
+                    .child(self.locale.text("app-name")),
             )
             .child(settings)
     }

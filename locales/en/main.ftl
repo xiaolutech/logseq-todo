@@ -210,6 +210,7 @@ settings-graph = Graph
 settings-graph-none = None chosen
 settings-graph-choose = Choose…
 settings-graph-clear = Clear
+settings-graph-rescan = Rescan
 settings-graph-hint = Opened at startup, ahead of the graph opened last.
 settings-mcp = MCP server
 settings-mcp-enabled = Enabled

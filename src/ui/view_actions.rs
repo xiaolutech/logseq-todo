@@ -28,6 +28,7 @@ pub(super) enum ViewAction {
     CalendarMode(CalendarMode),
     OpenDay(NaiveDate),
     CloseDay(NaiveDate),
+    ToggleTheme,
 }
 
 type Dispatch = dyn Fn(ViewAction, &mut Window, &mut App);
@@ -127,6 +128,7 @@ impl TodoApp {
                 self.focus.focus(window, cx);
                 cx.notify();
             }
+            ViewAction::ToggleTheme => self.toggle_theme(window, cx),
             ViewAction::CloseDay(day) => {
                 if self.calendar_popup == Some(day) {
                     self.calendar_popup = None;

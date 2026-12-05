@@ -15,13 +15,16 @@ impl TodoApp {
             .flex_col()
             .gap(px(2.))
             .when(self.graph_open(), |el| {
+                // The heading already sits in the content column, so the filter row inherits its
+                // edges: the search field, the tag filter and the theme toggle end where the task
+                // cards end instead of floating on the window's own margin.
                 el.child(
-                    div().h(px(40.)).flex().justify_end().pr_8().child(
-                        div()
-                            .w(px(300.))
-                            .max_w_full()
-                            .child(self.filter_controls(true, p, cx)),
-                    ),
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .pb(px(6.))
+                        .child(self.filter_controls(true, p, cx)),
                 )
             })
             .child(

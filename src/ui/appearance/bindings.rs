@@ -124,9 +124,11 @@ impl TodoApp {
             selected: self.filters.tag.clone(),
             tags: self.view_tags(),
             compact,
+            dark: self.dark,
             locale: self.locale,
             palette: p,
             on_tag: self.view_actions(cx).map(ViewAction::SetTag),
+            on_theme: self.view_actions(cx).map(|()| ViewAction::ToggleTheme),
         }
     }
 

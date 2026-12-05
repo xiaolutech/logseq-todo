@@ -410,6 +410,16 @@ impl SettingsView {
             });
 
         let app = self.app.clone();
+        let rescan = Button::new("settings-rescan-graph")
+            .debug_selector(|| "settings-rescan-graph".into())
+            .small()
+            .ghost()
+            .label(locale.text("settings-graph-rescan"))
+            .on_click(move |_, _window, cx| {
+                app.update(cx, |todo, cx| todo.update_graph(None, cx)).ok();
+            });
+
+        let app = self.app.clone();
         let this = cx.entity().downgrade();
         let clear = Button::new("settings-default-graph-clear")
             .small()
@@ -438,7 +448,8 @@ impl SettingsView {
                             .items_center()
                             .gap_2()
                             .child(pick)
-                            .child(clear),
+                            .child(clear)
+                            .child(rescan),
                     ),
             )
     }
@@ -542,6 +553,7 @@ impl SettingsView {
             .child(self.title("settings-about", self.locale, p))
             .child(
                 div()
+                    .debug_selector(|| "settings-version".into())
                     .text_sm()
                     .text_color(rgb(p.ink))
                     .child(SharedString::from(format!(

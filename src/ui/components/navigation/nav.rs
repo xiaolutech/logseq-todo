@@ -46,15 +46,15 @@ impl RenderOnce for NavItem {
             .text_size(px(13.))
             .rounded(px(6.))
             .when(selected, |el| {
-                el.bg(rgb(p.rail_selected))
-                    .text_color(rgb(p.rail_selected_ink))
+                el.bg(rgb(p.selected))
+                    .text_color(rgb(p.blue_ink))
                     .font_weight(FontWeight::MEDIUM)
             })
             .hover(move |el| {
                 el.bg(rgb(if selected {
-                    p.rail_selected
+                    p.selected
                 } else {
-                    mixed_color(p.rail, p.rail_selected, 0.6)
+                    mixed_color(p.rail, p.ink, 0.06)
                 }))
             })
             .cursor_pointer()
@@ -66,14 +66,12 @@ impl RenderOnce for NavItem {
                     .items_center()
                     .justify_center()
                     .child(match icon {
-                        Some(path) => {
-                            glyph(path, 16., if selected { p.rail_selected_ink } else { tone })
-                                .into_any_element()
-                        }
+                        Some(path) => glyph(path, 16., if selected { p.blue_ink } else { tone })
+                            .into_any_element(),
                         None => div()
                             .size(px(8.))
                             .rounded_full()
-                            .bg(rgb(if selected { p.rail_selected_ink } else { tone }))
+                            .bg(rgb(if selected { p.blue_ink } else { tone }))
                             .into_any_element(),
                     }),
             )
@@ -90,7 +88,7 @@ impl RenderOnce for NavItem {
                         .text_right()
                         .text_size(px(12.))
                         .text_color(rgb(if selected {
-                            p.rail_selected_ink
+                            p.blue_ink
                         } else if view == View::Overdue {
                             p.red
                         } else {

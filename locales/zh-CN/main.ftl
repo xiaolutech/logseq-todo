@@ -172,6 +172,7 @@ settings-graph = 图谱
 settings-graph-none = 未选择
 settings-graph-choose = 选择…
 settings-graph-clear = 清除
+settings-graph-rescan = 重新扫描
 settings-graph-hint = 启动时优先打开，取代上次打开的图谱。
 settings-mcp = MCP 服务
 settings-mcp-enabled = 启用

@@ -4,11 +4,7 @@ use gpui::{
     AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Render, WeakEntity, Window,
     deferred, div, list, prelude::*, px, rgb,
 };
-use gpui_component::{
-    Icon, InteractiveElementExt as _, Sizable,
-    button::{Button, ButtonVariants},
-    calendar::Date,
-};
+use gpui_component::{InteractiveElementExt as _, calendar::Date};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{
     presentation::{TaskHierarchy, nest_task_groups, task_hierarchy},
@@ -274,26 +270,6 @@ impl TodoApp {
         )
     }
 
-    fn theme_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let lang = self.locale;
-        div().absolute().top_3().right_8().child(
-            Button::new("toolbar-theme")
-                .small()
-                .ghost()
-                .icon(Icon::empty().path(if self.dark {
-                    "icons/sun.svg"
-                } else {
-                    "icons/moon.svg"
-                }))
-                .tooltip(lang.text(if self.dark {
-                    "theme-light"
-                } else {
-                    "theme-dark"
-                }))
-                .on_click(cx.listener(|app, _, window, cx| app.toggle_theme(window, cx))),
-        )
-    }
-
     fn titlebar_drag_region(cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("titlebar-drag-region")
@@ -483,8 +459,7 @@ impl Render for TodoApp {
                             .child(content)
                             .when_some(self.undo_toast(p, cx), |el, toast| {
                                 el.child(deferred(toast).with_priority(2))
-                            })
-                            .when(self.editor.is_none(), |el| el.child(self.theme_toolbar(cx))),
+                            }),
                     ),
             )
     }
