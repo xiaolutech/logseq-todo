@@ -173,14 +173,12 @@ impl TodoApp {
                 section,
                 first,
                 count,
-                gap,
+                ..
             } => div()
-                .when(gap, |el| el.pt(px(10.)))
                 .child(self.section_header(section, &self.tasks[first], count, p))
                 .into_any_element(),
             Entry::Task { index } => self.task_row(index, hierarchy, p, cx),
             Entry::Completed(count) => div()
-                .pt(px(10.))
                 .child(self.completed_header(count, p))
                 .into_any_element(),
             Entry::Activity { known, gap } => div()
@@ -303,7 +301,12 @@ impl TodoApp {
                 let gap = i
                     .checked_sub(1)
                     .and_then(|index| entries.get(index))
-                    .is_some_and(|entry| matches!(entry, Entry::Section { gap: true, .. }));
+                    .is_some_and(|entry| {
+                        matches!(
+                            entry,
+                            Entry::Section { gap: true, .. } | Entry::Completed(_)
+                        )
+                    });
                 let card = div()
                     .when(slot.header, |el| {
                         el.border_1()
@@ -470,4 +473,39 @@ fn card_slots(entries: &[Entry]) -> Vec<CardSlot> {
         }
     }
     slots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A completed section is a section: it opens a card, its rows sit inside it, and the card
+    /// closes on the last row — the same shape as any other group.
+    #[test]
+    fn a_completed_section_wraps_its_rows_in_one_card() {
+        let entries = vec![
+            Entry::Section {
+                section: Group::Working,
+                first: 0,
+                count: 1,
+                gap: false,
+            },
+            Entry::Task { index: 0 },
+            Entry::Completed(2),
+            Entry::Task { index: 1 },
+            Entry::Task { index: 2 },
+        ];
+        let slots = card_slots(&entries);
+        assert!(slots[0].header && !slots[0].row && !slots[0].last);
+        assert!(
+            !slots[1].header && slots[1].row && slots[1].last,
+            "a one-row section closes on that row"
+        );
+        assert!(slots[2].header, "completed opens its own card");
+        assert!(slots[3].row && !slots[3].last);
+        assert!(
+            slots[4].row && slots[4].last,
+            "the completed card closes on its last row"
+        );
+    }
 }
