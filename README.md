@@ -11,6 +11,8 @@ companion to the Markdown workflow.)
 - A task written in a journal page is dated by that page, and the calendar keeps that day next to the day it is planned or due
 - A task's nested bullets appear indented beneath its title in the list
 - Edit a task's text, status, priority, scheduled date, and deadline in a detail pane
+- A repeating task shows how often it repeats, and the detail pane sets, changes or clears that
+  rhythm; completing it moves the date on and leaves the next occurrence where Logseq expects it
 - Open a task's source block in Logseq from its detail pane or with `o` in the task list; this may add an `id::` property to the block
 - Keyboard shortcuts for navigation, completion, start/pause, and editing
 - Follows your system language (English, 简体中文); pick one in Settings or set `LOGSEQ_TODO_LANGUAGE`
