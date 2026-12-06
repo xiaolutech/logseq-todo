@@ -9,12 +9,12 @@ use gpui_component::{
     date_picker::{DatePicker, DatePickerState, DateRangePreset},
     input::{Textarea, TextareaState},
 };
-use logseq_todo::tasks::{BlockFold, Task, TaskId};
+use logseq_todo::tasks::{BlockFold, Cadence, RepeatUnit, Task, TaskId};
 
 use super::TaskAction;
 use super::fold::FoldToggle;
 use super::marker::StatusCircle;
-use super::menu::{priority_menu, status_menu};
+use super::menu::{RepeatMenu, RepeatPickerEvent, priority_menu, repeat_menu, status_menu};
 use super::outline::{OutlineRow, TaskOutline};
 use super::priority::{priority_flag, priority_ghost};
 use super::source::TaskSource;
@@ -31,6 +31,48 @@ pub(in crate::ui) enum TaskDetailsEvent {
     Select(TaskId),
     EditSubtask(TaskId, TaskAction),
     FoldBlock(BlockFold, bool),
+    /// The repeat menu asked for the full editor.
+    EditRepeat,
+    /// One change inside the hand-written repeat editor.
+    RepeatEditor(RepeatEditorAction),
+}
+
+/// A change the repeat editor asks for. The host owns the draft and the write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum RepeatEditorAction {
+    Count(u32),
+    Unit(RepeatUnit),
+    Cadence(Cadence),
+    Save,
+    Clear,
+    Close,
+}
+
+/// The day a draft's next occurrence lands on, from the task's own stamp.
+///
+/// This mirrors the library's arithmetic for the four calendar units, which is all the preview
+/// needs: it answers "where does this put the task", not "what will the write store". A draft in
+/// hours is left to the library, because hours cross a day boundary and a DST shift.
+fn next_occurrence(
+    task: &Task,
+    draft: crate::ui::editor::RepeatDraft,
+    _today: NaiveDate,
+) -> Option<NaiveDate> {
+    let from = task
+        .date(logseq_graph::domain::PlanningKind::Scheduled)
+        .or_else(|| task.date(logseq_graph::domain::PlanningKind::Deadline))?;
+    let step = i64::from(draft.count.max(1));
+    match draft.unit {
+        RepeatUnit::Hour => None,
+        RepeatUnit::Day => from.checked_add_days(Days::new(step as u64)),
+        RepeatUnit::Week => from.checked_add_days(Days::new((step * 7) as u64)),
+        RepeatUnit::Month => {
+            from.checked_add_months(chrono::Months::new(u32::try_from(step).ok()?))
+        }
+        RepeatUnit::Year => {
+            from.checked_add_months(chrono::Months::new(u32::try_from(step * 12).ok()?))
+        }
+    }
 }
 
 /// The full-width task zoom. The caller owns the draft, planning inputs and resolved outline.
@@ -45,6 +87,8 @@ pub(in crate::ui) struct TaskDetails {
     pub input: Entity<TextareaState>,
     /// SCHEDULED, then DEADLINE.
     pub dates: [Entity<DatePickerState>; 2],
+    /// The hand-written repetition being edited, when the reader opened that editor.
+    pub repeat: Option<crate::ui::editor::RepeatDraft>,
     pub locale: Locale,
     pub today: NaiveDate,
     pub busy: bool,
@@ -103,7 +147,10 @@ impl RenderOnce for TaskDetails {
                                 } else {
                                     self.locale.text("save-hint")
                                 }),
-                        ),
+                        )
+                        .when_some(self.repeat, |el, draft| {
+                            el.child(div().ml(px(32.)).child(self.repeat_editor(draft)))
+                        }),
                 ),
             );
         // The only scrolling content: the outline, in the same centered 768px column.
@@ -303,6 +350,11 @@ impl TaskDetails {
                     .child(field(lang.text("deadline-short")))
                     .child(self.date_field(&self.dates[1])),
             )
+            .child(
+                chip()
+                    .child(field(lang.text("repeat")))
+                    .child(self.repeat_field(lang, p, window, cx)),
+            )
             .when_some(self.progress, |el, (completed, total)| {
                 el.child(
                     chip().child(field(lang.text("progress"))).child(
@@ -328,6 +380,266 @@ impl TaskDetails {
                     ),
                 )
             })
+    }
+
+    /// The hand-written repeat editor: a count, a unit, and what a completion does.
+    ///
+    /// The three cadences differ in behaviour a symbol cannot convey, so each carries a sentence.
+    /// The preview names the rule it will write and the day it lands on, because the whole point of
+    /// offering a form is that the reader does not have to know the grammar.
+    fn repeat_editor(&self, draft: crate::ui::editor::RepeatDraft) -> gpui::Stateful<Div> {
+        let (lang, p, today) = (self.locale, self.palette, self.today);
+        let on_event = self.on_event.clone();
+        let emit = |action: RepeatEditorAction| {
+            let on_event = on_event.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                on_event.emit(TaskDetailsEvent::RepeatEditor(action), window, cx);
+            }
+        };
+        let units = RepeatUnit::ALL.map(|unit| {
+            let chosen = unit == draft.unit;
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "repeat-unit-{}",
+                    unit.as_str()
+                )))
+                .debug_selector(move || format!("repeat-unit-{}", unit.as_str()))
+                .h(px(28.))
+                .px_3()
+                .flex()
+                .items_center()
+                .rounded(Tokens::RADIUS_MD)
+                .border_1()
+                .border_color(rgb(if chosen { p.blue } else { p.line }))
+                .when(chosen, |el| el.bg(rgb(p.blue_tint)))
+                .text_size(Tokens::TEXT_BODY)
+                .text_color(rgb(if chosen { p.blue_ink } else { p.muted }))
+                .cursor_pointer()
+                .hover(|el| el.bg(rgb(p.hover)))
+                .on_click(emit(RepeatEditorAction::Unit(unit)))
+                .child(lang.repeat_unit(unit))
+        });
+        let cadences = Cadence::ALL.map(|cadence| {
+            let chosen = cadence == draft.cadence;
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "repeat-cadence-{}",
+                    cadence.as_str()
+                )))
+                .debug_selector(move || format!("repeat-cadence-{}", cadence.as_str()))
+                .flex_1()
+                .p_2()
+                .rounded(Tokens::RADIUS_MD)
+                .border_1()
+                .border_color(rgb(if chosen { p.blue } else { p.line }))
+                .when(chosen, |el| el.bg(rgb(p.blue_tint)))
+                .cursor_pointer()
+                .hover(|el| el.bg(rgb(p.hover)))
+                .on_click(emit(RepeatEditorAction::Cadence(cadence)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(Tokens::SPACE_6)
+                        .child(
+                            div()
+                                .text_size(Tokens::TEXT_XSMALL)
+                                .text_color(rgb(if chosen { p.blue } else { p.faint }))
+                                .child(cadence.as_str()),
+                        )
+                        .child(
+                            div()
+                                .text_size(Tokens::TEXT_BODY)
+                                .text_color(rgb(p.ink))
+                                .child(lang.repeat_cadence(cadence)),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt_1()
+                        .text_size(Tokens::TEXT_XSMALL)
+                        .line_height(px(15.))
+                        .text_color(rgb(p.faint))
+                        .child(lang.repeat_cadence_hint(cadence)),
+                )
+        });
+        let next = next_occurrence(&self.task, draft, today);
+        div()
+            .id("repeat-editor")
+            .debug_selector(|| "repeat-editor".into())
+            .mt_3()
+            .p_3()
+            .rounded(Tokens::RADIUS_LG)
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.panel))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(Tokens::TEXT_XSMALL)
+                    .text_color(rgb(p.muted))
+                    .child(lang.text("repeat-every")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .rounded(Tokens::RADIUS_MD)
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .bg(rgb(p.canvas))
+                            .child(
+                                Button::new("repeat-dec")
+                                    .ghost()
+                                    .small()
+                                    .label("−")
+                                    .disabled(self.busy || draft.count <= 1)
+                                    .on_click(emit(RepeatEditorAction::Count(
+                                        draft.count.saturating_sub(1).max(1),
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .w(px(34.))
+                                    .text_center()
+                                    .text_size(Tokens::TEXT_BODY_MEDIUM)
+                                    .child(draft.count.to_string()),
+                            )
+                            .child(
+                                Button::new("repeat-inc")
+                                    .ghost()
+                                    .small()
+                                    .label("+")
+                                    .disabled(self.busy)
+                                    .on_click(emit(RepeatEditorAction::Count(draft.count + 1))),
+                            ),
+                    )
+                    .children(units),
+            )
+            .child(
+                div()
+                    .mt_1()
+                    .text_size(Tokens::TEXT_XSMALL)
+                    .text_color(rgb(p.muted))
+                    .child(lang.text("repeat-cadence")),
+            )
+            .child(div().flex().gap_2().children(cadences))
+            .child(
+                div()
+                    .mt_1()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(Tokens::TEXT_XSMALL)
+                    .text_color(rgb(p.muted))
+                    .child(
+                        div()
+                            .font_family("monospace")
+                            .text_color(rgb(p.ink))
+                            .child(draft.repeat().spelling()),
+                    )
+                    .child(div().child(lang.repeat_rhythm(draft.repeat())))
+                    .when_some(next, |el, next| {
+                        el.child(div().ml_auto().child(lang.variable(
+                            "repeat-preview",
+                            "date",
+                            lang.task_date(next, today),
+                        )))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("repeat-clear-repeat")
+                            .ghost()
+                            .small()
+                            .label(lang.text("repeat-remove"))
+                            .disabled(self.busy)
+                            .on_click(emit(RepeatEditorAction::Clear)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("repeat-cancel")
+                            .ghost()
+                            .small()
+                            .label(lang.text("cancel"))
+                            .on_click(emit(RepeatEditorAction::Close)),
+                    )
+                    .child(
+                        Button::new("repeat-save")
+                            .primary()
+                            .small()
+                            .label(lang.text("save"))
+                            .disabled(self.busy)
+                            .on_click(emit(RepeatEditorAction::Save)),
+                    ),
+            )
+    }
+
+    /// The repeat chip: the task's rhythm, said in words, opening the picker.
+    ///
+    /// A task with no repetition offers the same chip with "None" in it, so the control is always
+    /// in the same place — a reader who has never set one can still find where to.
+    fn repeat_field(&self, lang: Locale, p: Palette, window: &mut Window, cx: &mut App) -> Div {
+        let (kind, repeat) = super::repeat_target(&self.task);
+        // Without a stamp there is nowhere to put a repetition, so the control explains that
+        // instead of opening a menu whose every choice would fail.
+        if repeat.is_none() && self.task.planned(kind).is_none() {
+            return div()
+                .text_size(Tokens::TEXT_BODY)
+                .text_color(rgb(p.faint))
+                .child(lang.text("repeat-needs-date"));
+        }
+        let label = repeat.map_or_else(
+            || lang.text("no-repeat"),
+            |repeat| lang.repeat_rhythm(repeat),
+        );
+        let trigger = Button::new("detail-repeat")
+            .small()
+            .ghost()
+            .accessibility_label(format!("{} {label}", lang.text("repeat")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(Tokens::SPACE_4)
+                    .text_color(rgb(if repeat.is_some() { p.ink } else { p.faint }))
+                    .child(label)
+                    .child(div().text_color(rgb(p.faint)).child("▾")),
+            )
+            .disabled(self.busy);
+        // The menu asks for the editor with its own event; the details pane forwards it to the
+        // host, which owns the draft.
+        let on_pick = self.on_event.map(TaskDetailsEvent::Edit);
+        let on_custom = self.on_event.map(|event: RepeatPickerEvent| match event {
+            RepeatPickerEvent::Custom => TaskDetailsEvent::EditRepeat,
+        });
+        div().min_w_0().child(repeat_menu(
+            RepeatMenu {
+                current: repeat,
+                kind,
+                key: usize::MAX,
+                locale: lang,
+                on_pick,
+                on_custom,
+            },
+            trigger,
+            window,
+            cx,
+        ))
     }
 
     fn date_field(&self, state: &Entity<DatePickerState>) -> Div {

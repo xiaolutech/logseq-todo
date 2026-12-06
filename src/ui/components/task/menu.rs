@@ -1,18 +1,25 @@
-use gpui::{App, FocusHandle, KeyBinding, Role, Window, actions, div, prelude::*, px, rgb};
+use gpui::{
+    App, Div, Entity, FocusHandle, KeyBinding, Role, Stateful, Window, actions, div, prelude::*,
+    px, rgb,
+};
 use gpui_component::{
     Theme,
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
-    popover::Popover,
+    popover::{Popover, PopoverState},
 };
-use logseq_graph::domain::{Priority, TaskMarker};
-use logseq_todo::{presentation::STATUS_ORDER, tasks::status_group};
+use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
+use logseq_todo::{
+    presentation::STATUS_ORDER,
+    tasks::{Cadence, Repeat, RepeatUnit, status_group},
+};
 
 use super::TaskAction;
 use super::priority::priority_flag;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix};
+use crate::ui::widgets::glyph;
 
 const PRIORITY_PICKER_CONTEXT: &str = "PriorityPicker";
 
@@ -25,6 +32,8 @@ const PRIORITIES: [Option<Priority>; 4] = [
 
 actions!(priority_picker, [MoveUp, MoveDown, Choose]);
 
+const REPEAT_PICKER_CONTEXT: &str = "RepeatPicker";
+
 /// Bind the keys the compact priority picker listens for. Called once at startup, next to
 /// `gpui_component::init`.
 pub(in crate::ui) fn init(cx: &mut App) {
@@ -32,6 +41,8 @@ pub(in crate::ui) fn init(cx: &mut App) {
         KeyBinding::new("up", MoveUp, Some(PRIORITY_PICKER_CONTEXT)),
         KeyBinding::new("down", MoveDown, Some(PRIORITY_PICKER_CONTEXT)),
         KeyBinding::new("enter", Choose, Some(PRIORITY_PICKER_CONTEXT)),
+        KeyBinding::new("up", MoveUp, Some(REPEAT_PICKER_CONTEXT)),
+        KeyBinding::new("down", MoveDown, Some(REPEAT_PICKER_CONTEXT)),
     ]);
 }
 
@@ -218,4 +229,286 @@ pub(super) fn priority_menu(
                         })
                 }))
         })
+}
+
+/// The rhythms the menu offers before "custom": one step of each calendar unit Logseq has.
+const RHYTHMS: [(u32, RepeatUnit); 4] = [
+    (1, RepeatUnit::Day),
+    (1, RepeatUnit::Week),
+    (1, RepeatUnit::Month),
+    (1, RepeatUnit::Year),
+];
+
+/// Everything the repeat picker needs, as one value: the control is opened from two places (the
+/// row's menu and the details pane) and each passes the same seven facts anyway.
+pub(super) struct RepeatMenu {
+    /// The repetition the task has, which sets the cadence a pick keeps.
+    pub current: Option<Repeat>,
+    /// The field a choice is written to.
+    pub kind: PlanningKind,
+    pub key: usize,
+    pub locale: Locale,
+    pub on_pick: EventHandler<TaskAction>,
+    /// Asked for when the reader wants a count the four rhythms cannot express.
+    pub on_custom: EventHandler<RepeatPickerEvent>,
+}
+
+/// What the repeat picker asks the details pane for beyond a plain write.
+#[derive(Clone, Copy)]
+pub(in crate::ui) enum RepeatPickerEvent {
+    /// Open the full editor, for a count the four rhythms do not offer.
+    Custom,
+}
+
+/// Opens the four common rhythms from `trigger`, keeping the cadence the task already has.
+///
+/// The check marks the *rhythm*, not the whole rule: a task that repeats `.+1w` and is changed to
+/// monthly becomes `.+1m`, because someone who chose "skip to the next" is not asking to be moved
+/// back to "push on every completion" by picking a different unit. The trailing spelling says what
+/// the choice would write, so the rule is never hidden.
+pub(super) fn repeat_menu(
+    menu: RepeatMenu,
+    trigger: Button,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let RepeatMenu {
+        current,
+        kind,
+        key,
+        locale,
+        on_pick,
+        on_custom,
+    } = menu;
+    let cadence = current.map_or(Cadence::Once, |repeat| repeat.cadence);
+    let selected = current.map(|repeat| (repeat.every.count, repeat.every.unit));
+    let position = RHYTHMS
+        .iter()
+        .position(|rhythm| Some(*rhythm) == selected)
+        .unwrap_or(0);
+    let state =
+        window.use_keyed_state(("repeat-picker", key), cx, move |_, cx| RepeatPickerState {
+            selected: position,
+            focus: cx.focus_handle(),
+        });
+    let focus = state.read(cx).focus.clone();
+    let state_for_open = state.clone();
+
+    Popover::new(("repeat-picker", key))
+        .trigger(trigger)
+        .appearance(false)
+        .track_focus(&focus)
+        .on_open_change(move |open, _, cx| {
+            if *open {
+                state_for_open.update(cx, |state, cx| {
+                    state.selected = position;
+                    cx.notify();
+                });
+            }
+        })
+        .content(move |_, _, cx| {
+            let selected = state.read(cx).selected;
+            repeat_picker_body(
+                PickerContext {
+                    palette: Palette::new(Theme::global(cx).is_dark()),
+                    locale,
+                    cadence,
+                    kind,
+                },
+                selected,
+                state.clone(),
+                focus.clone(),
+                cx.entity(),
+                on_pick.clone(),
+                on_custom.clone(),
+            )
+        })
+}
+
+struct RepeatPickerState {
+    selected: usize,
+    focus: FocusHandle,
+}
+
+/// The picker body's fixed context: everything that does not change between one row of the menu
+/// and the next.
+struct PickerContext {
+    palette: Palette,
+    locale: Locale,
+    cadence: Cadence,
+    kind: PlanningKind,
+}
+
+impl PickerContext {
+    /// The rhythm a row stands for, spelled and said in words.
+    fn choice(&self, rhythm: (u32, RepeatUnit)) -> (Repeat, String, String) {
+        let choice = Repeat::new(self.cadence, rhythm.0, rhythm.1);
+        (choice, choice.spelling(), self.locale.repeat_rhythm(choice))
+    }
+}
+
+/// The menu body, split out so the picker closure stays readable.
+fn repeat_picker_body(
+    context: PickerContext,
+    selected: usize,
+    state: Entity<RepeatPickerState>,
+    focus: FocusHandle,
+    popover: Entity<PopoverState>,
+    on_pick: EventHandler<TaskAction>,
+    on_custom: EventHandler<RepeatPickerEvent>,
+) -> Stateful<Div> {
+    let PickerContext {
+        palette,
+        locale,
+        cadence,
+        kind,
+    } = context;
+    let mut body = div()
+        .id("repeat-picker-menu")
+        .debug_selector(|| "repeat-picker-menu".into())
+        .w(px(236.))
+        .p(px(3.))
+        .flex()
+        .flex_col()
+        .gap(px(1.))
+        .rounded(Tokens::RADIUS_LG)
+        .border_1()
+        .border_color(rgb(palette.line))
+        .bg(rgb(palette.canvas))
+        .shadow_md()
+        .track_focus(&focus)
+        .key_context(REPEAT_PICKER_CONTEXT)
+        .on_action({
+            let state = state.clone();
+            let popover = popover.clone();
+            move |_: &MoveUp, _, cx| {
+                state.update(cx, |state, _| {
+                    state.selected = (state.selected + RHYTHMS.len() - 1) % RHYTHMS.len();
+                });
+                popover.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .on_action({
+            let state = state.clone();
+            let popover = popover.clone();
+            move |_: &MoveDown, _, cx| {
+                state.update(cx, |state, _| {
+                    state.selected = (state.selected + 1) % RHYTHMS.len();
+                });
+                popover.update(cx, |_, cx| cx.notify());
+            }
+        });
+    for (index, rhythm) in RHYTHMS.into_iter().enumerate() {
+        let is_selected = index == selected;
+        let (_, spelling, label) = context.choice(rhythm);
+        let popover = popover.clone();
+        let on_pick = on_pick.clone();
+        body = body.child(
+            div()
+                .id(("repeat-choice", index))
+                .debug_selector(move || format!("repeat-choice-{index}"))
+                .role(Role::MenuItem)
+                .aria_label(format!("{label} {spelling}"))
+                .h(px(28.))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(Tokens::SPACE_6)
+                .px(Tokens::SPACE_6)
+                .rounded(Tokens::RADIUS_SM)
+                .when(is_selected, |el| el.bg(rgb(palette.blue_tint)))
+                .when(!is_selected, |el| {
+                    el.hover(|style| style.bg(rgb(palette.hover)))
+                })
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    on_pick.emit(
+                        TaskAction::Repeat(kind, Some((cadence, rhythm.0, rhythm.1))),
+                        window,
+                        cx,
+                    );
+                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                })
+                .child(div().w(px(12.)).flex().text_color(rgb(palette.blue)).child(
+                    if is_selected {
+                        glyph("icons/check.svg", 11., palette.blue).into_any_element()
+                    } else {
+                        div().into_any_element()
+                    },
+                ))
+                .child(div().text_size(Tokens::TEXT_BODY_MEDIUM).child(label))
+                .child(
+                    div()
+                        .ml_auto()
+                        .text_size(Tokens::TEXT_XSMALL)
+                        .text_color(rgb(if is_selected {
+                            palette.blue
+                        } else {
+                            palette.faint
+                        }))
+                        .child(spelling),
+                ),
+        );
+    }
+    // The three behaviours and the way out live behind two trailing rows, so the menu stays four
+    // rhythms plus one way in and one way out.
+    let popover_for_custom = popover.clone();
+    let on_custom_for_custom = on_custom.clone();
+    body = body
+        .child(div().h(px(1.)).mx_1().bg(rgb(palette.line)))
+        .child(
+            div()
+                .id("repeat-custom")
+                .debug_selector(|| "repeat-custom".into())
+                .role(Role::MenuItem)
+                .aria_label(locale.text("repeat-custom"))
+                .h(px(28.))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(Tokens::SPACE_6)
+                .px(Tokens::SPACE_6)
+                .rounded(Tokens::RADIUS_SM)
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(palette.hover)))
+                .on_click(move |_, window, cx| {
+                    on_custom_for_custom.emit(RepeatPickerEvent::Custom, window, cx);
+                    popover_for_custom.update(cx, |state, cx| state.dismiss(window, cx));
+                })
+                .child(div().w(px(12.)))
+                .child(
+                    div()
+                        .text_size(Tokens::TEXT_BODY_MEDIUM)
+                        .child(locale.text("repeat-custom")),
+                ),
+        );
+    let popover_for_none = popover;
+    let on_pick_for_none = on_pick;
+    body.child(
+        div()
+            .id("repeat-none")
+            .debug_selector(|| "repeat-none".into())
+            .role(Role::MenuItem)
+            .aria_label(locale.text("repeat-remove"))
+            .h(px(28.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(Tokens::SPACE_6)
+            .px(Tokens::SPACE_6)
+            .rounded(Tokens::RADIUS_SM)
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(palette.hover)))
+            .on_click(move |_, window, cx| {
+                on_pick_for_none.emit(TaskAction::Repeat(kind, None), window, cx);
+                popover_for_none.update(cx, |state, cx| state.dismiss(window, cx));
+            })
+            .child(div().w(px(12.)))
+            .child(
+                div()
+                    .text_size(Tokens::TEXT_BODY_MEDIUM)
+                    .text_color(rgb(palette.muted))
+                    .child(locale.text("repeat-remove")),
+            ),
+    )
 }

@@ -6,8 +6,8 @@ use std::{
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
 use logseq_graph::document::{PageDocument, PageFacts, PropertyRules};
 use logseq_graph::domain::{
-    BlockId, BlockSelector, PlanningKind, Priority, PropertyValue, QueryBlock, TaskMarker,
-    page_name_key,
+    BlockId, BlockSelector, Cadence, PlanningKind, Priority, PropertyValue, QueryBlock, RepeatUnit,
+    TaskMarker, page_name_key,
 };
 use sha2::{Digest, Sha256};
 
@@ -174,14 +174,53 @@ pub enum DateKind {
     Written,
 }
 
-/// A planning date with the local start time the block wrote.
+/// A planning date with the local start time and repetition the block wrote.
 ///
 /// Logseq keeps the time of a planning stamp; the task list used to discard it. The time is
-/// optional because most stamps are date-only.
+/// optional because most stamps are date-only, and the repetition is optional because most tasks
+/// happen once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Planned {
     pub day: NaiveDate,
     pub time: Option<(u8, u8)>,
+    pub repeat: Option<Repeat>,
+}
+
+/// A planning stamp's repetition, as the block wrote it.
+///
+/// The spelling is parsed once, when the task is read, so a caller compares parts (how often, by
+/// which unit) instead of the string. [`Repeat::spelling`] writes it back in the canonical form
+/// Logseq accepts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Repeat {
+    pub every: RepeatEvery,
+    pub cadence: Cadence,
+}
+
+/// How often a repeating task comes back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RepeatEvery {
+    pub count: u32,
+    pub unit: RepeatUnit,
+}
+
+impl Repeat {
+    pub fn new(cadence: Cadence, count: u32, unit: RepeatUnit) -> Self {
+        Self {
+            every: RepeatEvery { count, unit },
+            cadence,
+        }
+    }
+
+    /// The canonical spelling Logseq writes: the cadence prefix, the count and the unit.
+    pub fn spelling(self) -> String {
+        format!(
+            "{}{}{}",
+            self.cadence.as_str(),
+            self.every.count,
+            self.every.unit.as_str()
+        )
+    }
 }
 
 impl DateKind {
@@ -313,6 +352,13 @@ impl Task {
         Some(Planned {
             day: NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)?,
             time: stamp.time(),
+            repeat: stamp.repetition().map(|repetition| Repeat {
+                every: RepeatEvery {
+                    count: repetition.count(),
+                    unit: repetition.unit(),
+                },
+                cadence: repetition.cadence(),
+            }),
         })
     }
 

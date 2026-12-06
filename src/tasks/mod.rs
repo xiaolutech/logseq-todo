@@ -10,8 +10,10 @@ mod task;
 mod view;
 
 pub use change::{Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError};
+pub use logseq_graph::domain::{Cadence, RepeatUnit};
 pub use store::{CreateResult, NewTaskParent, PartialCreate, TaskStore};
 pub use task::{
-    BlockFold, ChildBullet, DateKind, OutlineEntry, Planned, Tag, Task, TaskId, TaskSearch,
+    BlockFold, ChildBullet, DateKind, OutlineEntry, Planned, Repeat, RepeatEvery, Tag, Task,
+    TaskId, TaskSearch,
 };
 pub use view::{View, deadline_soon, status_group};

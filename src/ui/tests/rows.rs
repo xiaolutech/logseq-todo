@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use gpui::IntoElement as _;
 
 use super::*;
+use crate::ui::components::task::RepeatEditorAction;
+use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit};
 
 #[gpui::test]
 fn switching_lists_resets_local_note_disclosure(cx: &mut gpui::TestAppContext) {
@@ -942,5 +944,114 @@ fn rows_without_metadata_keep_a_single_line(cx: &mut gpui::TestAppContext) {
     assert!(
         window.debug_bounds("task-metadata").is_none(),
         "an empty metadata strip is omitted instead of leaving a blank line"
+    );
+}
+
+/// A written repeater is a row's own fact: it appears where the dates appear, and a task without
+/// one reads exactly as it did before there was a repeater to show.
+#[gpui::test]
+fn a_repeating_task_says_how_often_below_its_title(cx: &mut gpui::TestAppContext) {
+    let (_graph, view, mut window) = open_graph(
+        cx,
+        concat!(
+            "- DOING Weekly\n  SCHEDULED: <2026-12-01 Tue .+1w>\n",
+            "- DOING Monthly\n  DEADLINE: <2026-12-03 Thu ++1m>\n",
+            "- DOING Plain\n  SCHEDULED: <2026-12-01 Tue>\n",
+        ),
+    );
+    // The repeater sits in the metadata strip, so it never becomes a line of its own: every row
+    // here has one strip whether or not it repeats.
+    let rows = ["task-row-0", "task-row-1", "task-row-2"].map(|row| window.debug_bounds(row));
+    assert!(rows.iter().all(Option::is_some));
+    let height = |bounds: Option<gpui::Bounds<gpui::Pixels>>| bounds.unwrap().size.height;
+    assert_eq!(
+        height(rows[0]),
+        height(rows[2]),
+        "a repeater must not add a line to the row"
+    );
+    // The repeater is text in the row, not a bare glyph: the row says the rhythm in the reader's
+    // language, and the rule itself stays a hover away. Asserted against the locale the app
+    // resolved to, so the test holds in any language this machine runs in.
+    let locale = view.read_with(&window, |app, _| app.locale);
+    let weekly = Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week);
+    let said = locale.repeat_rhythm(weekly);
+    assert!(!said.is_empty(), "a rhythm must have words");
+    assert_ne!(
+        said,
+        weekly.spelling(),
+        "the row shows words, not the grammar"
+    );
+    // A count above one is stated as a count, not swallowed by a rhythm name.
+    let every_three = Repeat::new(Cadence::Once, 3, RepeatUnit::Day);
+    assert!(
+        locale.repeat_rhythm(every_three).contains('3'),
+        "a three-day rhythm must say three: {}",
+        locale.repeat_rhythm(every_three)
+    );
+    // And the tooltip names the written rule the words stand for.
+    let tooltip = locale.repeat_tooltip(Repeat::new(Cadence::UntilFuture, 2, RepeatUnit::Week));
+    assert!(tooltip.contains(".+2w"), "{tooltip}");
+}
+
+/// Opening a repeating task shows its rhythm as a fifth field, and the hand-written editor changes
+/// it: the round-trip a reader performs, from the detail pane to the file.
+#[gpui::test]
+fn the_detail_pane_sets_a_rhythm_with_the_hand_written_editor(cx: &mut gpui::TestAppContext) {
+    let source = "- DOING Weekly\n  id:: 61111111-1111-1111-1111-111111111111\n  SCHEDULED: <2026-12-01 Tue .+1w>\n";
+    let (graph, view, mut window) = open_graph(cx, source);
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("task-fields").is_some(),
+        "the detail pane renders its fields"
+    );
+
+    // A change with no draft open is a no-op: nothing is written behind the reader's back.
+    let id = view.read_with(&window, |app, _| app.tasks[0].id().clone());
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.repeat_change(RepeatEditorAction::Count(2), cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+
+    // Open the editor, change the rhythm, save it.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.open_repeat_editor(&id, cx);
+            assert!(app.editor.as_ref().unwrap().repeat.is_some());
+            app.repeat_change(RepeatEditorAction::Count(2), cx);
+            app.repeat_change(RepeatEditorAction::Unit(RepeatUnit::Day), cx);
+            app.repeat_change(RepeatEditorAction::Save, cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace("Tue .+1w", "Tue .+2d"),
+        "saving the draft writes the spelled rhythm and keeps the date and the rest of the stamp"
+    );
+    // Saving closes the editor; the detail pane is still open on the task.
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            assert!(app.editor.as_ref().unwrap().repeat.is_none());
+        });
+    });
+
+    // Clearing removes the rhythm and leaves the task's date alone.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.open_repeat_editor(&id, cx);
+            app.repeat_change(RepeatEditorAction::Clear, cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace("Tue .+1w", "Tue"),
+        "clearing the rhythm keeps the stamp"
     );
 }

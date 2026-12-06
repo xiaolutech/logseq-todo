@@ -4,7 +4,7 @@ use chrono::{Datelike, NaiveDate};
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use include_dir::{Dir, include_dir};
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::{TaskEditError, View};
+use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit, TaskEditError, View};
 
 static CATALOGS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/locales");
 const DEFAULT: Locale = Locale("en");
@@ -176,6 +176,59 @@ impl Locale {
         }
     }
 
+    /// How often a task comes back, in words: "Weekly", "every 3 days".
+    pub fn repeat_rhythm(self, repeat: Repeat) -> String {
+        let count = repeat.every.count;
+        let key = match (count, repeat.every.unit) {
+            (1, RepeatUnit::Hour) => "repeat-hourly",
+            (1, RepeatUnit::Day) => "repeat-daily",
+            (1, RepeatUnit::Week) => "repeat-weekly",
+            (1, RepeatUnit::Month) => "repeat-monthly",
+            (1, RepeatUnit::Year) => "repeat-yearly",
+            (_, RepeatUnit::Hour) => "repeat-hour",
+            (_, RepeatUnit::Day) => "repeat-day",
+            (_, RepeatUnit::Week) => "repeat-week",
+            (_, RepeatUnit::Month) => "repeat-month",
+            (_, RepeatUnit::Year) => "repeat-year",
+        };
+        self.variable(key, "count", count.to_string())
+    }
+
+    /// A repeater's completion behaviour, named as what the write does.
+    pub fn repeat_cadence(self, cadence: Cadence) -> String {
+        self.text(match cadence {
+            Cadence::Once => "repeat-cadence-once",
+            Cadence::IfDue => "repeat-cadence-if-due",
+            Cadence::UntilFuture => "repeat-cadence-until",
+        })
+    }
+
+    pub fn repeat_cadence_hint(self, cadence: Cadence) -> String {
+        self.text(match cadence {
+            Cadence::Once => "repeat-cadence-once-hint",
+            Cadence::IfDue => "repeat-cadence-if-due-hint",
+            Cadence::UntilFuture => "repeat-cadence-until-hint",
+        })
+    }
+
+    pub fn repeat_unit(self, unit: RepeatUnit) -> String {
+        self.text(match unit {
+            RepeatUnit::Hour => "repeat-unit-hour",
+            RepeatUnit::Day => "repeat-unit-day",
+            RepeatUnit::Week => "repeat-unit-week",
+            RepeatUnit::Month => "repeat-unit-month",
+            RepeatUnit::Year => "repeat-unit-year",
+        })
+    }
+
+    /// The hover label of a repeater chip: the words, then the rule as written.
+    pub fn repeat_tooltip(self, repeat: Repeat) -> String {
+        let mut args = FluentArgs::new();
+        args.set("rhythm", self.repeat_rhythm(repeat));
+        args.set("spelling", repeat.spelling());
+        self.format("repeat-tooltip", Some(&args))
+    }
+
     pub fn task_date(self, date: NaiveDate, today: NaiveDate) -> String {
         if date == today {
             self.view(View::Today)
@@ -214,6 +267,7 @@ impl Locale {
             Some(TaskEditError::InvalidTitle) => self.text("error-invalid-title"),
             Some(TaskEditError::Stale) => self.text("error-stale-task"),
             Some(TaskEditError::Metadata) => self.text("error-task-metadata"),
+            Some(TaskEditError::RepeatNeedsDate) => self.text("error-repeat-needs-date"),
         }
     }
 }
@@ -223,6 +277,7 @@ mod tests {
     use super::*;
     use fluent_syntax::ast::Entry;
     use logseq_graph::domain::TaskMarker;
+    use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit};
     use std::collections::BTreeSet;
 
     const ENGLISH: Locale = DEFAULT;
@@ -275,6 +330,44 @@ mod tests {
         assert_eq!(CHINESE.heading_date(date), "12月1日 星期二");
         assert_eq!(CHINESE.date("date-short", date), "12月1日");
         assert_eq!(CHINESE.view(View::Today), "今天");
+    }
+
+    #[test]
+    fn a_repeater_is_said_in_words_and_named_by_its_cadence() {
+        let weekly = Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week);
+        let every_three = Repeat::new(Cadence::Once, 3, RepeatUnit::Day);
+        // A single step has its own word; a count is stated as a count.
+        assert_eq!(ENGLISH.repeat_rhythm(weekly), "Weekly");
+        assert_eq!(CHINESE.repeat_rhythm(weekly), "每周");
+        assert_eq!(ENGLISH.repeat_rhythm(every_three), "every 3 days");
+        assert_eq!(CHINESE.repeat_rhythm(every_three), "每 3 天");
+        for locale in [ENGLISH, CHINESE] {
+            for unit in RepeatUnit::ALL {
+                for count in [1, 2] {
+                    let rhythm = locale.repeat_rhythm(Repeat::new(Cadence::Once, count, unit));
+                    assert!(!rhythm.is_empty());
+                    if count == 1 {
+                        assert!(!rhythm.contains('1'), "{rhythm} names its count");
+                    }
+                }
+            }
+        }
+        // Each cadence is named as what the write does, and each carries its own explanation: the
+        // three differ in behaviour, which a symbol alone cannot say.
+        for cadence in Cadence::ALL {
+            for locale in [ENGLISH, CHINESE] {
+                let name = locale.repeat_cadence(cadence);
+                let hint = locale.repeat_cadence_hint(cadence);
+                assert!(!name.is_empty() && !hint.is_empty());
+                assert_ne!(name, hint);
+            }
+            assert_ne!(ENGLISH.repeat_cadence(cadence), cadence.as_str());
+        }
+        // The tooltip keeps the written rule beside the words, so the grammar is never hidden.
+        let tooltip = ENGLISH.repeat_tooltip(weekly);
+        assert!(tooltip.contains(".+1w"), "{tooltip}");
+        assert!(tooltip.contains("Weekly"), "{tooltip}");
+        assert!(CHINESE.repeat_tooltip(weekly).contains(".+1w"));
     }
 
     #[test]

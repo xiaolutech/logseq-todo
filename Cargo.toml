@@ -18,7 +18,7 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", features =
 hex = "0.4"
 include_dir = "0.7.4"
 jiff = "1"
-logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "b82c1fadbac937c11b878f709acb12b134d7fa07" }
+logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "681c1e5" }
 notify = "9"
 percent-encoding = "2.3"
 semver = "1"

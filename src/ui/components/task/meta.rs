@@ -2,7 +2,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb, rgba};
 use gpui_component::{progress::ProgressCircle, tooltip::Tooltip};
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::Planned;
+use logseq_todo::tasks::{Planned, Repeat};
 
 use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens};
@@ -16,6 +16,11 @@ pub(super) struct TaskMeta {
     pub progress: Option<(usize, usize)>,
     pub scheduled: Option<Planned>,
     pub deadline: Option<Planned>,
+    /// The written repetition, whichever planning field carries it.
+    ///
+    /// Logseq allows one on each field; the row shows the one that decides when the task comes
+    /// back, and the planned field wins because it is the day the task's own schedule counts from.
+    pub repeat: Option<Repeat>,
     pub active: bool,
     pub activity_time: Option<i64>,
     pub today: NaiveDate,
@@ -66,6 +71,13 @@ impl RenderOnce for TaskMeta {
                     })
                 }),
             )
+            .when_some(self.repeat, |el, repeat| {
+                el.child(TaskRepeat {
+                    repeat,
+                    locale: self.locale,
+                    palette: p,
+                })
+            })
             .when_some(
                 self.progress.filter(|(_, total)| *total > 0),
                 |el, (done, total)| {
@@ -85,6 +97,39 @@ impl RenderOnce for TaskMeta {
                 },
             )
             .when_some(activity_time, |el, time| el.child(time))
+    }
+}
+
+/// A repetition, said in words: the glyph carries "this comes back", the words say how often.
+///
+/// A row shows it only when the block wrote one, and never as a bare spelling: `.+1w` means
+/// nothing to a reader who has not learned Logseq's repeater grammar, which is most readers of a
+/// task list. The spelling stays available on hover, where the reader who wants it will look.
+#[derive(IntoElement)]
+pub(super) struct TaskRepeat {
+    pub repeat: Repeat,
+    pub locale: Locale,
+    pub palette: Palette,
+}
+
+impl RenderOnce for TaskRepeat {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let p = self.palette;
+        let tooltip = self.locale.repeat_tooltip(self.repeat);
+        div()
+            .id(ElementId::Name(
+                format!("task-repeat-{}", self.repeat.spelling()).into(),
+            ))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(Tokens::SPACE_4)
+            .text_size(Tokens::TEXT_SMALL)
+            .line_height(px(16.))
+            .text_color(rgb(p.muted))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(glyph("icons/repeat.svg", 10., p.faint))
+            .child(self.locale.repeat_rhythm(self.repeat))
     }
 }
 

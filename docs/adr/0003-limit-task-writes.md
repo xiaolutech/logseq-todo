@@ -24,3 +24,15 @@ Scheduled and deadline fields can be cleared independently. Changing a date pres
 ADR-0012's tools may create a task on a page, on a journal day or under an existing task, and may
 replace or delete a note bullet's text; that supersedes the creation sentence above. What may be put
 on such a block is [ADR-0016](0016-no-property-of-its-own.md).
+
+## Amendment (2026-12-06)
+
+A planning stamp's repeater is now written here too: set, replaced or cleared on a field that
+already has a date, with the day, time, time range and the other planning field left as written.
+The decision above still holds where it matters — the app adds a schedule to an existing stamp, it
+does not choose the date a task lives on.
+
+A `/…` warning suffix is the one part of a stamp this edit will not rewrite. It states its own unit
+and Logseq's own parser drops it, so a value that read the suffix as part of the rhythm would write
+back a spelling that means something else. Replacing or clearing the whole token takes the suffix
+with it; setting one is refused on a stamp that carries a suffix it cannot round-trip.

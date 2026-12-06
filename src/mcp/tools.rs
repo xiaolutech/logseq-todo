@@ -153,6 +153,10 @@ fn bullet_error_code(error: &anyhow::Error) -> &'static str {
             Some(TaskEditError::Stale) => "stale",
             Some(TaskEditError::InvalidTitle) => "invalid_arguments",
             Some(TaskEditError::Metadata) => "wrong_target",
+            // A repeater is written through the app's own control, never through a tool that
+            // addresses a task by reference; a caller asking for one is asking for a write this
+            // surface does not have.
+            Some(TaskEditError::RepeatNeedsDate) => "wrong_target",
             None => failure_code(error),
         },
     }

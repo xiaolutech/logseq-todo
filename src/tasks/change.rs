@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use logseq_graph::domain::{PageVersion, PlanningKind, Priority, RootedSnapshot, TaskMarker};
 
-use super::{BlockFold, TaskId};
+use super::{BlockFold, Repeat, TaskId};
 
 /// A single edit a caller asks [`super::TaskStore`] to apply to a task.
 pub enum Change {
@@ -9,6 +9,11 @@ pub enum Change {
     Status(TaskMarker),
     Priority(Option<Priority>),
     Planning(PlanningKind, Option<NaiveDate>),
+    /// Set or clear the repetition of one planning stamp, keeping its day and time.
+    ///
+    /// A repetition needs a stamp to live in, so `Some` on a field that has no date is reported as
+    /// [`TaskEditError::RepeatNeedsDate`] instead of writing a date the user did not ask for.
+    Repeat(PlanningKind, Option<Repeat>),
     Title(String),
     FoldBlock(BlockFold, bool),
     Undo(Box<StatusUndo>),
@@ -44,6 +49,7 @@ pub enum TaskEditError {
     InvalidTitle,
     Stale,
     Metadata,
+    RepeatNeedsDate,
 }
 
 /// Why a write addressed by a task reference was refused: the reference names no task any more.
@@ -71,6 +77,7 @@ impl std::fmt::Display for TaskEditError {
             Self::Metadata => {
                 "Change priority or dates with the dedicated controls, not in task text."
             }
+            Self::RepeatNeedsDate => "Give the task a date before making it repeat.",
         })
     }
 }
