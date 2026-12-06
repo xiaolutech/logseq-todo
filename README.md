@@ -31,6 +31,11 @@ development builds for both platforms and is not offered by the auto-updater. Bo
 nightly macOS builds are Developer ID signed and notarized. The Windows installer is not code-signed
 yet, so SmartScreen warns before it runs.
 
+The in-app updater trusts only a Developer ID download and replaces the bundle only when it could
+identify the running one. A local `script/install-mac` build is signed ad-hoc, so it offers the
+release page instead of "Download and install"; install a Developer ID release once to get in-app
+updates back.
+
 ## MCP
 
 The MCP tools — list, search, inspect, and write progress on tasks — run over stdio, with or

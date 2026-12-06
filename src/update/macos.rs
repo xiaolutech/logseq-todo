@@ -48,8 +48,19 @@ fn installed_bundle() -> Result<PathBuf> {
     Ok(app.to_owned())
 }
 
+/// Whether `install` could run at all: a bundle to replace, a writable directory beside it, and a
+/// Developer ID team to demand of the download. An ad-hoc build — a local `script/install-mac`, or
+/// a fork's artifact — has no team, so offering it "Download and install" would promise a button
+/// that always fails.
 pub(super) fn can_stage_update() -> bool {
-    installed_bundle().and_then(|app| staging_dir(&app)).is_ok()
+    installed_bundle().and_then(|app| installable(&app)).is_ok()
+}
+
+/// Keep in step with the checks `install` makes before it touches the network.
+fn installable(app: &Path) -> Result<()> {
+    staging_dir(app)?;
+    signing_requirement(app)?;
+    Ok(())
 }
 
 fn staging_dir(app: &Path) -> Result<tempfile::TempDir> {
@@ -165,6 +176,33 @@ mod tests {
         let not_a_directory = tmp.path().join("file");
         fs::write(&not_a_directory, b"").unwrap();
         assert!(staging_dir(&not_a_directory.join(APP)).is_err());
+    }
+
+    /// `script/bundle-mac` signs ad-hoc without a Developer ID identity, and `install` cannot
+    /// trust a download from a bundle it could not identify. The update check must therefore not
+    /// offer to install over one.
+    #[test]
+    fn an_ad_hoc_bundle_is_not_installable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join(APP);
+        let executable = app.join(BINARY);
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, b"").unwrap();
+        fs::write(
+            app.join("Contents/Info.plist"),
+            include_str!("../../packaging/Info.plist"),
+        )
+        .unwrap();
+        run(Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&app))
+        .unwrap();
+
+        let error = installable(&app).unwrap_err();
+        assert!(
+            error.to_string().contains("no Developer ID team"),
+            "{error:#}"
+        );
     }
 
     #[test]

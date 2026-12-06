@@ -46,8 +46,8 @@ impl TodoApp {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::Installing => (lang.text("update-installing"), None),
             #[cfg(any(target_os = "macos", target_os = "windows"))]
-            Status::InstallFailed(_) => (
-                lang.text("update-install-failed"),
+            Status::InstallFailed(_, detail) => (
+                lang.variable("update-install-failed", "detail", detail.clone()),
                 Some(lang.text("update-release")),
             ),
             #[cfg(any(target_os = "macos", target_os = "windows"))]

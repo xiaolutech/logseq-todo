@@ -18,7 +18,7 @@ pub(super) enum Status {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Installing,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    InstallFailed(Release),
+    InstallFailed(Release, String),
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Restart(update::Installed, bool),
 }
@@ -117,7 +117,7 @@ impl TodoApp {
             Status::Available(_, true) => self.install_update(cx),
             Status::Available(release, _) => cx.open_url(&release.page()),
             #[cfg(any(target_os = "macos", target_os = "windows"))]
-            Status::InstallFailed(release) => cx.open_url(&release.page()),
+            Status::InstallFailed(release, _) => cx.open_url(&release.page()),
             _ => {}
         }
     }
@@ -141,7 +141,12 @@ impl TodoApp {
             this.update(cx, |app, cx| {
                 app.updates.status = match installed {
                     Ok(app) => Status::Restart(app, false),
-                    Err(_) => Status::InstallFailed(release),
+                    Err(error) => {
+                        // The banner shows the reason for a moment of attention; the log keeps it
+                        // for the report that comes later.
+                        eprintln!("Update could not be installed: {error:#}");
+                        Status::InstallFailed(release, format!("{error:#}"))
+                    }
                 };
                 cx.notify();
             })
