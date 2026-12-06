@@ -1,5 +1,5 @@
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use gpui_component::Disableable;
 use gpui_component::{
     Sizable,
@@ -43,17 +43,25 @@ impl TodoApp {
                     "update-release"
                 })),
             ),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::Installing => (lang.text("update-installing"), None),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::InstallFailed(_) => (
                 lang.text("update-install-failed"),
                 Some(lang.text("update-release")),
             ),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::Restart(_, failed) => {
                 let can_restart = self.can_restart_update();
-                let message = if *failed {
+                let message = if cfg!(target_os = "windows") {
+                    if *failed {
+                        "update-windows-launch-failed"
+                    } else if can_restart {
+                        "update-windows-ready"
+                    } else {
+                        "update-windows-finish-editing"
+                    }
+                } else if *failed {
                     "update-restart-failed"
                 } else if can_restart {
                     "update-installed"
@@ -65,7 +73,11 @@ impl TodoApp {
                         Button::new("restart-update")
                             .small()
                             .ghost()
-                            .label(lang.text("update-restart"))
+                            .label(lang.text(if cfg!(target_os = "windows") {
+                                "update-windows-launch"
+                            } else {
+                                "update-restart"
+                            }))
                             .disabled(!can_restart)
                             .on_click(cx.listener(|app, _, _, cx| app.restart_after_update(cx))),
                     ),
