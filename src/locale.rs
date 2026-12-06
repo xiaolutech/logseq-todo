@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn update_settings_errors_include_the_detail_in_both_languages() {
+    fn update_errors_include_the_detail_in_both_languages() {
         assert_eq!(
             ENGLISH.error("error-save-updates", "disk full"),
             "Could not save update settings: disk full"
@@ -322,6 +322,23 @@ mod tests {
         assert_eq!(
             CHINESE.error("error-save-updates", "磁盘已满"),
             "无法保存更新设置：磁盘已满"
+        );
+        assert_eq!(
+            ENGLISH.variable(
+                "update-install-failed",
+                "detail",
+                "Installed app has no Developer ID team".into()
+            ),
+            "Could not install the update (Installed app has no Developer ID team). \
+             You can download it from the release page."
+        );
+        assert_eq!(
+            CHINESE.variable(
+                "update-install-failed",
+                "detail",
+                "Installed app has no Developer ID team".into()
+            ),
+            "无法安装更新（Installed app has no Developer ID team）。可从发布页面下载。"
         );
     }
 
