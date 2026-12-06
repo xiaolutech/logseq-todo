@@ -58,7 +58,7 @@ impl Release {
         }
         #[cfg(target_os = "windows")]
         {
-            self.installer_for(std::env::consts::ARCH).is_some()
+            self.installer_for(std::env::consts::ARCH).is_some() && windows::can_stage_update()
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
