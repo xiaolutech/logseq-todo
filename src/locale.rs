@@ -222,10 +222,15 @@ impl Locale {
     }
 
     /// The hover label of a repeater chip: the words, then the rule as written.
-    pub fn repeat_tooltip(self, repeat: Repeat) -> String {
+    /// The hover text for a repeater: how often, and the token exactly as the block wrote it.
+    ///
+    /// The spelling is passed in rather than re-derived, because a token can carry a `/…` warning
+    /// suffix that the parts do not; re-spelling it would show the reader a narrower rule than
+    /// the one in the file.
+    pub fn repeat_tooltip(self, repeat: Repeat, spelling: &str) -> String {
         let mut args = FluentArgs::new();
         args.set("rhythm", self.repeat_rhythm(repeat));
-        args.set("spelling", repeat.spelling());
+        args.set("spelling", spelling);
         self.format("repeat-tooltip", Some(&args))
     }
 
@@ -414,10 +419,14 @@ mod tests {
             assert_ne!(ENGLISH.repeat_cadence(cadence), cadence.as_str());
         }
         // The tooltip keeps the written rule beside the words, so the grammar is never hidden.
-        let tooltip = ENGLISH.repeat_tooltip(weekly);
+        let tooltip = ENGLISH.repeat_tooltip(weekly, &weekly.spelling());
         assert!(tooltip.contains(".+1w"), "{tooltip}");
         assert!(tooltip.contains("Weekly"), "{tooltip}");
-        assert!(CHINESE.repeat_tooltip(weekly).contains(".+1w"));
+        assert!(
+            CHINESE
+                .repeat_tooltip(weekly, &weekly.spelling())
+                .contains(".+1w")
+        );
     }
 
     #[test]

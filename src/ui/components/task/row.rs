@@ -89,6 +89,10 @@ impl RenderOnce for TaskRow {
             .as_ref()
             .and_then(|planned| planned.repeat)
             .or_else(|| deadline.as_ref().and_then(|planned| planned.repeat));
+        // The token, not the re-spelling: a `+1m/3d` stamp keeps its warning in the hover text.
+        let repeat_token = [PlanningKind::Scheduled, PlanningKind::Deadline]
+            .into_iter()
+            .find_map(|kind| task.repeater(kind).map(str::to_owned));
         let has_meta = scheduled.is_some()
             || deadline.is_some()
             || repeat.is_some()
@@ -100,6 +104,7 @@ impl RenderOnce for TaskRow {
             scheduled,
             deadline,
             repeat,
+            repeat_token,
             active: task.is_active(),
             activity_time: self.activity_time,
             today: self.today,

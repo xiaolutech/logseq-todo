@@ -43,6 +43,7 @@ pub(in crate::ui) fn init(cx: &mut App) {
         KeyBinding::new("enter", Choose, Some(PRIORITY_PICKER_CONTEXT)),
         KeyBinding::new("up", MoveUp, Some(REPEAT_PICKER_CONTEXT)),
         KeyBinding::new("down", MoveDown, Some(REPEAT_PICKER_CONTEXT)),
+        KeyBinding::new("enter", Choose, Some(REPEAT_PICKER_CONTEXT)),
     ]);
 }
 
@@ -352,6 +353,15 @@ impl PickerContext {
     }
 }
 
+/// Every row the picker offers, as an index a keystroke can land on.
+///
+/// The four rhythms come first, then the way into the editor and the way out. Keyboard selection
+/// covers all six: a menu that only let arrows reach the rhythms left "自定义…" and "不重复"
+/// mouse-only, which is the one part of this control a keyboard reader cannot reach.
+const PICKER_ROWS: usize = RHYTHMS.len() + 2;
+const CUSTOM_ROW: usize = RHYTHMS.len();
+const NONE_ROW: usize = RHYTHMS.len() + 1;
+
 /// The menu body, split out so the picker closure stays readable.
 fn repeat_picker_body(
     context: PickerContext,
@@ -368,6 +378,26 @@ fn repeat_picker_body(
         cadence,
         kind,
     } = context;
+    // One way to take a row, shared by the click and the keystroke, so the two cannot diverge.
+    let choose = {
+        let on_pick = on_pick.clone();
+        let on_custom = on_custom.clone();
+        move |row: usize, window: &mut Window, cx: &mut App| match RHYTHMS.get(row) {
+            Some(rhythm) => on_pick.emit(
+                TaskAction::Repeat(kind, Some((cadence, rhythm.0, rhythm.1))),
+                window,
+                cx,
+            ),
+            None if row == CUSTOM_ROW => {
+                on_custom.emit(RepeatPickerEvent::Custom, window, cx);
+            }
+            None => on_pick.emit(TaskAction::Repeat(kind, None), window, cx),
+        }
+    };
+    let dismiss_on = {
+        let popover = popover.clone();
+        move |window: &mut Window, cx: &mut App| popover.update(cx, |s, cx| s.dismiss(window, cx))
+    };
     let mut body = div()
         .id("repeat-picker-menu")
         .debug_selector(|| "repeat-picker-menu".into())
@@ -388,7 +418,7 @@ fn repeat_picker_body(
             let popover = popover.clone();
             move |_: &MoveUp, _, cx| {
                 state.update(cx, |state, _| {
-                    state.selected = (state.selected + RHYTHMS.len() - 1) % RHYTHMS.len();
+                    state.selected = (state.selected + PICKER_ROWS - 1) % PICKER_ROWS;
                 });
                 popover.update(cx, |_, cx| cx.notify());
             }
@@ -398,16 +428,26 @@ fn repeat_picker_body(
             let popover = popover.clone();
             move |_: &MoveDown, _, cx| {
                 state.update(cx, |state, _| {
-                    state.selected = (state.selected + 1) % RHYTHMS.len();
+                    state.selected = (state.selected + 1) % PICKER_ROWS;
                 });
                 popover.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .on_action({
+            let state = state.clone();
+            let choose = choose.clone();
+            let dismiss = dismiss_on.clone();
+            move |_: &Choose, window, cx| {
+                let row = state.read(cx).selected.min(PICKER_ROWS - 1);
+                choose(row, window, cx);
+                dismiss(window, cx);
             }
         });
     for (index, rhythm) in RHYTHMS.into_iter().enumerate() {
         let is_selected = index == selected;
         let (_, spelling, label) = context.choice(rhythm);
-        let popover = popover.clone();
-        let on_pick = on_pick.clone();
+        let choose = choose.clone();
+        let dismiss = dismiss_on.clone();
         body = body.child(
             div()
                 .id(("repeat-choice", index))
@@ -427,12 +467,8 @@ fn repeat_picker_body(
                 })
                 .cursor_pointer()
                 .on_click(move |_, window, cx| {
-                    on_pick.emit(
-                        TaskAction::Repeat(kind, Some((cadence, rhythm.0, rhythm.1))),
-                        window,
-                        cx,
-                    );
-                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                    choose(index, window, cx);
+                    dismiss(window, cx);
                 })
                 .child(div().w(px(12.)).flex().text_color(rgb(palette.blue)).child(
                     if is_selected {
@@ -457,8 +493,9 @@ fn repeat_picker_body(
     }
     // The three behaviours and the way out live behind two trailing rows, so the menu stays four
     // rhythms plus one way in and one way out.
-    let popover_for_custom = popover.clone();
-    let on_custom_for_custom = on_custom.clone();
+    let is_selected = selected == CUSTOM_ROW;
+    let choose_custom = choose.clone();
+    let dismiss_custom = dismiss_on.clone();
     body = body
         .child(div().h(px(1.)).mx_1().bg(rgb(palette.line)))
         .child(
@@ -474,11 +511,14 @@ fn repeat_picker_body(
                 .gap(Tokens::SPACE_6)
                 .px(Tokens::SPACE_6)
                 .rounded(Tokens::RADIUS_SM)
+                .when(is_selected, |el| el.bg(rgb(palette.blue_tint)))
+                .when(!is_selected, |el| {
+                    el.hover(|style| style.bg(rgb(palette.hover)))
+                })
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(palette.hover)))
                 .on_click(move |_, window, cx| {
-                    on_custom_for_custom.emit(RepeatPickerEvent::Custom, window, cx);
-                    popover_for_custom.update(cx, |state, cx| state.dismiss(window, cx));
+                    choose_custom(CUSTOM_ROW, window, cx);
+                    dismiss_custom(window, cx);
                 })
                 .child(div().w(px(12.)))
                 .child(
@@ -487,8 +527,9 @@ fn repeat_picker_body(
                         .child(locale.text("repeat-custom")),
                 ),
         );
-    let popover_for_none = popover;
-    let on_pick_for_none = on_pick;
+    let is_selected = selected == NONE_ROW;
+    let choose_none = choose;
+    let dismiss_none = dismiss_on;
     body.child(
         div()
             .id("repeat-none")
@@ -502,11 +543,14 @@ fn repeat_picker_body(
             .gap(Tokens::SPACE_6)
             .px(Tokens::SPACE_6)
             .rounded(Tokens::RADIUS_SM)
+            .when(is_selected, |el| el.bg(rgb(palette.blue_tint)))
+            .when(!is_selected, |el| {
+                el.hover(|style| style.bg(rgb(palette.hover)))
+            })
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(palette.hover)))
             .on_click(move |_, window, cx| {
-                on_pick_for_none.emit(TaskAction::Repeat(kind, None), window, cx);
-                popover_for_none.update(cx, |state, cx| state.dismiss(window, cx));
+                choose_none(NONE_ROW, window, cx);
+                dismiss_none(window, cx);
             })
             .child(div().w(px(12.)))
             .child(

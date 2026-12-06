@@ -21,6 +21,11 @@ pub(super) struct TaskMeta {
     /// Logseq allows one on each field; the row shows the one that decides when the task comes
     /// back, and the planned field wins because it is the day the task's own schedule counts from.
     pub repeat: Option<Repeat>,
+    /// The repeater token as the block wrote it, `/…` warning suffix included.
+    ///
+    /// The parts above drop that suffix, so the hover text takes the spelling from here and what
+    /// the reader sees matches the file.
+    pub repeat_token: Option<String>,
     pub active: bool,
     pub activity_time: Option<i64>,
     pub today: NaiveDate,
@@ -74,6 +79,7 @@ impl RenderOnce for TaskMeta {
             .when_some(self.repeat, |el, repeat| {
                 el.child(TaskRepeat {
                     repeat,
+                    token: self.repeat_token.clone(),
                     locale: self.locale,
                     palette: p,
                 })
@@ -108,6 +114,8 @@ impl RenderOnce for TaskMeta {
 #[derive(IntoElement)]
 pub(super) struct TaskRepeat {
     pub repeat: Repeat,
+    /// The token as written; falls back to the canonical spelling when the row has none.
+    pub token: Option<String>,
     pub locale: Locale,
     pub palette: Palette,
 }
@@ -115,7 +123,8 @@ pub(super) struct TaskRepeat {
 impl RenderOnce for TaskRepeat {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let p = self.palette;
-        let tooltip = self.locale.repeat_tooltip(self.repeat);
+        let token = self.token.unwrap_or_else(|| self.repeat.spelling());
+        let tooltip = self.locale.repeat_tooltip(self.repeat, &token);
         div()
             .id(ElementId::Name(
                 format!("task-repeat-{}", self.repeat.spelling()).into(),

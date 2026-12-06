@@ -352,7 +352,9 @@ impl Task {
         Some(Planned {
             day: NaiveDate::from_ymd_opt((day / 10_000) as i32, (day / 100) % 100, day % 100)?,
             time: stamp.time(),
-            repeat: stamp.repetition().map(|repetition| Repeat {
+            // `rhythm` rather than `repetition`: a token that also warns ahead (`+1m/3d`) is
+            // still a repeater, and reading it as "none" would put a write on the other field.
+            repeat: stamp.rhythm().map(|repetition| Repeat {
                 every: RepeatEvery {
                     count: repetition.count(),
                     unit: repetition.unit(),
@@ -360,6 +362,14 @@ impl Task {
                 cadence: repetition.cadence(),
             }),
         })
+    }
+
+    /// The repeater token as the block wrote it, including any `/…` warning suffix.
+    ///
+    /// The parts above drop that suffix on purpose, so a caller that shows the spelling to the
+    /// reader takes it from here and the two never disagree.
+    pub fn repeater(&self, kind: PlanningKind) -> Option<&str> {
+        self.block.planning(kind)?.repeater()
     }
 
     pub fn date(&self, kind: PlanningKind) -> Option<NaiveDate> {
