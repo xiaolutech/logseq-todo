@@ -1,8 +1,10 @@
 use std::{
     ffi::OsString,
+    fs,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, Result};
@@ -11,6 +13,9 @@ use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 use super::{Release, download};
 
 const SETUP: &str = "Logseq-Todo-Setup.exe";
+const STAGING_PREFIX: &str = "installer-";
+const LAUNCHED: &str = "launched";
+const RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{0F356277-05E7-41F1-9960-283ECCA83E23}_is1";
 const EXE: &str = "logseq-todo.exe";
 
@@ -69,7 +74,34 @@ impl Installed {
             .context("Could not launch the update installer")?;
         // Inno Setup must be able to read the installer after the app exits.
         self.staging.disable_cleanup(true);
+        let _ = fs::File::create(self.staging.path().join(LAUNCHED));
         Ok(())
+    }
+}
+
+fn clean_stale_installers(root: &Path, now: SystemTime) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STAGING_PREFIX)
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let path = entry.path();
+        let age = path
+            .join(LAUNCHED)
+            .metadata()
+            .and_then(|marker| marker.modified())
+            .ok()
+            .and_then(|launched| now.duration_since(launched).ok());
+        if age.is_some_and(|age| age >= RETENTION) {
+            let _ = fs::remove_dir_all(path);
+        }
     }
 }
 
@@ -78,9 +110,12 @@ pub(crate) fn install(release: &Release) -> Result<Installed> {
     let (url, hash) = release
         .installer_for(std::env::consts::ARCH)
         .context("No verifiable update installer")?;
+    let root = std::env::temp_dir().join("XiaoLuTech-LogseqTodo-Updates");
+    fs::create_dir_all(&root)?;
+    clean_stale_installers(&root, SystemTime::now());
     let staging = tempfile::Builder::new()
-        .prefix("logseq-todo-update-")
-        .tempdir()?;
+        .prefix(STAGING_PREFIX)
+        .tempdir_in(root)?;
     download(&url, &hash, &staging.path().join(SETUP))?;
     Ok(Installed {
         staging,
@@ -91,6 +126,29 @@ pub(crate) fn install(release: &Release) -> Result<Installed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_removes_only_stale_launched_installers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let launched = tmp.path().join("installer-launched");
+        let staged = tmp.path().join("installer-staged");
+        let unrelated = tmp.path().join("unrelated");
+        for directory in [&launched, &staged, &unrelated] {
+            fs::create_dir(directory).unwrap();
+            fs::write(directory.join(SETUP), b"").unwrap();
+        }
+        let marker = launched.join(LAUNCHED);
+        fs::write(&marker, b"").unwrap();
+        fs::write(unrelated.join(LAUNCHED), b"").unwrap();
+        let launch_time = marker.metadata().unwrap().modified().unwrap();
+        clean_stale_installers(tmp.path(), launch_time);
+        assert!(launched.is_dir());
+
+        clean_stale_installers(tmp.path(), launch_time + RETENTION);
+        assert!(!launched.exists());
+        assert!(staged.is_dir());
+        assert!(unrelated.is_dir());
+    }
 
     #[test]
     fn graph_argument_keeps_spaces_and_a_root_backslash_for_inno() {
