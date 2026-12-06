@@ -1,5 +1,6 @@
 use std::{
     ffi::OsString,
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -46,13 +47,24 @@ pub(crate) struct Installed {
     installation: Installation,
 }
 
+fn graph_argument(graph: &Path) -> OsString {
+    // Inno's parameter parser removes quotes without treating backslashes as escapes.
+    let mut argument = OsString::from("\"/LogseqTodoGraph=");
+    argument.push(graph);
+    argument.push("\"");
+    argument
+}
+
 impl Installed {
-    pub(crate) fn restart(&mut self, _graph: Option<&Path>) -> Result<()> {
+    pub(crate) fn restart(&mut self, graph: Option<&Path>) -> Result<()> {
         let mut directory = OsString::from("/DIR=");
         directory.push(&self.installation.directory);
-        Command::new(self.staging.path().join(SETUP))
-            .arg(self.installation.scope)
-            .arg(directory)
+        let mut command = Command::new(self.staging.path().join(SETUP));
+        command.arg(self.installation.scope).arg(directory);
+        if let Some(graph) = graph {
+            command.raw_arg(graph_argument(graph));
+        }
+        command
             .spawn()
             .context("Could not launch the update installer")?;
         // Inno Setup must be able to read the installer after the app exits.
@@ -79,6 +91,18 @@ pub(crate) fn install(release: &Release) -> Result<Installed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_argument_keeps_spaces_and_a_root_backslash_for_inno() {
+        assert_eq!(
+            graph_argument(Path::new(r"C:\My Notes\Graph B")),
+            r#""/LogseqTodoGraph=C:\My Notes\Graph B""#
+        );
+        assert_eq!(
+            graph_argument(Path::new(r"C:\")),
+            r#""/LogseqTodoGraph=C:\""#
+        );
+    }
 
     #[test]
     fn only_the_registered_copy_of_the_exe_is_installable() {

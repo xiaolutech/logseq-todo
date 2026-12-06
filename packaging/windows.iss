@@ -47,4 +47,19 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\AppIcon.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Parameters: "{code:LaunchArguments}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function LaunchArguments(Param: String): String;
+var
+  Graph: String;
+begin
+  Graph := ExpandConstant('{param:LogseqTodoGraph|}');
+  Result := '';
+  if Graph <> '' then
+  begin
+    if Graph[Length(Graph)] = '\' then
+      Graph := Graph + '.';
+    Result := '"' + Graph + '"';
+  end;
+end;
