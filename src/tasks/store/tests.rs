@@ -6,7 +6,7 @@ use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use tempfile::TempDir;
 
 use super::*;
-use crate::tasks::{Change, TaskSearch, View};
+use crate::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskSearch, View};
 
 fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
@@ -940,4 +940,119 @@ fn a_sibling_reorder_keeps_each_tasks_own_context() {
             task.title
         );
     }
+}
+
+#[test]
+fn a_written_repeater_reads_as_parts_and_writes_through_the_store() {
+    let (_tmp, mut store, file) = fixture();
+    let find = |store: &mut TaskStore| {
+        store
+            .list(date(1), false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == "Water the studio plants")
+            .unwrap()
+    };
+    let task = find(&mut store);
+    let planned = task.planned(PlanningKind::Scheduled).unwrap();
+    assert_eq!(
+        planned.repeat,
+        Some(Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week)),
+        "the demo fixture repeats weekly, skipping missed occurrences"
+    );
+
+    // Set a different rhythm on the field that already carries one.
+    let task = find(&mut store);
+    store
+        .edit(
+            &task,
+            Change::Repeat(
+                PlanningKind::Scheduled,
+                Some(Repeat::new(Cadence::Once, 3, RepeatUnit::Day)),
+            ),
+        )
+        .unwrap();
+    let task = find(&mut store);
+    assert_eq!(
+        task.planned(PlanningKind::Scheduled).unwrap().repeat,
+        Some(Repeat::new(Cadence::Once, 3, RepeatUnit::Day))
+    );
+    // The day and the rest of the stamp are untouched.
+    assert_eq!(task.planned(PlanningKind::Scheduled).unwrap().day, date(1));
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("SCHEDULED: <2026-12-01 Tue +3d>")
+    );
+
+    // Clear it, and the task stops repeating without losing its date.
+    let task = find(&mut store);
+    store
+        .edit(&task, Change::Repeat(PlanningKind::Scheduled, None))
+        .unwrap();
+    let task = find(&mut store);
+    let planned = task.planned(PlanningKind::Scheduled).unwrap();
+    assert_eq!(planned.repeat, None);
+    assert_eq!(planned.day, date(1));
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("SCHEDULED: <2026-12-01 Tue>")
+    );
+}
+
+#[test]
+fn a_repeat_without_a_stamp_is_reported_rather_than_inventing_a_date() {
+    let (_tmp, mut store, file) = fixture();
+    let before = fs::read_to_string(&file).unwrap();
+    let task = store
+        .list(date(1), false)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == "Outline next week's sprint")
+        .unwrap();
+    // This task has a plan but no deadline, so the deadline is the field without a stamp.
+    let error = store
+        .edit(
+            &task,
+            Change::Repeat(
+                PlanningKind::Deadline,
+                Some(Repeat::new(Cadence::Once, 1, RepeatUnit::Week)),
+            ),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<TaskEditError>(),
+        Some(TaskEditError::RepeatNeedsDate)
+    ));
+    assert_eq!(fs::read_to_string(file).unwrap(), before);
+}
+
+#[test]
+fn completing_a_repeating_task_advances_it_and_completing_it_again_advances_once_more() {
+    let (_tmp, mut store, file) = fixture();
+    let find = |store: &mut TaskStore| {
+        store
+            .list(date(1), true)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == "Water the studio plants")
+            .unwrap()
+    };
+    let task = find(&mut store);
+    // `. +1w` from a plan on Dec 1 lands on Dec 8, and the task stays open.
+    store.edit(&task, Change::Complete).unwrap();
+    let task = find(&mut store);
+    assert_eq!(task.status, TaskMarker::Todo);
+    assert_eq!(task.planned(PlanningKind::Scheduled).unwrap().day, date(8));
+    assert_eq!(
+        task.planned(PlanningKind::Scheduled).unwrap().repeat,
+        Some(Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week)),
+        "advancing keeps the repeater"
+    );
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("SCHEDULED: <2026-12-08 Tue .+1w>")
+    );
 }

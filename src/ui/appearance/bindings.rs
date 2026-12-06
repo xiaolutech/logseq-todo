@@ -10,6 +10,7 @@ use super::super::components::task::{
     OutlineRow, RowMotion, TaskDetails, TaskDetailsEvent, TaskRow, TaskRowEvent,
 };
 use super::super::events::EventHandler;
+use super::super::view_actions::EditRepeat;
 use super::super::{Editor, TodoApp};
 use super::page_label;
 use crate::locale::Locale;
@@ -93,6 +94,7 @@ impl TodoApp {
             progress: task_hierarchy(&self.tasks, &[index])[&index].progress,
             input: editor.input.clone(),
             dates: editor.dates.clone(),
+            repeat: editor.repeat,
             locale: self.locale,
             today: self.today,
             busy: self.busy(),
@@ -106,6 +108,12 @@ impl TodoApp {
                 TaskDetailsEvent::EditSubtask(task, action) => ViewAction::EditTask(task, action),
                 TaskDetailsEvent::FoldBlock(block, collapsed) => {
                     ViewAction::FoldBlock(id.clone(), block, collapsed)
+                }
+                TaskDetailsEvent::EditRepeat => {
+                    ViewAction::EditRepeat(id.clone(), EditRepeat::Open)
+                }
+                TaskDetailsEvent::RepeatEditor(action) => {
+                    ViewAction::RepeatEditor(id.clone(), action)
                 }
             }),
         }

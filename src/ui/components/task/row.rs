@@ -83,8 +83,19 @@ impl RenderOnce for TaskRow {
         // omitted instead of leaving an empty band under every task.
         let scheduled = task.planned(PlanningKind::Scheduled);
         let deadline = task.planned(PlanningKind::Deadline);
+        // The planned field decides when the task comes back, so its repeat is the one shown; a
+        // task repeating on its deadline alone still reads as repeating.
+        let repeat = scheduled
+            .as_ref()
+            .and_then(|planned| planned.repeat)
+            .or_else(|| deadline.as_ref().and_then(|planned| planned.repeat));
+        // The token, not the re-spelling: a `+1m/3d` stamp keeps its warning in the hover text.
+        let repeat_token = [PlanningKind::Scheduled, PlanningKind::Deadline]
+            .into_iter()
+            .find_map(|kind| task.repeater(kind).map(str::to_owned));
         let has_meta = scheduled.is_some()
             || deadline.is_some()
+            || repeat.is_some()
             || self.progress.is_some_and(|(_, total)| total > 0)
             || self.activity_time.is_some();
         let meta = TaskMeta {
@@ -92,6 +103,8 @@ impl RenderOnce for TaskRow {
             progress: self.progress,
             scheduled,
             deadline,
+            repeat,
+            repeat_token,
             active: task.is_active(),
             activity_time: self.activity_time,
             today: self.today,

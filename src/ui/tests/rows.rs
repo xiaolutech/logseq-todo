@@ -5,6 +5,9 @@ use std::collections::HashSet;
 use gpui::IntoElement as _;
 
 use super::*;
+use crate::ui::components::task::RepeatEditorAction;
+use logseq_graph::domain::PlanningKind;
+use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit};
 
 #[gpui::test]
 fn switching_lists_resets_local_note_disclosure(cx: &mut gpui::TestAppContext) {
@@ -942,5 +945,270 @@ fn rows_without_metadata_keep_a_single_line(cx: &mut gpui::TestAppContext) {
     assert!(
         window.debug_bounds("task-metadata").is_none(),
         "an empty metadata strip is omitted instead of leaving a blank line"
+    );
+}
+
+/// A written repeater is a row's own fact: it appears where the dates appear, and a task without
+/// one reads exactly as it did before there was a repeater to show.
+#[gpui::test]
+fn a_repeating_task_says_how_often_below_its_title(cx: &mut gpui::TestAppContext) {
+    let (_graph, view, mut window) = open_graph(
+        cx,
+        concat!(
+            "- DOING Weekly\n  SCHEDULED: <2026-12-01 Tue .+1w>\n",
+            "- DOING Monthly\n  DEADLINE: <2026-12-03 Thu ++1m>\n",
+            "- DOING Plain\n  SCHEDULED: <2026-12-01 Tue>\n",
+        ),
+    );
+    // The repeater sits in the metadata strip, so it never becomes a line of its own: every row
+    // here has one strip whether or not it repeats.
+    let rows = ["task-row-0", "task-row-1", "task-row-2"].map(|row| window.debug_bounds(row));
+    assert!(rows.iter().all(Option::is_some));
+    let height = |bounds: Option<gpui::Bounds<gpui::Pixels>>| bounds.unwrap().size.height;
+    assert_eq!(
+        height(rows[0]),
+        height(rows[2]),
+        "a repeater must not add a line to the row"
+    );
+    // The repeater is text in the row, not a bare glyph: the row says the rhythm in the reader's
+    // language, and the rule itself stays a hover away. Asserted against the locale the app
+    // resolved to, so the test holds in any language this machine runs in.
+    let locale = view.read_with(&window, |app, _| app.locale);
+    let weekly = Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week);
+    let said = locale.repeat_rhythm(weekly);
+    assert!(!said.is_empty(), "a rhythm must have words");
+    assert_ne!(
+        said,
+        weekly.spelling(),
+        "the row shows words, not the grammar"
+    );
+    // A count above one is stated as a count, not swallowed by a rhythm name.
+    let every_three = Repeat::new(Cadence::Once, 3, RepeatUnit::Day);
+    assert!(
+        locale.repeat_rhythm(every_three).contains('3'),
+        "a three-day rhythm must say three: {}",
+        locale.repeat_rhythm(every_three)
+    );
+    // And the tooltip names the written rule the words stand for.
+    let twice = Repeat::new(Cadence::UntilFuture, 2, RepeatUnit::Week);
+    let tooltip = locale.repeat_tooltip(twice, &twice.spelling());
+    assert!(tooltip.contains(".+2w"), "{tooltip}");
+}
+
+/// Opening a repeating task shows its rhythm as a fifth field, and the hand-written editor changes
+/// it: the round-trip a reader performs, from the detail pane to the file.
+#[gpui::test]
+fn the_detail_pane_sets_a_rhythm_with_the_hand_written_editor(cx: &mut gpui::TestAppContext) {
+    let source = "- DOING Weekly\n  id:: 61111111-1111-1111-1111-111111111111\n  SCHEDULED: <2026-12-01 Tue .+1w>\n";
+    let (graph, view, mut window) = open_graph(cx, source);
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("task-fields").is_some(),
+        "the detail pane renders its fields"
+    );
+
+    // A change with no draft open is a no-op: nothing is written behind the reader's back.
+    let id = view.read_with(&window, |app, _| app.tasks[0].id().clone());
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.repeat_change(RepeatEditorAction::Count(2), cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+
+    // Open the editor, change the rhythm, save it.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.open_repeat_editor(&id, cx);
+            assert!(app.editor.as_ref().unwrap().repeat.is_some());
+            app.repeat_change(RepeatEditorAction::Count(2), cx);
+            app.repeat_change(RepeatEditorAction::Unit(RepeatUnit::Day), cx);
+            app.repeat_change(RepeatEditorAction::Save, cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace("Tue .+1w", "Tue .+2d"),
+        "saving the draft writes the spelled rhythm and keeps the date and the rest of the stamp"
+    );
+    // Saving closes the editor; the detail pane is still open on the task.
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            assert!(app.editor.as_ref().unwrap().repeat.is_none());
+        });
+    });
+
+    // Clearing removes the rhythm and leaves the task's date alone.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.open_repeat_editor(&id, cx);
+            app.repeat_change(RepeatEditorAction::Clear, cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace("Tue .+1w", "Tue"),
+        "clearing the rhythm keeps the stamp"
+    );
+}
+
+/// Every row of the repeat picker is reachable from the keyboard, and Enter takes it.
+///
+/// The four rhythms answered to arrows and then stopped: Enter had no binding in this context, so
+/// the highlighted row could not be taken, and "自定义…" and "No repeat" were mouse-only.
+#[gpui::test]
+fn the_repeat_picker_moves_with_arrows_and_enter(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let source = "- DOING Weekly\n  id:: 61111111-1111-1111-1111-111111111111\n  SCHEDULED: <2026-12-01 Tue .+1w>\n";
+    let (graph, _view, mut window) = open_graph_sized(cx, source, 1120., 740.);
+    window.update(|window, cx| {
+        _view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    let field = window
+        .debug_bounds("repeat-field")
+        .expect("the repeat field");
+    window.simulate_click(field.center(), Modifiers::default());
+    window.run_until_parked();
+
+    // The picker opens on the task's own rhythm (weekly), so one more step lands on monthly.
+    window.simulate_keystrokes("down enter");
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace(".+1w", ".+1m"),
+        "Enter takes the highlighted rhythm and keeps the cadence"
+    );
+}
+
+/// The way out is a row like the rhythms, so the keyboard reaches it too.
+#[gpui::test]
+fn the_repeat_picker_clears_from_the_keyboard(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let source = "- DOING Weekly\n  id:: 61111111-1111-1111-1111-111111111111\n  SCHEDULED: <2026-12-01 Tue .+1w>\n";
+    let (graph, _view, mut window) = open_graph_sized(cx, source, 1120., 740.);
+    window.update(|window, cx| {
+        _view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    let field = window
+        .debug_bounds("repeat-field")
+        .expect("the repeat field");
+    window.simulate_click(field.center(), Modifiers::default());
+    window.run_until_parked();
+
+    // The picker opens on the task's own rhythm (weekly, the second row). Two steps up walk off
+    // the first rhythm and wrap onto the last row, which is the way out.
+    window.simulate_keystrokes("up up enter");
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace(" .+1w", ""),
+        "wrapping past the first rhythm reaches the way out, and Enter takes it"
+    );
+}
+
+/// The repeat picker opens under the field that opened it, not at the window's corner.
+///
+/// A popover that loses its anchor lands at the window origin, which is what a reader sees as
+/// "the menu flew to the top-left". The assertion is about the offset from the trigger, because
+/// that is the part a window width cannot change.
+#[gpui::test]
+fn the_repeat_picker_opens_under_its_own_field(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    // The app's own window size: a popover is placed against the window it opens in, and the
+    // anchor only breaks at the size a reader actually runs.
+    let (_graph, view, mut window) = open_graph_sized(
+        cx,
+        "- DOING Weekly\n  id:: 61111111-1111-1111-1111-111111111111\n  SCHEDULED: <2026-12-01 Tue .+1w>\n",
+        1120.,
+        740.,
+    );
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    eprintln!(
+        "VIEWPORT {:?}",
+        window.update(|window, _| window.viewport_size())
+    );
+
+    let trigger = window
+        .debug_bounds("repeat-field")
+        .expect("the repeat field");
+    eprintln!("TRIGGER {trigger:?}");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.run_until_parked();
+    let menu = window
+        .debug_bounds("repeat-picker-menu")
+        .expect("the picker opens");
+    eprintln!("MENU {menu:?}");
+    // The menu hangs below the field and shares its left edge: the field is the last chip in a
+    // wrapping row, and an unanchored popover would instead start near the window origin.
+    assert!(
+        menu.top() >= trigger.bottom() && menu.top() - trigger.bottom() <= gpui::px(12.),
+        "the menu opens just under its field: trigger {trigger:?}, menu {menu:?}"
+    );
+    assert!(
+        (menu.left() - trigger.left()).abs() <= gpui::px(240.),
+        "the menu starts at its field, not the window corner: trigger {trigger:?}, menu {menu:?}"
+    );
+}
+
+/// A repeat that also warns ahead still counts as a repeat, and the field it is written on is the
+/// field the menu writes.
+///
+/// `Repetition::parse` refuses a `/…` token; reading that refusal as "no repeater" fell through to
+/// the empty scheduled field, so "no repeat" cleared nothing while the deadline kept advancing,
+/// and picking a rhythm would have left the task with two repeaters.
+#[gpui::test]
+fn a_repeater_that_warns_ahead_owns_the_field_it_is_written_on(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let source = concat!(
+        "- TODO warns ahead\n",
+        "  SCHEDULED: <2026-12-06 Sun>\n",
+        "  DEADLINE: <2026-12-07 Mon .+1w/2d>\n",
+    );
+    let (graph, view, mut window) = open_graph_sized(cx, source, 1120., 740.);
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+
+    // The row shows the rhythm even though the token carries a warning the parts exclude.
+    let id = view.read_with(&window, |app, _| app.tasks[0].id().clone());
+    let resolved = view.read_with(&window, |app, _| {
+        let task = app.tasks.iter().find(|task| task.id() == &id).unwrap();
+        crate::ui::components::task::repeat_target(task)
+    });
+    assert_eq!(
+        resolved.0,
+        PlanningKind::Deadline,
+        "the deadline holds the repeater, so an edit goes there"
+    );
+
+    // Clearing through the field's own menu empties the deadline and leaves the schedule alone.
+    let field = window
+        .debug_bounds("repeat-field")
+        .expect("the repeat field");
+    window.simulate_click(field.center(), Modifiers::default());
+    window.run_until_parked();
+    let none = window.debug_bounds("repeat-none").expect("the way out");
+    window.simulate_click(none.center(), Modifiers::default());
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        source.replace(" .+1w/2d", ""),
+        "clearing takes the deadline's whole token, warning included"
     );
 }

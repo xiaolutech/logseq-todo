@@ -7,7 +7,13 @@ use gpui_component::{
     input::{InputEvent, TextareaState},
 };
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::{Change, TaskId};
+use logseq_todo::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskId};
+
+use super::components::task::{RepeatEditorAction, repeat_target};
+
+/// The largest count the editor offers. Logseq's grammar accepts ten digits; a rhythm longer than
+/// a century is not a schedule anyone means, and the field stays typeable rather than refusing.
+const MAX_REPEAT_COUNT: u32 = 999;
 
 use super::TodoApp;
 use super::day::{from_civil, to_civil};
@@ -17,7 +23,44 @@ pub(super) struct Editor {
     pub(super) input: Entity<TextareaState>,
     pub(super) dates: [Entity<DatePickerState>; 2],
     pub(super) close_after_save: bool,
+    /// The repeat editor, open only while the reader is setting a rhythm by hand.
+    pub(super) repeat: Option<RepeatDraft>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A repetition being edited by hand: what the four menu rhythms cannot express.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RepeatDraft {
+    /// The field the repetition is written to.
+    pub(super) kind: PlanningKind,
+    pub(super) cadence: Cadence,
+    pub(super) count: u32,
+    pub(super) unit: RepeatUnit,
+}
+
+impl RepeatDraft {
+    pub(super) fn from_repeat(kind: PlanningKind, repeat: Option<Repeat>) -> Self {
+        match repeat {
+            Some(repeat) => Self {
+                kind,
+                cadence: repeat.cadence,
+                count: repeat.every.count,
+                unit: repeat.every.unit,
+            },
+            // A task with no rhythm starts at the one a weekly review means, which is also the
+            // most common repeater in a graph: a step that skips every occurrence already missed.
+            None => Self {
+                kind,
+                cadence: Cadence::UntilFuture,
+                count: 1,
+                unit: RepeatUnit::Week,
+            },
+        }
+    }
+
+    pub(super) fn repeat(self) -> Repeat {
+        Repeat::new(self.cadence, self.count, self.unit)
+    }
 }
 
 impl TodoApp {
@@ -82,9 +125,66 @@ impl TodoApp {
             input,
             dates,
             close_after_save: false,
+            repeat: None,
             _subscriptions: subscriptions,
         });
         self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Open the hand-written repeat editor on the task, seeded from what the block wrote.
+    pub(super) fn open_repeat_editor(&mut self, id: &TaskId, cx: &mut Context<Self>) {
+        let Some(index) = self.task_index(id) else {
+            return;
+        };
+        let (kind, repeat) = repeat_target(&self.tasks[index]);
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.task == *id) {
+            editor.repeat = Some(RepeatDraft::from_repeat(kind, repeat));
+            cx.notify();
+        }
+    }
+
+    /// Apply one change to the open repeat draft, and write it when asked.
+    ///
+    /// The task's own field decides where the rhythm goes, resolved here rather than passed in, so
+    /// a write always lands on the stamp the pane is showing.
+    pub(super) fn repeat_change(&mut self, action: RepeatEditorAction, cx: &mut Context<Self>) {
+        let Some(id) = self.editor.as_ref().map(|editor| editor.task.clone()) else {
+            return;
+        };
+        let Some(index) = self.task_index(&id) else {
+            return;
+        };
+        let (kind, _) = repeat_target(&self.tasks[index]);
+        let Some(editor) = self.editor.as_mut().filter(|editor| editor.task == id) else {
+            return;
+        };
+        let Some(draft) = editor.repeat.as_mut() else {
+            return;
+        };
+        match action {
+            RepeatEditorAction::Count(count) => draft.count = count.clamp(1, MAX_REPEAT_COUNT),
+            RepeatEditorAction::Unit(unit) => draft.unit = unit,
+            RepeatEditorAction::Cadence(cadence) => draft.cadence = cadence,
+            RepeatEditorAction::Close => {
+                editor.repeat = None;
+                cx.notify();
+                return;
+            }
+            // Both writes close the editor first: the pane it belonged to is about to be rebuilt
+            // from the tasks the write returns.
+            RepeatEditorAction::Clear => {
+                editor.repeat = None;
+                self.update_graph(Some((index, Change::Repeat(kind, None))), cx);
+                return;
+            }
+            RepeatEditorAction::Save => {
+                let repeat = draft.repeat();
+                editor.repeat = None;
+                self.update_graph(Some((index, Change::Repeat(kind, Some(repeat)))), cx);
+                return;
+            }
+        }
         cx.notify();
     }
 

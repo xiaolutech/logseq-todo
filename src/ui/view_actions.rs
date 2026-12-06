@@ -4,12 +4,21 @@ use chrono::NaiveDate;
 use gpui::{App, Context, Window};
 use logseq_todo::{
     presentation::CalendarMode,
-    tasks::{BlockFold, Change, Tag, TaskId, View},
+    tasks::{BlockFold, Change, Repeat, Tag, TaskId, View},
 };
 
 use super::TodoApp;
-use super::components::task::TaskAction;
+use super::components::task::{RepeatEditorAction, TaskAction};
 use super::events::EventHandler;
+
+/// What the repeat menu's "custom" entry asks for.
+///
+/// There is one direction only: the editor closes itself (a nested save, clear or cancel is a
+/// change of its own, not a state the host has to be told to leave).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditRepeat {
+    Open,
+}
 
 #[derive(Clone)]
 pub(super) enum ViewAction {
@@ -21,6 +30,10 @@ pub(super) enum ViewAction {
     FoldBlock(TaskId, BlockFold, bool),
     EditTask(TaskId, TaskAction),
     ActivateTask(TaskId, TaskAction),
+    /// Open or close the hand-written repeat editor for one task.
+    EditRepeat(TaskId, EditRepeat),
+    /// One change inside that editor: a count, a unit, a cadence, or save/clear/close.
+    RepeatEditor(TaskId, RepeatEditorAction),
     CloseDetails,
     OpenSource(TaskId),
     SetTag(Option<Tag>),
@@ -56,6 +69,10 @@ impl From<TaskAction> for Change {
             TaskAction::Complete => Self::Complete,
             TaskAction::Status(status) => Self::Status(status),
             TaskAction::Priority(priority) => Self::Priority(priority),
+            TaskAction::Repeat(kind, repeat) => Self::Repeat(
+                kind,
+                repeat.map(|(cadence, count, unit)| Repeat::new(cadence, count, unit)),
+            ),
         }
     }
 }
@@ -117,6 +134,12 @@ impl TodoApp {
             ViewAction::ActivateTask(id, change) => {
                 self.focus.focus(window, cx);
                 self.queue_edit(id, change.into(), cx);
+            }
+            ViewAction::EditRepeat(id, EditRepeat::Open) => self.open_repeat_editor(&id, cx),
+            ViewAction::RepeatEditor(id, action) => {
+                if self.editor.as_ref().is_some_and(|editor| editor.task == id) {
+                    self.repeat_change(action, cx);
+                }
             }
             ViewAction::CloseDetails => self.close_editor(window, cx),
             ViewAction::OpenSource(id) => self.jump_to_source(id, cx),

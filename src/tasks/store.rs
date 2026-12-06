@@ -404,6 +404,9 @@ impl TaskStore {
     }
 
     pub fn edit(&mut self, task: &Task, change: Change) -> Result<Option<StatusUndo>> {
+        // A repeater is written from its canonical spelling, which the edit borrows; the string
+        // lives here, beside the edit it belongs to, rather than leaking for the process lifetime.
+        let repeater;
         let edit = match change {
             Change::Status(status) if status_group(status) == status_group(task.status) => {
                 return Ok(None);
@@ -430,6 +433,16 @@ impl TaskStore {
                     })
                     .transpose()?,
             },
+            Change::Repeat(kind, repeat) => {
+                if repeat.is_some() && task.planned(kind).is_none() {
+                    return Err(TaskEditError::RepeatNeedsDate.into());
+                }
+                repeater = repeat.map(|repeat| repeat.spelling());
+                TaskEdit::SetRepeater {
+                    kind,
+                    repeater: repeater.as_deref(),
+                }
+            }
             Change::Title(title) => return self.edit_title(task, &title).map(|()| None),
             Change::FoldBlock(block, collapsed) => {
                 self.graph.set_block_collapsed(&block.selector, collapsed)?;

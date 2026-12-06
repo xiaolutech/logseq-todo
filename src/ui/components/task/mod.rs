@@ -15,9 +15,29 @@ mod row;
 mod source;
 mod title;
 
-use logseq_graph::domain::{Priority, TaskMarker};
+use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
+use logseq_todo::tasks::{Repeat, RepeatUnit, Task};
 
-pub(in crate::ui) use details::{TaskDetails, TaskDetailsEvent};
+/// The field that carries a task's repetition, and the repetition itself.
+///
+/// The planned field decides when the task comes back, so it owns the repetition; a task that
+/// repeats on its deadline alone still reads as repeating, and an edit goes where the fact is.
+/// With neither stamped, the legend is the planned field, so a reader who picks a rhythm and a
+/// date in that order finds the two on the same field.
+pub(in crate::ui) fn repeat_target(task: &Task) -> (PlanningKind, Option<Repeat>) {
+    let planned = task.planned(PlanningKind::Scheduled);
+    let deadline = task.planned(PlanningKind::Deadline);
+    match (planned, deadline) {
+        (Some(planned), _) if planned.repeat.is_some() => (PlanningKind::Scheduled, planned.repeat),
+        (_, Some(deadline)) if deadline.repeat.is_some() => {
+            (PlanningKind::Deadline, deadline.repeat)
+        }
+        (None, Some(_)) => (PlanningKind::Deadline, None),
+        _ => (PlanningKind::Scheduled, None),
+    }
+}
+
+pub(in crate::ui) use details::{RepeatEditorAction, TaskDetails, TaskDetailsEvent};
 #[cfg(test)]
 pub(in crate::ui) use menu::task_menu_item;
 pub(in crate::ui) use outline::OutlineRow;
@@ -34,4 +54,13 @@ pub(in crate::ui) enum TaskAction {
     Complete,
     Status(TaskMarker),
     Priority(Option<Priority>),
+    /// Set or clear the task's repetition on one planning field.
+    ///
+    /// The control that opens the picker resolves the field, because it is the one holding the
+    /// task: a reader picking "weekly" means "this task comes back weekly", and the field that
+    /// carries the task's own schedule is the field that repeats.
+    Repeat(
+        PlanningKind,
+        Option<(logseq_todo::tasks::Cadence, u32, RepeatUnit)>,
+    ),
 }
