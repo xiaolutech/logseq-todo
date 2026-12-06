@@ -15,11 +15,11 @@ pub(super) enum Status {
     Current,
     CheckFailed,
     Available(Release, bool),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Installing,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     InstallFailed(Release),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Restart(update::Installed, bool),
 }
 
@@ -27,7 +27,7 @@ impl Status {
     pub(super) fn can_check(&self) -> bool {
         match self {
             Self::Checking(_) => false,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Installing | Self::Restart(..) => false,
             _ => true,
         }
@@ -36,7 +36,7 @@ impl Status {
     pub(super) fn can_dismiss(&self) -> bool {
         match self {
             Self::Idle | Self::Checking(_) => false,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Installing | Self::Restart(..) => false,
             _ => true,
         }
@@ -113,16 +113,16 @@ impl TodoApp {
 
     pub(super) fn get_update(&mut self, cx: &mut Context<Self>) {
         match &self.updates.status {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::Available(_, true) => self.install_update(cx),
             Status::Available(release, _) => cx.open_url(&release.page()),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::InstallFailed(release) => cx.open_url(&release.page()),
             _ => {}
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.updates.status, Status::Available(_, true)) {
             return;
@@ -151,12 +151,12 @@ impl TodoApp {
         cx.notify();
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn can_restart_update(&self) -> bool {
         !self.busy() && self.editor.is_none() && self.external_draft.is_none()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn restart_after_update(&mut self, cx: &mut Context<Self>) {
         if self.can_restart_update()
             && let Status::Restart(installed, failed) = &mut self.updates.status

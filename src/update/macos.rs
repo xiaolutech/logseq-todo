@@ -1,18 +1,15 @@
 use std::{
     ffi::CString,
-    fs::{self, File},
-    io::{self, Read},
+    fs, io,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::Duration,
 };
 
 use anyhow::{Context, Result, ensure};
 use semver::Version;
-use sha2::{Digest, Sha256};
 
-use super::{Release, agent};
+use super::{Release, download};
 use logseq_todo::paths;
 
 const APP: &str = "Logseq Todo.app";
@@ -68,25 +65,7 @@ pub(crate) fn install(release: &Release) -> Result<Installed> {
     verify_signature(&app, &signed_by)?;
     let staging = staging_dir(&app)?;
     let zip = staging.path().join("update.zip");
-    let mut response = agent(Duration::from_secs(180)).get(&url).call()?;
-    let mut body = response
-        .body_mut()
-        .with_config()
-        .limit(200 * 1024 * 1024)
-        .reader();
-    io::copy(&mut body, &mut File::create(&zip)?)?;
-    let mut archive = File::open(&zip)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0; 8192];
-    loop {
-        let read = archive.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    let digest: [u8; 32] = hasher.finalize().into();
-    ensure!(digest == hash, "Update archive checksum mismatch");
+    download(&url, &hash, &zip)?;
 
     let extracted = staging.path().join("unpacked");
     fs::create_dir(&extracted)?;
