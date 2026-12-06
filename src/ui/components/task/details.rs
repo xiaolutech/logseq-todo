@@ -627,19 +627,22 @@ impl TaskDetails {
         let on_custom = self.on_event.map(|event: RepeatPickerEvent| match event {
             RepeatPickerEvent::Custom => TaskDetailsEvent::EditRepeat,
         });
-        div().min_w_0().child(repeat_menu(
-            RepeatMenu {
-                current: repeat,
-                kind,
-                key: usize::MAX,
-                locale: lang,
-                on_pick,
-                on_custom,
-            },
-            trigger,
-            window,
-            cx,
-        ))
+        div()
+            .debug_selector(|| "repeat-field".into())
+            .min_w_0()
+            .child(repeat_menu(
+                RepeatMenu {
+                    current: repeat,
+                    kind,
+                    key: usize::MAX,
+                    locale: lang,
+                    on_pick,
+                    on_custom,
+                },
+                trigger,
+                window,
+                cx,
+            ))
     }
 
     fn date_field(&self, state: &Entity<DatePickerState>) -> Div {

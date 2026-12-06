@@ -153,14 +153,31 @@ where
     F: FnOnce(&mut gpui::Window, &mut Context<V>) -> V,
     V: 'static + gpui::Render,
 {
+    window_view_sized(cx, None, build_root_view)
+}
+
+/// Open a window the test controls the size of, so a layout question can be asked at the size the
+/// app actually runs at instead of at whatever the headless display happens to be.
+fn window_view_sized<F, V>(
+    cx: &mut gpui::TestAppContext,
+    size: Option<gpui::Size<gpui::Pixels>>,
+    build_root_view: F,
+) -> (Entity<V>, gpui::VisualTestContext)
+where
+    F: FnOnce(&mut gpui::Window, &mut Context<V>) -> V,
+    V: 'static + gpui::Render,
+{
     let window = cx
         .update(|cx| {
             crate::ui::init(cx);
             cx.open_window(
                 gpui::WindowOptions {
-                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::maximized(
-                        None, cx,
-                    ))),
+                    window_bounds: Some(gpui::WindowBounds::Windowed(match size {
+                        Some(size) => {
+                            gpui::Bounds::new(gpui::point(gpui::px(0.), gpui::px(0.)), size)
+                        }
+                        None => gpui::Bounds::maximized(None, cx),
+                    })),
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| build_root_view(window, cx)),
@@ -261,4 +278,34 @@ fn ids_by_title(
             .map(|task| (task.title.clone(), task.id().clone()))
             .collect()
     })
+}
+
+/// The graph [`graph`] wrote, opened in a window of a chosen size.
+///
+/// A layout question asked at the headless display's size answers a question about a window nobody
+/// runs; this keeps the test on the app's own 1120 × 740.
+fn open_graph_sized(
+    cx: &mut gpui::TestAppContext,
+    source: &str,
+    width: f32,
+    height: f32,
+) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
+    use gpui::{point, size};
+
+    let (tmp, store, tasks, root) = fixture(source);
+    cx.update(gpui_component::init);
+    let (view, mut window) =
+        window_view_sized(cx, Some(size(px(width), px(height))), |window, cx| {
+            let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
+            app.store = Some(store);
+            app.root = Some(root);
+            app.tasks = tasks;
+            app
+        });
+    window.draw(
+        point(px(0.), px(0.)),
+        size(px(width), px(height)),
+        |_, _| view.clone().into_element(),
+    );
+    (tmp, view, window)
 }

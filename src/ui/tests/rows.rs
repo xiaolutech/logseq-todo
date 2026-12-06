@@ -1055,3 +1055,51 @@ fn the_detail_pane_sets_a_rhythm_with_the_hand_written_editor(cx: &mut gpui::Tes
         "clearing the rhythm keeps the stamp"
     );
 }
+
+/// The repeat picker opens under the field that opened it, not at the window's corner.
+///
+/// A popover that loses its anchor lands at the window origin, which is what a reader sees as
+/// "the menu flew to the top-left". The assertion is about the offset from the trigger, because
+/// that is the part a window width cannot change.
+#[gpui::test]
+fn the_repeat_picker_opens_under_its_own_field(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    // The app's own window size: a popover is placed against the window it opens in, and the
+    // anchor only breaks at the size a reader actually runs.
+    let (_graph, view, mut window) = open_graph_sized(
+        cx,
+        "- DOING Weekly\n  id:: 61111111-1111-1111-1111-111111111111\n  SCHEDULED: <2026-12-01 Tue .+1w>\n",
+        1120.,
+        740.,
+    );
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    eprintln!(
+        "VIEWPORT {:?}",
+        window.update(|window, _| window.viewport_size())
+    );
+
+    let trigger = window
+        .debug_bounds("repeat-field")
+        .expect("the repeat field");
+    eprintln!("TRIGGER {trigger:?}");
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.run_until_parked();
+    let menu = window
+        .debug_bounds("repeat-picker-menu")
+        .expect("the picker opens");
+    eprintln!("MENU {menu:?}");
+    // The menu hangs below the field and shares its left edge: the field is the last chip in a
+    // wrapping row, and an unanchored popover would instead start near the window origin.
+    assert!(
+        menu.top() >= trigger.bottom() && menu.top() - trigger.bottom() <= gpui::px(12.),
+        "the menu opens just under its field: trigger {trigger:?}, menu {menu:?}"
+    );
+    assert!(
+        (menu.left() - trigger.left()).abs() <= gpui::px(240.),
+        "the menu starts at its field, not the window corner: trigger {trigger:?}, menu {menu:?}"
+    );
+}

@@ -333,6 +333,56 @@ mod tests {
     }
 
     #[test]
+    fn every_key_the_interface_asks_for_is_in_the_catalogs() {
+        // A key with no message renders as the key itself — "save", "cancel" — which reads as a
+        // half-translated app. The task controls are spelled out here because they are the ones
+        // whose absence is invisible: a missing message is not an error, it is a bare word.
+        let keys = [
+            "save",
+            "cancel",
+            "repeat",
+            "no-repeat",
+            "repeat-needs-date",
+            "repeat-every",
+            "repeat-cadence",
+            "repeat-cadence-once",
+            "repeat-cadence-once-hint",
+            "repeat-cadence-if-due",
+            "repeat-cadence-if-due-hint",
+            "repeat-cadence-until",
+            "repeat-cadence-until-hint",
+            "repeat-preview",
+            "repeat-custom",
+            "repeat-remove",
+            "repeat-hourly",
+            "repeat-daily",
+            "repeat-weekly",
+            "repeat-monthly",
+            "repeat-yearly",
+            "repeat-unit-hour",
+            "repeat-unit-day",
+            "repeat-unit-week",
+            "repeat-unit-month",
+            "repeat-unit-year",
+        ];
+        for locale in [ENGLISH, CHINESE] {
+            for key in keys {
+                // `repeat-preview` is the one message that takes a date; the rest are literal.
+                let text = if key == "repeat-preview" {
+                    locale.variable(key, "date", "Jan 1".to_owned())
+                } else {
+                    locale.text(key)
+                };
+                assert_ne!(text, key, "{locale:?} has no message for {key}");
+                assert!(
+                    !text.is_empty(),
+                    "{locale:?} has an empty message for {key}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_repeater_is_said_in_words_and_named_by_its_cadence() {
         let weekly = Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week);
         let every_three = Repeat::new(Cadence::Once, 3, RepeatUnit::Day);

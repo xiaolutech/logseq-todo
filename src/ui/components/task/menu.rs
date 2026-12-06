@@ -1,6 +1,6 @@
 use gpui::{
-    App, Div, Entity, FocusHandle, KeyBinding, Role, Stateful, Window, actions, div, prelude::*,
-    px, rgb,
+    Anchor, App, Div, Entity, FocusHandle, KeyBinding, Role, Stateful, Window, actions, div,
+    prelude::*, px, rgb,
 };
 use gpui_component::{
     Theme,
@@ -296,6 +296,11 @@ pub(super) fn repeat_menu(
 
     Popover::new(("repeat-picker", key))
         .trigger(trigger)
+        // Right-aligned under the field, which is the shape the prototype settled on: the field
+        // is the last chip in the row, so a left-aligned menu either runs past the content
+        // column or gets flipped by the window edge and lands beside the field instead of below
+        // it. The named corner is the popover's own, and `TopRight` keeps it under the trigger.
+        .anchor(Anchor::TopRight)
         .appearance(false)
         .track_focus(&focus)
         .on_open_change(move |open, _, cx| {
