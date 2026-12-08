@@ -2,12 +2,19 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-08
 
 ### Added
 
 - Install updates from inside the Windows app when an installer is available.
 - Read release notes before installing an update and see what's new after upgrading.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- Windows 版在有可用安装程序时，可以直接在应用内安装更新。
+- 安装更新前可以查看发布说明，升级后也可以了解当前版本的新功能。
 
 ## [0.8.0] - 2026-12-07
 
