@@ -293,6 +293,7 @@ impl TaskDetails {
                     .min_w_0()
                     .when_some(title, |el, title| {
                         let input = self.input.clone();
+                        let title_end = title.len();
                         el.child(
                             div()
                                 .id("zoom-title-preview")
@@ -306,8 +307,7 @@ impl TaskDetails {
                                 .font_weight(FontWeight::BOLD)
                                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                     input.update(cx, |input, cx| {
-                                        let text = input.text();
-                                        let end = text.offset_to_position(text.len());
+                                        let end = input.text().offset_to_position(title_end);
                                         input.set_cursor_position(end, window, cx);
                                     });
                                 })

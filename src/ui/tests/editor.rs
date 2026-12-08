@@ -396,13 +396,43 @@ fn zoom_hides_directive_source_until_title_is_focused(cx: &mut gpui::TestAppCont
             input.value().as_ref(),
             "A title\nBefore\n#+BEGIN_QUOTE\nBody\n\nMore quote\n#+END_QUOTE\nAfter 正文"
         );
-        assert_eq!(input.cursor(), input.value().len());
+        assert_eq!(input.cursor(), "A title".len());
         app.focus.clone().focus(window, cx);
     });
     window.run_until_parked();
     assert!(window.debug_bounds("zoom-title-editor").is_none());
     assert!(window.debug_bounds("zoom-title-preview").is_some());
     assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+}
+
+#[gpui::test]
+fn zoom_clicking_the_title_keeps_typing_out_of_the_closing_directive(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::EntityInputHandler;
+
+    let source = "- DOING 标题\n  #+BEGIN_QUOTE\n  Body\n  #+END_QUOTE\n";
+    let (_graph, view, mut window) = open_rooted_graph(cx, source);
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let title = window.debug_bounds("zoom-title-preview").unwrap();
+    window.simulate_click(title.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view.read(cx).editor.as_ref().unwrap().input.clone();
+        input.update(cx, |input, cx| {
+            assert_eq!(input.cursor(), "标题".len());
+            input.replace_text_in_range(None, " x", window, cx);
+            assert_eq!(
+                input.value().to_string(),
+                "标题 x\n#+BEGIN_QUOTE\nBody\n#+END_QUOTE"
+            );
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| view.read(cx).focus.clone().focus(window, cx));
+    window.run_until_parked();
+    assert!(window.debug_bounds("directive-quote").is_some());
 }
 
 #[gpui::test]
