@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
     Backlink, BlockId, BlockSelector, JournalDate, PageCommit, PageOperation, QueryContext,
-    QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, page_name_key,
+    QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, TaskTime, page_name_key,
 };
 use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -404,6 +404,15 @@ impl TaskStore {
     }
 
     pub fn edit(&mut self, task: &Task, change: Change) -> Result<Option<StatusUndo>> {
+        self.edit_with_time(task, change, None)
+    }
+
+    fn edit_with_time(
+        &mut self,
+        task: &Task,
+        change: Change,
+        now: Option<TaskTime>,
+    ) -> Result<Option<StatusUndo>> {
         // A repeater is written from its canonical spelling, which the edit borrows; the string
         // lives here, beside the edit it belongs to, rather than leaking for the process lifetime.
         let repeater;
@@ -465,10 +474,12 @@ impl TaskStore {
         } else {
             None
         };
-        let edited = self
-            .graph
-            .edit_task(task.block.selector(), edit)?
-            .into_value();
+        let selector = task.block.selector();
+        let edited = match now {
+            Some(now) => self.graph.edit_task_at(selector, edit, now)?,
+            None => self.graph.edit_task(selector, edit)?,
+        }
+        .into_value();
         let Some(before) = before else {
             return Ok(None);
         };

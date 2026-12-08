@@ -1039,20 +1039,25 @@ fn completing_a_repeating_task_advances_it_and_completing_it_again_advances_once
             .find(|task| task.title == "Water the studio plants")
             .unwrap()
     };
-    let task = find(&mut store);
-    // `. +1w` from a plan on Dec 1 lands on Dec 8, and the task stays open.
-    store.edit(&task, Change::Complete).unwrap();
-    let task = find(&mut store);
-    assert_eq!(task.status, TaskMarker::Todo);
-    assert_eq!(task.planned(PlanningKind::Scheduled).unwrap().day, date(8));
-    assert_eq!(
-        task.planned(PlanningKind::Scheduled).unwrap().repeat,
-        Some(Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week)),
-        "advancing keeps the repeater"
-    );
-    assert!(
-        fs::read_to_string(&file)
-            .unwrap()
-            .contains("SCHEDULED: <2026-12-08 Tue .+1w>")
-    );
+    for (completed, next, stamp) in [
+        (1, 8, "SCHEDULED: <2026-12-08 Tue .+1w>"),
+        (8, 15, "SCHEDULED: <2026-12-15 Tue .+1w>"),
+    ] {
+        let task = find(&mut store);
+        let day = JournalDate::new(2026, 12, completed).unwrap();
+        let now = TaskTime::new(day, 12, 0, 0).unwrap();
+        store
+            .edit_with_time(&task, Change::Complete, Some(now))
+            .unwrap();
+        let task = find(&mut store);
+        assert_eq!(task.status, TaskMarker::Todo);
+        let planned = task.planned(PlanningKind::Scheduled).unwrap();
+        assert_eq!(planned.day, date(next));
+        assert_eq!(
+            planned.repeat,
+            Some(Repeat::new(Cadence::UntilFuture, 1, RepeatUnit::Week)),
+            "advancing keeps the repeater"
+        );
+        assert!(fs::read_to_string(&file).unwrap().contains(stamp));
+    }
 }
