@@ -7,7 +7,8 @@ use logseq_todo::config::Config;
 pub(super) struct Updates {
     pub(super) automatic: bool,
     pub(super) status: Status,
-    pub(super) whats_new: Option<SharedString>,
+    pub(super) whats_new: bool,
+    pub(super) installed_notes: Option<SharedString>,
 }
 
 pub(super) enum Status {
@@ -46,21 +47,24 @@ impl Status {
 
 impl Updates {
     pub(super) fn load(config: &Config, show_whats_new: bool) -> Self {
+        let installed_notes = update::changelog()
+            .iter()
+            .find(|entry| entry.version.to_string() == update::VERSION)
+            .map(|entry| SharedString::from(entry.notes.as_str()));
         Self {
             automatic: config.automatic_updates,
             status: Status::Idle,
-            whats_new: if show_whats_new {
-                update::installed_notes(config.last_seen_release_notes.as_deref()).map(Into::into)
-            } else {
-                None
-            },
+            whats_new: show_whats_new
+                && installed_notes.is_some()
+                && config.last_seen_release_notes.as_deref() != Some(update::VERSION),
+            installed_notes,
         }
     }
 }
 
 impl TodoApp {
     pub(super) fn dismiss_whats_new(&mut self, cx: &mut Context<Self>) {
-        if self.updates.whats_new.take().is_some() {
+        if std::mem::take(&mut self.updates.whats_new) {
             self.save_config(
                 |config| config.last_seen_release_notes = Some(update::VERSION.to_owned()),
                 "error-save-release-notes",
@@ -73,10 +77,7 @@ impl TodoApp {
         if self.updates.automatic {
             self.check_for_updates(false, cx);
         }
-        if self.config_file.is_none()
-            || self.updates.whats_new.is_some()
-            || self.config.last_seen_release_notes.as_deref() == Some(update::VERSION)
-        {
+        if self.config_file.is_none() || self.updates.installed_notes.is_some() {
             return;
         }
         let operation = cx
@@ -85,7 +86,9 @@ impl TodoApp {
         cx.spawn(async move |this, cx| {
             if let Ok(Some(notes)) = operation.await {
                 this.update(cx, |app, cx| {
-                    app.updates.whats_new = Some(notes.into());
+                    app.updates.installed_notes = Some(notes.into());
+                    app.updates.whats_new =
+                        app.config.last_seen_release_notes.as_deref() != Some(update::VERSION);
                     cx.notify();
                 })
                 .ok();

@@ -1,6 +1,6 @@
-use std::time::Duration;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::{fs::File, io, path::Path};
+use std::{sync::LazyLock, time::Duration};
 
 use anyhow::Result;
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
@@ -226,35 +226,57 @@ pub(crate) fn localized_notes<'a>(body: &'a str, language: &str) -> &'a str {
     }
 }
 
-pub(crate) fn installed_notes(last_seen: Option<&str>) -> Option<String> {
-    if last_seen == Some(VERSION) {
-        return None;
-    }
-    let current = changelog_section(CHANGELOG, VERSION);
-    // Cutting a release has to move its notes from `[Unreleased]` to their own heading, and that
-    // step is easy to miss: without it the shipped release carries no notes at all, so nothing
-    // records that the user has seen them and the news never arrives.
-    debug_assert!(
-        current.is_some(),
-        "CHANGELOG.md has no notes under `## [{VERSION}]`: move the release's notes there"
-    );
-    current
+pub(crate) struct ChangelogRelease {
+    pub(crate) version: Version,
+    pub(crate) date: Option<chrono::NaiveDate>,
+    pub(crate) notes: String,
 }
 
+pub(crate) fn changelog() -> &'static [ChangelogRelease] {
+    static RELEASES: LazyLock<Vec<ChangelogRelease>> = LazyLock::new(|| parse_changelog(CHANGELOG));
+    &RELEASES
+}
+
+fn parse_changelog(changelog: &str) -> Vec<ChangelogRelease> {
+    let mut releases = Vec::new();
+    let mut lines = changelog.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some((version, rest)) = line
+            .strip_prefix("## [")
+            .and_then(|line| line.split_once(']'))
+        else {
+            continue;
+        };
+        let Ok(version) = Version::parse(version) else {
+            continue;
+        };
+        let date = rest
+            .trim()
+            .strip_prefix("- ")
+            .and_then(|date| date.parse().ok());
+        let mut body = String::new();
+        while let Some(line) = lines.next_if(|line| !line.starts_with("## [")) {
+            body.push_str(line);
+            body.push('\n');
+        }
+        if !body.trim().is_empty() {
+            releases.push(ChangelogRelease {
+                version,
+                date,
+                notes: body.trim().to_owned(),
+            });
+        }
+    }
+    releases.sort_by(|a, b| b.version.cmp(&a.version));
+    releases
+}
+
+#[cfg(test)]
 fn changelog_section(changelog: &str, version: &str) -> Option<String> {
-    let heading = format!("[{version}]");
-    let notes = changelog
-        .lines()
-        .skip_while(|line| {
-            let mut words = line.split_ascii_whitespace();
-            words.next() != Some("##") || words.next() != Some(heading.as_str())
-        })
-        .skip(1)
-        .take_while(|line| line.split_ascii_whitespace().next() != Some("##"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let notes = notes.trim();
-    (!notes.is_empty()).then(|| notes.to_owned())
+    parse_changelog(changelog)
+        .into_iter()
+        .find(|entry| entry.version.to_string() == version)
+        .map(|entry| entry.notes)
 }
 
 #[cfg(test)]
@@ -307,6 +329,17 @@ mod tests {
             changelog_section("## [1.2.3]\n\n## [1.2.2]\n- Old", "1.2.3"),
             None
         );
+    }
+
+    #[test]
+    fn release_history_excludes_unreleased_and_orders_versions_newest_first() {
+        let log = "## [Unreleased]\n- Later\n## [1.9.0] - 2026-03-01\n- Old\n## [1.10.0] - 2026-04-01\n## Fixes\n- New\n## [1.8.0]\n";
+        let entries = parse_changelog(log);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].version, Version::new(1, 10, 0));
+        assert_eq!(entries[0].date, chrono::NaiveDate::from_ymd_opt(2026, 4, 1));
+        assert_eq!(entries[0].notes, "## Fixes\n- New");
+        assert_eq!(entries[1].version, Version::new(1, 9, 0));
     }
 
     #[test]

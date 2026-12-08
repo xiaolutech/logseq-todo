@@ -1,33 +1,60 @@
-use gpui::{Context, Div, FontWeight, ImageSource, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use gpui_component::Disableable;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
-    text::{TextView, TextViewStyle},
+    menu::{DropdownMenu, PopupMenuItem},
 };
 use logseq_todo::tasks::Task;
 
-use super::super::{Group, TodoApp, updates::Status};
+use super::super::{Group, TodoApp, release_notes_window::Selection, updates::Status};
 use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
-use crate::update::{VERSION, localized_notes};
+use crate::update::VERSION;
 
 impl TodoApp {
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.locale;
-        // One click, one destination: the gear opens the settings window. Update checks and the
-        // graph rescan live there now, so the gear no longer has to be a menu.
-        Button::new("settings")
-            .debug_selector(|| "settings".into())
-            .small()
-            .ghost()
-            .h(px(28.))
-            .w(px(28.))
-            .icon(gpui_component::Icon::empty().path("icons/settings.svg"))
-            .accessibility_label(lang.text("settings"))
-            .tooltip(lang.text("settings"))
-            .on_click(cx.listener(|app, _, window, cx| app.open_settings(window, cx)))
+        let app = cx.weak_entity();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                Button::new("settings")
+                    .debug_selector(|| "settings".into())
+                    .small()
+                    .ghost()
+                    .h(px(28.))
+                    .w(px(28.))
+                    .icon(gpui_component::Icon::empty().path("icons/settings.svg"))
+                    .accessibility_label(lang.text("settings"))
+                    .tooltip(lang.text("settings"))
+                    .on_click(cx.listener(|app, _, window, cx| app.open_settings(window, cx))),
+            )
+            .child(
+                Button::new("application-menu")
+                    .debug_selector(|| "application-menu".into())
+                    .small()
+                    .ghost()
+                    .h(px(28.))
+                    .w(px(28.))
+                    .label("⋯")
+                    .accessibility_label(lang.text("application-menu"))
+                    .tooltip(lang.text("application-menu"))
+                    .dropdown_menu(move |menu, _, _| {
+                        let app = app.clone();
+                        menu.item(PopupMenuItem::new(lang.text("release-notes")).on_click(
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.open_release_notes(Selection::Current, cx)
+                                })
+                                .ok();
+                            },
+                        ))
+                    }),
+            )
     }
 
     pub(super) fn update_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
@@ -86,87 +113,81 @@ impl TodoApp {
                 );
             }
         };
-        let notes = match &self.updates.status {
-            Status::Available(release, _) => release.notes.as_deref(),
-            _ => None,
-        };
-        let banner = Self::update_banner(message, p)
-            .when_some(action, |el, label| {
-                el.child(
-                    Button::new("get-update")
-                        .small()
-                        .ghost()
-                        .label(label)
-                        .on_click(cx.listener(|app, _, _, cx| app.get_update(cx))),
-                )
-            })
-            .when(self.updates.status.can_dismiss(), |el| {
-                el.child(
-                    Button::new("dismiss-update")
-                        .small()
-                        .ghost()
-                        .label("×")
-                        .tooltip(lang.text("update-dismiss"))
-                        .accessibility_label(lang.text("update-dismiss"))
-                        .on_click(cx.listener(|app, _, _, cx| app.dismiss_update_notice(cx))),
-                )
-            });
-        Some(match notes {
-            Some(notes) => div().child(banner).child(self.release_notes(
-                "pending-release-notes",
-                localized_notes(notes, lang.code()).to_owned().into(),
-                p,
-            )),
-            None => banner,
-        })
-    }
-
-    pub(super) fn whats_new_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
-        let notes = self.updates.whats_new.as_deref()?;
-        let lang = self.locale;
-        let title = lang.variable("whats-new", "version", VERSION.to_owned());
         Some(
-            div()
-                .child(
-                    Self::update_banner(title, p).child(
-                        Button::new("dismiss-whats-new")
-                            .debug_selector(|| "dismiss-whats-new".into())
+            Self::update_banner(message, p)
+                .when(matches!(self.updates.status, Status::Available(..)), |el| {
+                    el.debug_selector(|| "available-update-notice".into())
+                        .child(Self::view_release_notes(
+                            "view-available-notes",
+                            Selection::Available,
+                            lang,
+                            cx,
+                        ))
+                })
+                .when_some(action, |el, label| {
+                    el.child(
+                        Button::new("get-update")
                             .small()
                             .ghost()
-                            .label(lang.text("whats-new-dismiss"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.dismiss_whats_new(cx);
-                                app.focus.focus(window, cx);
-                            })),
-                    ),
-                )
-                .child(self.release_notes(
-                    "installed-release-notes",
-                    localized_notes(notes, lang.code()).to_owned().into(),
-                    p,
-                )),
+                            .label(label)
+                            .on_click(cx.listener(|app, _, _, cx| app.get_update(cx))),
+                    )
+                })
+                .when(self.updates.status.can_dismiss(), |el| {
+                    el.child(
+                        Button::new("dismiss-update")
+                            .small()
+                            .ghost()
+                            .label("×")
+                            .tooltip(lang.text("update-dismiss"))
+                            .accessibility_label(lang.text("update-dismiss"))
+                            .on_click(cx.listener(|app, _, _, cx| app.dismiss_update_notice(cx))),
+                    )
+                }),
         )
     }
 
-    fn release_notes(&self, id: &'static str, notes: SharedString, p: Palette) -> impl IntoElement {
-        div()
-            .id(id)
+    pub(super) fn whats_new_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
+        if !self.updates.whats_new {
+            return None;
+        }
+        let lang = self.locale;
+        let title = lang.variable("whats-new", "version", VERSION.to_owned());
+        Some(
+            Self::update_banner(title, p)
+                .debug_selector(|| "upgraded-notice".into())
+                .child(Self::view_release_notes(
+                    "view-installed-notes",
+                    Selection::Current,
+                    lang,
+                    cx,
+                ))
+                .child(
+                    Button::new("dismiss-whats-new")
+                        .debug_selector(|| "dismiss-whats-new".into())
+                        .small()
+                        .ghost()
+                        .label(lang.text("whats-new-dismiss"))
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.dismiss_whats_new(cx);
+                            app.focus.focus(window, cx);
+                        })),
+                ),
+        )
+    }
+
+    fn view_release_notes(
+        id: &'static str,
+        selection: Selection,
+        locale: crate::locale::Locale,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(id)
             .debug_selector(move || id.into())
-            .max_h(px(120.))
-            .overflow_y_scroll()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .child(
-                TextView::markdown("release-notes-markdown", notes)
-                    .style(TextViewStyle {
-                        is_dark: self.dark,
-                        ..TextViewStyle::default()
-                    })
-                    .image_source(|_| ImageSource::Custom(std::sync::Arc::new(|_, _| None)))
-                    .link(|link, _| link.url.starts_with("https://").then(|| link.clone())),
-            )
+            .small()
+            .ghost()
+            .label(locale.text("view-release-notes"))
+            .on_click(cx.listener(move |app, _, _, cx| app.open_release_notes(selection, cx)))
     }
 
     fn update_banner(message: String, p: Palette) -> Div {
@@ -180,7 +201,7 @@ impl TodoApp {
             .rounded(px(6.))
             .bg(rgb(p.blue_tint))
             .text_color(rgb(p.blue_ink))
-            .child(div().flex_1().child(message))
+            .child(div().flex_1().min_w_0().truncate().child(message))
     }
 
     pub(super) fn page_label(&self, task: &Task) -> String {

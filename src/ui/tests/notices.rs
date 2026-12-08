@@ -11,7 +11,7 @@ fn draw(view: &Entity<TodoApp>, window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
-fn update_notices_show_github_notes_when_available(cx: &mut gpui::TestAppContext) {
+fn available_update_notice_opens_the_release_notes_window(cx: &mut gpui::TestAppContext) {
     use crate::ui::updates::Status;
     use crate::update::Release;
 
@@ -26,11 +26,34 @@ fn update_notices_show_github_notes_when_available(cx: &mut gpui::TestAppContext
             });
         });
         draw(&view, &mut window);
-        assert_eq!(
-            window.debug_bounds("pending-release-notes").is_some(),
-            notes.is_some()
-        );
+        assert!(window.debug_bounds("pending-release-notes").is_none());
+        assert!(window.debug_bounds("view-available-notes").is_some());
     }
+    let open = window.debug_bounds("view-available-notes").unwrap();
+    let main_window = window.update(|window, _| window.window_handle());
+    window.simulate_click(open.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+    let mut notes = gpui::VisualTestContext::from_window(
+        cx.windows()
+            .into_iter()
+            .find(|candidate| *candidate != main_window)
+            .unwrap(),
+        cx,
+    );
+    assert!(notes.debug_bounds("release-selected-99.0.0").is_some());
+    assert!(notes.debug_bounds("install-from-release-notes").is_some());
+    let current = notes
+        .debug_bounds(concat!("release-version-", env!("CARGO_PKG_VERSION")))
+        .unwrap();
+    notes.simulate_click(current.center(), gpui::Modifiers::default());
+    notes.run_until_parked();
+    assert!(
+        notes
+            .debug_bounds(concat!("release-selected-", env!("CARGO_PKG_VERSION")))
+            .is_some()
+    );
+    assert!(notes.debug_bounds("install-from-release-notes").is_none());
 }
 
 #[gpui::test]
@@ -55,11 +78,13 @@ fn dismissing_whats_new_remembers_the_installed_version(cx: &mut gpui::TestAppCo
                 cx,
             )
         });
-        assert!(window.debug_bounds("installed-release-notes").is_some());
+        assert!(window.debug_bounds("installed-release-notes").is_none());
+        assert!(window.debug_bounds("view-installed-notes").is_some());
         let dismiss = window.debug_bounds("dismiss-whats-new").unwrap();
         window.simulate_click(dismiss.center(), gpui::Modifiers::default());
         window.run_until_parked();
         assert!(window.debug_bounds("installed-release-notes").is_none());
+        assert!(window.debug_bounds("view-installed-notes").is_none());
     }
     let saved = Config::load_from(&file);
     assert_eq!(
@@ -78,6 +103,7 @@ fn dismissing_whats_new_remembers_the_installed_version(cx: &mut gpui::TestAppCo
         )
     });
     assert!(reopened.debug_bounds("installed-release-notes").is_none());
+    assert!(reopened.debug_bounds("view-installed-notes").is_none());
 }
 
 #[gpui::test]

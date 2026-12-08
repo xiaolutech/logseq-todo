@@ -16,7 +16,7 @@ use gpui_component::{
 use logseq_todo::config::{Config, Density, Theme};
 use logseq_todo::mcp;
 
-use super::TodoApp;
+use super::{TodoApp, release_notes_window::Selection};
 use crate::locale::Locale;
 use crate::ui::theme::Palette;
 
@@ -544,7 +544,7 @@ impl SettingsView {
             )
     }
 
-    fn about(&self, p: Palette) -> Div {
+    fn about(&self, p: Palette, cx: &Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -553,12 +553,29 @@ impl SettingsView {
             .child(
                 div()
                     .debug_selector(|| "settings-version".into())
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_sm()
                     .text_color(rgb(p.ink))
                     .child(SharedString::from(format!(
                         "Logseq Todo {}",
                         env!("CARGO_PKG_VERSION")
-                    ))),
+                    )))
+                    .child(
+                        Button::new("settings-release-notes")
+                            .small()
+                            .ghost()
+                            .debug_selector(|| "settings-release-notes".into())
+                            .label(self.locale.text("view-release-notes"))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.app
+                                    .update(cx, |app, cx| {
+                                        app.open_release_notes(Selection::Current, cx)
+                                    })
+                                    .ok();
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -597,7 +614,7 @@ impl Render for SettingsView {
             .child(self.separator(p))
             .child(self.mcp(&config, p, cx))
             .child(self.separator(p))
-            .child(self.about(p))
+            .child(self.about(p, cx))
     }
 }
 

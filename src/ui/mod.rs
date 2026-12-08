@@ -10,6 +10,7 @@ mod events;
 mod filter;
 mod mcp_endpoint;
 mod motion;
+mod release_notes_window;
 mod session;
 mod settings_window;
 mod theme;
