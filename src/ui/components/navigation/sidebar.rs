@@ -26,7 +26,8 @@ pub(in crate::ui) enum SidebarEvent {
 pub(in crate::ui) struct Sidebar {
     pub locale: Locale,
     pub palette: Palette,
-    pub selected: View,
+    /// The view the rail marks as current; `None` while the settings page has the window.
+    pub selected: Option<View>,
     pub graph: Option<PathBuf>,
     pub views: Vec<NavEntry>,
     pub statuses: Vec<NavEntry>,
@@ -70,7 +71,7 @@ impl Sidebar {
     fn nav(&self, entry: NavEntry) -> NavItem {
         NavItem {
             entry,
-            selected: self.selected == entry.view,
+            selected: self.selected == Some(entry.view),
             locale: self.locale,
             palette: self.palette,
             on_select: self.on_event.map(SidebarEvent::Navigate),

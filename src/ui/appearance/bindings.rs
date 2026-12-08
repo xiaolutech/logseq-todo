@@ -151,7 +151,7 @@ impl TodoApp {
         Sidebar {
             locale: self.locale,
             palette: p,
-            selected: self.view,
+            selected: (!self.settings).then_some(self.view),
             graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
             views: View::PLANNING
                 .into_iter()

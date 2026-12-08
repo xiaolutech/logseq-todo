@@ -52,7 +52,7 @@ fn sidebar_reports_navigation_graph_choice_and_shortcut_disclosure(cx: &mut gpui
         Sidebar {
             locale: Locale::resolve(None),
             palette: Palette::new(false),
-            selected: View::Today,
+            selected: Some(View::Today),
             graph: None,
             views: vec![
                 NavEntry {
@@ -107,7 +107,7 @@ fn sidebar_brand_leaves_the_version_to_settings(cx: &mut gpui::TestAppContext) {
         Sidebar {
             locale: Locale::resolve(None),
             palette: Palette::new(false),
-            selected: View::Today,
+            selected: Some(View::Today),
             graph: None,
             views: Vec::new(),
             statuses: Vec::new(),
