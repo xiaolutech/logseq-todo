@@ -1,6 +1,6 @@
-use std::time::Duration;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::{fs::File, io, path::Path};
+use std::{sync::LazyLock, time::Duration};
 
 use anyhow::Result;
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
@@ -241,6 +241,54 @@ pub(crate) fn installed_notes(last_seen: Option<&str>) -> Option<String> {
     current
 }
 
+/// One released version's notes, as `CHANGELOG.md` records them.
+pub(crate) struct ChangelogRelease {
+    pub(crate) version: Version,
+    pub(crate) date: Option<chrono::NaiveDate>,
+    /// The section as written, both languages included; `localized_notes` picks one.
+    pub(crate) notes: String,
+}
+
+/// Every version in `CHANGELOG.md`, newest first, for the release notes page.
+pub(crate) fn changelog() -> &'static [ChangelogRelease] {
+    static RELEASES: LazyLock<Vec<ChangelogRelease>> = LazyLock::new(|| parse_changelog(CHANGELOG));
+    &RELEASES
+}
+
+fn parse_changelog(changelog: &str) -> Vec<ChangelogRelease> {
+    let mut releases = Vec::new();
+    let mut lines = changelog.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some((version, rest)) = line
+            .strip_prefix("## [")
+            .and_then(|line| line.split_once(']'))
+        else {
+            continue;
+        };
+        let Ok(version) = Version::parse(version) else {
+            continue;
+        };
+        let date = rest
+            .trim()
+            .strip_prefix("- ")
+            .and_then(|date| date.parse().ok());
+        let mut body = String::new();
+        while let Some(line) = lines.next_if(|line| !line.starts_with("## [")) {
+            body.push_str(line);
+            body.push('\n');
+        }
+        if !body.trim().is_empty() {
+            releases.push(ChangelogRelease {
+                version,
+                date,
+                notes: body.trim().to_owned(),
+            });
+        }
+    }
+    releases.sort_by(|a, b| b.version.cmp(&a.version));
+    releases
+}
+
 fn changelog_section(changelog: &str, version: &str) -> Option<String> {
     let heading = format!("[{version}]");
     let notes = changelog
@@ -288,6 +336,32 @@ mod tests {
                 "digest": format!("sha256:{}", "ab".repeat(32))
             }]
         })
+    }
+
+    #[test]
+    fn the_changelog_lists_released_versions_newest_first() {
+        let releases = changelog();
+        assert_eq!(releases[0].version.to_string(), VERSION);
+        assert!(
+            releases.len() > 1,
+            "only the shipped version is in CHANGELOG.md"
+        );
+        assert!(
+            releases
+                .windows(2)
+                .all(|pair| pair[0].version > pair[1].version),
+            "the history is not ordered newest first"
+        );
+        assert!(
+            releases.iter().all(|release| release.date.is_some()),
+            "a released section has no date"
+        );
+        assert!(
+            releases
+                .iter()
+                .all(|release| !release.notes.trim().is_empty()),
+            "a released section has no notes"
+        );
     }
 
     #[test]

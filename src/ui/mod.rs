@@ -42,6 +42,13 @@ use editor::Editor;
 use filter::Filters;
 use motion::{StatusMotion, UndoStatus};
 
+/// A page of the window that is not one of the task views.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Surface {
+    Settings,
+    ReleaseNotes,
+}
+
 pub struct TodoApp {
     locale: Locale,
     store: Option<TaskStore>,
@@ -51,8 +58,8 @@ pub struct TodoApp {
     graph_generation: u64,
     tasks: Vec<Task>,
     view: View,
-    /// Whether the settings page is the window's content; settings is a surface, not a window.
-    settings: bool,
+    /// The page standing in for the task views, if any: pages replace the content, not the window.
+    surface: Option<Surface>,
     filters: Filters,
     today: NaiveDate,
     calendar_mode: CalendarMode,
@@ -210,7 +217,7 @@ impl TodoApp {
             graph_generation: 0,
             tasks: Vec::new(),
             view: View::Today,
-            settings: false,
+            surface: None,
             filters: Filters::new(locale, window, cx),
             today,
             calendar_mode: CalendarMode::Month,
@@ -266,45 +273,50 @@ impl TodoApp {
         // Show the graph and its page before the read finishes, so choosing a folder never looks
         // like a dead end; the worker fills the rows in when it is done.
         self.opening = Some(path.clone());
-        self.settings = false;
+        self.surface = None;
         self.view = View::Today;
         self.calendar_popup = None;
         self.list.reset(0);
         self.enqueue(Command::Open(path), cx);
     }
 
-    /// Show the settings page in this window.
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_surface(Surface::Settings, window, cx);
+    }
+
+    pub(super) fn open_release_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_surface(Surface::ReleaseNotes, window, cx);
+    }
+
+    /// Bring a page up in this window.
     ///
     /// It is a surface of the view, not a second window: the rail, the titlebar and the theme stay
     /// the ones the person is already looking at, and leaving is one key or one click away.
-    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings {
-            return;
-        }
+    fn show_surface(&mut self, surface: Surface, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor.is_some() {
             self.close_editor(window, cx);
         }
-        self.sync_settings_fields(window, cx);
-        self.settings = true;
+        if surface == Surface::Settings {
+            self.sync_settings_fields(window, cx);
+        }
+        self.surface = Some(surface);
         self.focus.focus(window, cx);
         cx.notify();
     }
 
     pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings {
-            self.close_settings(window, cx);
+        if self.surface.is_some() {
+            self.close_surface(window, cx);
         } else {
             self.open_settings(window, cx);
         }
     }
 
-    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings {
-            return;
+    pub(super) fn close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface.take().is_some() {
+            self.focus.focus(window, cx);
+            cx.notify();
         }
-        self.settings = false;
-        self.focus.focus(window, cx);
-        cx.notify();
     }
 
     /// Read the saved MCP values into the page's fields, so it never shows a value the file has
@@ -323,16 +335,27 @@ impl TodoApp {
             .update(cx, |state, cx| state.set_value(token, window, cx));
     }
 
-    /// Escape leaves the page, even while one of its text fields has the keyboard.
-    pub(super) fn settings_key_down(
+    /// Escape leaves a page, even while one of its text fields has the keyboard: the release notes
+    /// return to the settings they sit under.
+    pub(super) fn surface_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings && event.keystroke.key == "escape" {
-            self.close_settings(window, cx);
-            cx.stop_propagation();
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        match self.surface {
+            Some(Surface::ReleaseNotes) => {
+                self.show_surface(Surface::Settings, window, cx);
+                cx.stop_propagation();
+            }
+            Some(Surface::Settings) => {
+                self.close_surface(window, cx);
+                cx.stop_propagation();
+            }
+            None => {}
         }
     }
 
@@ -492,7 +515,7 @@ impl TodoApp {
             cx.stop_propagation();
             return;
         }
-        if self.settings {
+        if self.surface.is_some() {
             return;
         }
         if self.search_focused(window, cx) {

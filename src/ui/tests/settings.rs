@@ -94,7 +94,7 @@ fn the_gear_opens_the_page_without_opening_a_window(cx: &mut gpui::TestAppContex
     window.run_until_parked();
 
     assert_eq!(cx.windows().len(), 1, "settings is a page, not a window");
-    window.update(|_, cx| assert!(app.read(cx).settings));
+    window.update(|_, cx| assert!(app.read(cx).surface.is_some()));
     assert!(window.debug_bounds("settings-page").is_some());
 
     // The same control closes it again.
@@ -102,7 +102,7 @@ fn the_gear_opens_the_page_without_opening_a_window(cx: &mut gpui::TestAppContex
     window.simulate_click(gear.center(), gpui::Modifiers::default());
     window.run_until_parked();
 
-    window.update(|_, cx| assert!(!app.read(cx).settings));
+    window.update(|_, cx| assert!(!app.read(cx).surface.is_some()));
     assert!(window.debug_bounds("settings-page").is_none());
 }
 
@@ -113,7 +113,7 @@ fn escape_returns_to_the_list(cx: &mut gpui::TestAppContext) {
     window.simulate_keystrokes("escape");
     window.run_until_parked();
 
-    window.update(|_, cx| assert!(!app.read(cx).settings));
+    window.update(|_, cx| assert!(!app.read(cx).surface.is_some()));
     assert!(window.debug_bounds("settings-page").is_none());
     assert!(
         window.debug_bounds("task-list-viewport").is_some(),
@@ -129,6 +129,33 @@ fn a_view_in_the_rail_leaves_the_settings_page(cx: &mut gpui::TestAppContext) {
     window.simulate_click(today.center(), gpui::Modifiers::default());
     window.run_until_parked();
 
-    window.update(|_, cx| assert!(!app.read(cx).settings));
+    window.update(|_, cx| assert!(!app.read(cx).surface.is_some()));
     assert!(window.debug_bounds("settings-page").is_none());
+}
+
+#[gpui::test]
+fn a_failed_write_is_said_on_the_page_and_can_be_dismissed(cx: &mut gpui::TestAppContext) {
+    let (app, mut window) = settings_page(cx);
+
+    window.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.error = Some("Could not save settings: the folder is read-only".to_owned());
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+
+    assert!(
+        window.debug_bounds("settings-error").is_some(),
+        "a write that failed is invisible on the page that caused it"
+    );
+    // The running app keeps the new value; only the message says the file did not take it.
+    assert!(window.debug_bounds("settings-theme-dark").is_some());
+
+    let dismiss = window.debug_bounds("dismiss-settings-error").unwrap();
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+
+    window.update(|_, cx| assert!(app.read(cx).error.is_none()));
+    assert!(window.debug_bounds("settings-error").is_none());
 }

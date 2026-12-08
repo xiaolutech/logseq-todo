@@ -19,7 +19,9 @@ use logseq_todo::mcp;
 
 use super::super::TodoApp;
 use crate::locale::Locale;
-use crate::ui::theme::{Palette, Tokens, mix};
+use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
+use crate::ui::widgets::glyph;
+use crate::update::VERSION;
 
 /// What a choice does when it is picked.
 type OnPick = Box<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -123,6 +125,43 @@ impl TodoApp {
             .py(px(5.))
             .child(left)
             .child(control)
+    }
+
+    /// A failed write, said on the page that caused it: the choice keeps its in-memory value (the
+    /// running app already uses it) and the message says it did not reach the config file.
+    fn settings_error(&self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let error = self.error.clone()?;
+        Some(
+            div()
+                .debug_selector(|| "settings-error".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_3()
+                .rounded(Tokens::RADIUS_MD)
+                .border_1()
+                .border_color(rgb(mixed_color(p.canvas, p.red, 0.25)))
+                .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
+                .px_3()
+                .py_2()
+                .text_size(Tokens::TEXT_BODY_MEDIUM)
+                .text_color(rgb(p.red))
+                .child(glyph("icons/circle-alert.svg", 16., p.red))
+                .child(div().min_w_0().flex_1().child(error))
+                .child(
+                    Button::new("dismiss-settings-error")
+                        .debug_selector(|| "dismiss-settings-error".into())
+                        .small()
+                        .ghost()
+                        .label("×")
+                        .tooltip(self.locale.text("close-details"))
+                        .accessibility_label(self.locale.text("close-details"))
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.error = None;
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 
     fn choices(
@@ -309,6 +348,13 @@ impl TodoApp {
             ],
             p,
         );
+        let release_notes = Button::new("settings-release-notes")
+            .debug_selector(|| "settings-release-notes".into())
+            .small()
+            .ghost()
+            .text_color(rgb(p.blue))
+            .label(lang.text("release-notes"))
+            .on_click(cx.listener(|app, _, window, cx| app.open_release_notes(window, cx)));
         let behaviour = self.settings_section(
             "settings-updates",
             vec![
@@ -322,6 +368,12 @@ impl TodoApp {
                         .gap_2()
                         .child(updates_toggle)
                         .child(check),
+                    p,
+                ),
+                self.settings_row(
+                    format!("Logseq Todo {VERSION}"),
+                    Some(lang.text("release-notes-hint")),
+                    release_notes,
                     p,
                 ),
             ],
@@ -406,6 +458,7 @@ impl TodoApp {
             p,
         );
 
+        let error = self.settings_error(p, cx);
         div()
             .id("settings-page")
             .debug_selector(|| "settings-page".into())
@@ -431,6 +484,7 @@ impl TodoApp {
                                 .flex()
                                 .flex_col()
                                 .gap(px(10.))
+                                .when_some(error, |el, error| el.child(error))
                                 .child(appearance)
                                 .child(behaviour)
                                 .child(graph)
