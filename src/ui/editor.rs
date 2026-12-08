@@ -93,10 +93,13 @@ impl TodoApp {
         let mut subscriptions = vec![
             // Auto-grow geometry must reflow the zoom even before the title receives focus.
             cx.observe(&input, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&input, window, |app, _, event, _, cx| {
-                if matches!(event, InputEvent::Blur) {
+            cx.subscribe_in(&input, window, |app, _, event, _, cx| match event {
+                InputEvent::Focus => cx.notify(),
+                InputEvent::Blur => {
                     app.save_editor(cx);
+                    cx.notify();
                 }
+                _ => {}
             }),
         ];
         let dates = [PlanningKind::Scheduled, PlanningKind::Deadline].map(|kind| {

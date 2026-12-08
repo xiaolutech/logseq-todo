@@ -1,7 +1,7 @@
 use chrono::{Datelike, Days, NaiveDate};
 use gpui::{
-    App, Div, Entity, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, relative,
-    rgb,
+    App, Div, Entity, Focusable, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px,
+    relative, rgb,
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
@@ -9,6 +9,7 @@ use gpui_component::{
     date_picker::{DatePicker, DatePickerState, DateRangePreset},
     input::{Textarea, TextareaState},
 };
+use logseq_graph::document::{ContentSection, content_sections};
 use logseq_todo::tasks::{BlockFold, Cadence, RepeatUnit, Task, TaskId};
 
 use super::TaskAction;
@@ -125,7 +126,7 @@ impl RenderOnce for TaskDetails {
                         .px_6()
                         .pb_4()
                         .child(div().ml(px(32.)).mb_2().child(source))
-                        .child(self.text())
+                        .child(self.text(window, cx))
                         .child(div().ml(px(32.)).child(self.fields(window, cx)))
                         .when_some(self.error.clone(), |el, error| {
                             el.child(
@@ -239,9 +240,24 @@ impl TaskDetails {
             .child(div())
     }
 
-    fn text(&self) -> Div {
+    fn text(&self, window: &mut Window, cx: &mut App) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let fold = self.task.fold().clone();
+        let input = self.input.read(cx);
+        let focus = input.focus_handle(cx);
+        let draft = input.value();
+        let title = if focus.is_focused(window) {
+            None
+        } else {
+            let mut sections = content_sections(draft.as_ref()).peekable();
+            sections
+                .peek()
+                .map(|section| match section {
+                    ContentSection::Text(text) => text.lines().next().unwrap_or_default(),
+                    ContentSection::Directive(_) => "",
+                })
+                .filter(|_| sections.any(|section| matches!(section, ContentSection::Directive(_))))
+        };
         div()
             .relative()
             .when(!self.task.outline().is_empty(), |el| {
@@ -268,17 +284,39 @@ impl TaskDetails {
                 on_change: self.on_event.map(TaskDetailsEvent::Edit),
             })
             .child(
-                div().flex_1().min_w_0().child(
-                    Textarea::new(&self.input)
-                        .appearance(false)
-                        .bordered(false)
-                        .aria_label(lang.text("task-text"))
-                        .px_0()
-                        .py_0()
-                        .text_size(Tokens::TEXT_ZOOM_TITLE)
-                        .line_height(px(32.))
-                        .font_weight(FontWeight::BOLD),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when_some(title, |el, title| {
+                        el.child(
+                            div()
+                                .id("zoom-title-preview")
+                                .debug_selector(|| "zoom-title-preview".into())
+                                .track_focus(&focus)
+                                .tab_index(0)
+                                .cursor_text()
+                                .min_h(px(32.))
+                                .text_size(Tokens::TEXT_ZOOM_TITLE)
+                                .line_height(px(32.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(title.to_owned()),
+                        )
+                    })
+                    .when(title.is_none(), |el| {
+                        el.child(
+                            div().debug_selector(|| "zoom-title-editor".into()).child(
+                                Textarea::new(&self.input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .aria_label(lang.text("task-text"))
+                                    .px_0()
+                                    .py_0()
+                                    .text_size(Tokens::TEXT_ZOOM_TITLE)
+                                    .line_height(px(32.))
+                                    .font_weight(FontWeight::BOLD),
+                            ),
+                        )
+                    }),
             )
     }
 
