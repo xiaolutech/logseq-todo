@@ -1,13 +1,13 @@
 use chrono::{Datelike, Days, NaiveDate};
 use gpui::{
-    App, Div, Entity, Focusable, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px,
-    relative, rgb,
+    App, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, MouseButton, RenderOnce,
+    Window, div, prelude::*, px, relative, rgb,
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
     date_picker::{DatePicker, DatePickerState, DateRangePreset},
-    input::{Textarea, TextareaState},
+    input::{RopeExt, Textarea, TextareaState},
 };
 use logseq_graph::document::{ContentSection, content_sections};
 use logseq_todo::tasks::{BlockFold, Cadence, RepeatUnit, Task, TaskId};
@@ -102,6 +102,10 @@ pub(in crate::ui) struct TaskDetails {
 impl RenderOnce for TaskDetails {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.palette;
+        let input = self.input.read(cx);
+        let focus = input.focus_handle(cx);
+        let draft = (!focus.is_focused(window)).then(|| input.value());
+        let preview = draft.as_deref().and_then(directive_preview);
         let source = TaskSource {
             view: self.view.clone(),
             page: self.page.clone(),
@@ -126,7 +130,7 @@ impl RenderOnce for TaskDetails {
                         .px_6()
                         .pb_4()
                         .child(div().ml(px(32.)).mb_2().child(source))
-                        .child(self.text(window, cx))
+                        .child(self.text(preview.map(|(headline, _)| headline), &focus))
                         .child(div().ml(px(32.)).child(self.fields(window, cx)))
                         .when_some(self.error.clone(), |el, error| {
                             el.child(
@@ -167,42 +171,46 @@ impl RenderOnce for TaskDetails {
             .flex()
             .items_start()
             .justify_center()
-            .when(
-                !self.task.fold().collapsed() || !self.task.directives().is_empty(),
-                |el| {
-                    el.child(
-                        div()
-                            .w_full()
-                            .max_w(Tokens::DETAILS_COLUMN_WIDTH)
-                            .px_6()
-                            .pb_10()
-                            .when(!self.task.directives().is_empty(), |el| {
-                                el.child(div().ml(px(32.)).mt_3().child(BlockText {
-                                    id: "zoom-directives".into(),
-                                    text: self.task.directives().to_owned(),
-                                    clamp_prose: false,
-                                    locale: self.locale,
-                                    palette: p,
-                                }))
-                            })
-                            .when(!self.task.fold().collapsed(), |el| {
-                                el.child(div().ml(px(32.)).mt_3().child(TaskOutline {
-                                    locale: self.locale,
-                                    rows: std::mem::take(&mut self.outline),
-                                    busy: self.busy,
-                                    palette: p,
-                                    on_select: self.on_event.map(TaskDetailsEvent::Select),
-                                    on_change: self.on_event.map(|(id, action)| {
+            .when(!self.task.fold().collapsed() || preview.is_some(), |el| {
+                el.child(
+                    div()
+                        .w_full()
+                        .max_w(Tokens::DETAILS_COLUMN_WIDTH)
+                        .px_6()
+                        .pb_10()
+                        .when_some(preview, |el, (_, body)| {
+                            el.child(
+                                div()
+                                    .ml(px(32.))
+                                    .mt_3()
+                                    .debug_selector(|| "zoom-own-preview".into())
+                                    .child(BlockText {
+                                        id: "zoom-own-preview".into(),
+                                        text: body.to_owned(),
+                                        clamp_prose: false,
+                                        locale: self.locale,
+                                        palette: p,
+                                    }),
+                            )
+                        })
+                        .when(!self.task.fold().collapsed(), |el| {
+                            el.child(div().ml(px(32.)).mt_3().child(TaskOutline {
+                                locale: self.locale,
+                                rows: std::mem::take(&mut self.outline),
+                                busy: self.busy,
+                                palette: p,
+                                on_select: self.on_event.map(TaskDetailsEvent::Select),
+                                on_change:
+                                    self.on_event.map(|(id, action)| {
                                         TaskDetailsEvent::EditSubtask(id, action)
                                     }),
-                                    on_fold: self.on_event.map(|(block, collapsed)| {
-                                        TaskDetailsEvent::FoldBlock(block, collapsed)
-                                    }),
-                                }))
-                            }),
-                    )
-                },
-            );
+                                on_fold: self.on_event.map(|(block, collapsed)| {
+                                    TaskDetailsEvent::FoldBlock(block, collapsed)
+                                }),
+                            }))
+                        }),
+                )
+            });
         div()
             .id("task-details")
             .debug_selector(|| "task-zoom".into())
@@ -212,6 +220,17 @@ impl RenderOnce for TaskDetails {
             .bg(rgb(p.canvas))
             .child(header)
             .child(outline)
+    }
+}
+
+fn directive_preview(draft: &str) -> Option<(&str, &str)> {
+    let mut sections = content_sections(draft);
+    match sections.next()? {
+        ContentSection::Directive(_) => Some(("", draft)),
+        ContentSection::Text(_) if sections.any(|s| matches!(s, ContentSection::Directive(_))) => {
+            draft.split_once('\n')
+        }
+        ContentSection::Text(_) => None,
     }
 }
 
@@ -240,24 +259,9 @@ impl TaskDetails {
             .child(div())
     }
 
-    fn text(&self, window: &mut Window, cx: &mut App) -> Div {
+    fn text(&self, title: Option<&str>, focus: &FocusHandle) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let fold = self.task.fold().clone();
-        let input = self.input.read(cx);
-        let focus = input.focus_handle(cx);
-        let draft = input.value();
-        let title = if focus.is_focused(window) {
-            None
-        } else {
-            let mut sections = content_sections(draft.as_ref()).peekable();
-            sections
-                .peek()
-                .map(|section| match section {
-                    ContentSection::Text(text) => text.lines().next().unwrap_or_default(),
-                    ContentSection::Directive(_) => "",
-                })
-                .filter(|_| sections.any(|section| matches!(section, ContentSection::Directive(_))))
-        };
         div()
             .relative()
             .when(!self.task.outline().is_empty(), |el| {
@@ -288,17 +292,25 @@ impl TaskDetails {
                     .flex_1()
                     .min_w_0()
                     .when_some(title, |el, title| {
+                        let input = self.input.clone();
                         el.child(
                             div()
                                 .id("zoom-title-preview")
                                 .debug_selector(|| "zoom-title-preview".into())
-                                .track_focus(&focus)
+                                .track_focus(focus)
                                 .tab_index(0)
                                 .cursor_text()
                                 .min_h(px(32.))
                                 .text_size(Tokens::TEXT_ZOOM_TITLE)
                                 .line_height(px(32.))
                                 .font_weight(FontWeight::BOLD)
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    input.update(cx, |input, cx| {
+                                        let text = input.text();
+                                        let end = text.offset_to_position(text.len());
+                                        input.set_cursor_position(end, window, cx);
+                                    });
+                                })
                                 .child(title.to_owned()),
                         )
                     })

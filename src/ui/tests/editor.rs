@@ -371,7 +371,8 @@ fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
 fn zoom_hides_directive_source_until_title_is_focused(cx: &mut gpui::TestAppContext) {
     use gpui::Focusable;
 
-    let source = "- DOING A title\n  #+BEGIN_QUOTE\n  Body\n  #+END_QUOTE\n";
+    let source =
+        "- DOING A title\n  Before\n  #+BEGIN_QUOTE\n  Body\n  #+END_QUOTE\n  After 正文\n";
     let (graph, view, mut window) = open_rooted_graph(cx, source);
     window.simulate_keystrokes("j e");
     window.run_until_parked();
@@ -379,6 +380,10 @@ fn zoom_hides_directive_source_until_title_is_focused(cx: &mut gpui::TestAppCont
     assert_eq!(title.size.height, px(32.));
     assert!(window.debug_bounds("zoom-title-editor").is_none());
     assert!(window.debug_bounds("directive-quote").is_some());
+    let preview = window.debug_bounds("zoom-own-preview").unwrap();
+    let quote = window.debug_bounds("directive-quote").unwrap();
+    assert!(quote.top() > preview.top(), "prose before the quote");
+    assert!(quote.bottom() < preview.bottom(), "prose after the quote");
 
     window.simulate_click(title.center(), Modifiers::default());
     window.run_until_parked();
@@ -390,8 +395,9 @@ fn zoom_hides_directive_source_until_title_is_focused(cx: &mut gpui::TestAppCont
         assert!(input.focus_handle(cx).is_focused(window));
         assert_eq!(
             input.value().as_ref(),
-            "A title\n#+BEGIN_QUOTE\nBody\n#+END_QUOTE"
+            "A title\nBefore\n#+BEGIN_QUOTE\nBody\n#+END_QUOTE\nAfter 正文"
         );
+        assert_eq!(input.cursor(), input.value().len());
         app.focus.clone().focus(window, cx);
     });
     window.run_until_parked();
