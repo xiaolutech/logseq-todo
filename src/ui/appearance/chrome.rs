@@ -1,17 +1,16 @@
-use gpui::{Context, Div, FontWeight, ImageSource, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use gpui_component::Disableable;
 use gpui_component::{
     Selectable as _, Sizable,
     button::{Button, ButtonVariants},
-    text::{TextView, TextViewStyle},
 };
 use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
 use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
-use crate::update::{VERSION, localized_notes};
+use crate::update::VERSION;
 
 impl TodoApp {
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -25,7 +24,7 @@ impl TodoApp {
             .h(px(28.))
             .w(px(28.))
             .icon(gpui_component::Icon::empty().path("icons/settings.svg"))
-            .when(self.settings, |button| button.selected(true))
+            .when(self.surface.is_some(), |button| button.selected(true))
             .accessibility_label(lang.text("settings"))
             .tooltip(lang.text("settings"))
             .on_click(cx.listener(|app, _, window, cx| app.toggle_settings(window, cx)))
@@ -87,10 +86,10 @@ impl TodoApp {
                 );
             }
         };
-        let notes = match &self.updates.status {
-            Status::Available(release, _) => release.notes.as_deref(),
-            _ => None,
-        };
+        let has_notes = matches!(
+            &self.updates.status,
+            Status::Available(release, _) if release.notes.is_some()
+        );
         let banner = Self::update_banner(message, p)
             .when_some(action, |el, label| {
                 el.child(
@@ -99,6 +98,18 @@ impl TodoApp {
                         .ghost()
                         .label(label)
                         .on_click(cx.listener(|app, _, _, cx| app.get_update(cx))),
+                )
+            })
+            .when(has_notes, |el| {
+                el.child(
+                    Button::new("view-release-notes-update")
+                        .debug_selector(|| "view-release-notes".into())
+                        .small()
+                        .ghost()
+                        .label(lang.text("view-release-notes"))
+                        .on_click(
+                            cx.listener(|app, _, window, cx| app.open_release_notes(window, cx)),
+                        ),
                 )
             })
             .when(self.updates.status.can_dismiss(), |el| {
@@ -112,62 +123,37 @@ impl TodoApp {
                         .on_click(cx.listener(|app, _, _, cx| app.dismiss_update_notice(cx))),
                 )
             });
-        Some(match notes {
-            Some(notes) => div().child(banner).child(self.release_notes(
-                "pending-release-notes",
-                localized_notes(notes, lang.code()).to_owned().into(),
-                p,
-            )),
-            None => banner,
-        })
+        Some(banner)
     }
 
     pub(super) fn whats_new_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
-        let notes = self.updates.whats_new.as_deref()?;
+        self.updates.whats_new.as_ref()?;
         let lang = self.locale;
         let title = lang.variable("whats-new", "version", VERSION.to_owned());
         Some(
-            div()
+            Self::update_banner(title, p)
                 .child(
-                    Self::update_banner(title, p).child(
-                        Button::new("dismiss-whats-new")
-                            .debug_selector(|| "dismiss-whats-new".into())
-                            .small()
-                            .ghost()
-                            .label(lang.text("whats-new-dismiss"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.dismiss_whats_new(cx);
-                                app.focus.focus(window, cx);
-                            })),
-                    ),
+                    Button::new("view-release-notes-whats-new")
+                        .debug_selector(|| "view-release-notes".into())
+                        .small()
+                        .ghost()
+                        .label(lang.text("view-release-notes"))
+                        .on_click(
+                            cx.listener(|app, _, window, cx| app.open_release_notes(window, cx)),
+                        ),
                 )
-                .child(self.release_notes(
-                    "installed-release-notes",
-                    localized_notes(notes, lang.code()).to_owned().into(),
-                    p,
-                )),
+                .child(
+                    Button::new("dismiss-whats-new")
+                        .debug_selector(|| "dismiss-whats-new".into())
+                        .small()
+                        .ghost()
+                        .label(lang.text("whats-new-dismiss"))
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.dismiss_whats_new(cx);
+                            app.focus.focus(window, cx);
+                        })),
+                ),
         )
-    }
-
-    fn release_notes(&self, id: &'static str, notes: SharedString, p: Palette) -> impl IntoElement {
-        div()
-            .id(id)
-            .debug_selector(move || id.into())
-            .max_h(px(120.))
-            .overflow_y_scroll()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .child(
-                TextView::markdown("release-notes-markdown", notes)
-                    .style(TextViewStyle {
-                        is_dark: self.dark,
-                        ..TextViewStyle::default()
-                    })
-                    .image_source(|_| ImageSource::Custom(std::sync::Arc::new(|_, _| None)))
-                    .link(|link, _| link.url.starts_with("https://").then(|| link.clone())),
-            )
     }
 
     fn update_banner(message: String, p: Palette) -> Div {

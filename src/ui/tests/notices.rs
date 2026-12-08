@@ -11,7 +11,7 @@ fn draw(view: &Entity<TodoApp>, window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
-fn update_notices_show_github_notes_when_available(cx: &mut gpui::TestAppContext) {
+fn update_notices_offer_the_release_notes_when_available(cx: &mut gpui::TestAppContext) {
     use crate::ui::updates::Status;
     use crate::update::Release;
 
@@ -27,10 +27,30 @@ fn update_notices_show_github_notes_when_available(cx: &mut gpui::TestAppContext
         });
         draw(&view, &mut window);
         assert_eq!(
-            window.debug_bounds("pending-release-notes").is_some(),
-            notes.is_some()
+            window.debug_bounds("view-release-notes").is_some(),
+            notes.is_some(),
+            "the banner offers the notes exactly when there are notes"
         );
     }
+
+    // The banner's button is the way in: the notes are a page, not a block under the banner.
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            app.updates.status = Status::Available(
+                Release::with_notes_for_test(Some("### Added\n\n- Search tasks")),
+                false,
+            );
+        });
+    });
+    draw(&view, &mut window);
+    let view_notes = window.debug_bounds("view-release-notes").unwrap();
+    window.simulate_click(view_notes.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    assert!(window.debug_bounds("release-notes-page").is_some());
+    assert!(
+        window.debug_bounds("release-notes-99.0.0").is_some(),
+        "the page carries the version the updater found"
+    );
 }
 
 #[gpui::test]
@@ -55,11 +75,11 @@ fn dismissing_whats_new_remembers_the_installed_version(cx: &mut gpui::TestAppCo
                 cx,
             )
         });
-        assert!(window.debug_bounds("installed-release-notes").is_some());
+        assert!(window.debug_bounds("view-release-notes").is_some());
         let dismiss = window.debug_bounds("dismiss-whats-new").unwrap();
         window.simulate_click(dismiss.center(), gpui::Modifiers::default());
         window.run_until_parked();
-        assert!(window.debug_bounds("installed-release-notes").is_none());
+        assert!(window.debug_bounds("view-release-notes").is_none());
     }
     let saved = Config::load_from(&file);
     assert_eq!(
@@ -77,7 +97,7 @@ fn dismissing_whats_new_remembers_the_installed_version(cx: &mut gpui::TestAppCo
             cx,
         )
     });
-    assert!(reopened.debug_bounds("installed-release-notes").is_none());
+    assert!(reopened.debug_bounds("view-release-notes").is_none());
 }
 
 #[gpui::test]

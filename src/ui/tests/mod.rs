@@ -6,6 +6,7 @@ mod focus;
 mod notices;
 mod performance;
 mod queue;
+mod release_notes;
 mod rollover;
 mod rows;
 mod settings;

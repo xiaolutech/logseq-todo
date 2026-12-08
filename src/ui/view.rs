@@ -64,7 +64,7 @@ impl TodoApp {
         if self.editor.is_some() {
             self.close_editor(window, cx);
         }
-        self.settings = false;
+        self.surface = None;
         if view == View::Calendar && self.view != view {
             self.calendar_anchor = self.today;
         }
