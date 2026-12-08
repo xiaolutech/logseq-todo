@@ -103,8 +103,13 @@ class ReleaseSecretsTest(unittest.TestCase):
         run = nightly["steps"][-1]["run"]
         self.assertIn("notes='Automated nightly build of main. Not a stable release.'", run)
         self.assertIn("--prerelease --latest=false", run)
-        self.assertIn('gh release upload nightly "$zip" "$setup" --clobber', run)
-        self.assertLess(run.index("gh release upload nightly"), run.index("git/refs/tags/nightly"))
+        self.assertIn(
+            'if gh release view nightly >/dev/null 2>&1; then\n'
+            '  gh release delete nightly --yes --cleanup-tag\n'
+            'fi\n'
+            'gh release create nightly "$zip" "$setup" --target "$GITHUB_SHA"',
+            run,
+        )
 
     def test_ubuntu_is_unconditional_and_platform_checks_filter_branches_not_tags(self):
         workflows = Path(__file__).resolve().parents[1] / "workflows"

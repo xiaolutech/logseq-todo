@@ -181,7 +181,7 @@ jobs:
         with:
           name: Logseq-Todo-windows-x86_64-setup
           path: windows
-      - name: Replace the nightly assets and advance the tag
+      - name: Recreate the nightly prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -192,18 +192,12 @@ jobs:
           mv windows/Logseq-Todo-v*-windows-x86_64-setup.exe "$setup"
           notes='Automated nightly build of main. Not a stable release.'
 
+          # Recreate the release to move it to the top of the releases list.
           if gh release view nightly >/dev/null 2>&1; then
-            gh release upload nightly "$zip" "$setup" --clobber
-            # A nightly can already exist as a draft — staged by hand, or left by a run that
-            # predates this job. The build is meant to be usable the moment it finishes, so this
-            # publishes it rather than waiting for someone to press the button.
-            gh release edit nightly --draft=false --prerelease --latest=false --notes "$notes"
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
-              --raw-field sha="$GITHUB_SHA" --field force=true
-          else
-            gh release create nightly "$zip" "$setup" --target "$GITHUB_SHA" \
-              --title nightly --prerelease --latest=false --notes "$notes"
+            gh release delete nightly --yes --cleanup-tag
           fi
+          gh release create nightly "$zip" "$setup" --target "$GITHUB_SHA" \
+            --title nightly --prerelease --latest=false --notes "$notes"
 
   version-guard:
     name: Tag matches the crate version
