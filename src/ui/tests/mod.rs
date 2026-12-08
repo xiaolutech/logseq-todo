@@ -167,23 +167,11 @@ where
     F: FnOnce(&mut gpui::Window, &mut Context<V>) -> V,
     V: 'static + gpui::Render,
 {
-    let window = cx
-        .update(|cx| {
-            crate::ui::init(cx);
-            cx.open_window(
-                gpui::WindowOptions {
-                    window_bounds: Some(gpui::WindowBounds::Windowed(match size {
-                        Some(size) => {
-                            gpui::Bounds::new(gpui::point(gpui::px(0.), gpui::px(0.)), size)
-                        }
-                        None => gpui::Bounds::maximized(None, cx),
-                    })),
-                    ..Default::default()
-                },
-                |window, cx| cx.new(|cx| build_root_view(window, cx)),
-            )
-        })
-        .unwrap();
+    cx.update(crate::ui::init);
+    let window = match size {
+        Some(size) => cx.open_window(size, build_root_view),
+        None => cx.add_window(build_root_view),
+    };
     let view = window.root(cx).unwrap();
     let window = gpui::VisualTestContext::from_window(window.into(), cx);
     window.run_until_parked();

@@ -226,7 +226,7 @@ fn main() {
                     app_owns_titlebar_drag: cfg!(target_os = "macos"),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     let view = cx.new(|cx| {
                         let mut app = ui::TodoApp::new(locale, config.clone(), window, cx);
                         app.updates_on_startup(cx);
@@ -238,8 +238,11 @@ fn main() {
                     cx.new(|cx| gpui_component::Root::new(view, window, cx))
                 },
             );
-            match window {
-                Ok(handle) => {
+            // Opening a window is asynchronous: the task must outlive this closure or the
+            // request is cancelled before the window appears.
+            let failure = locale;
+            cx.spawn(async move |cx| match window.await {
+                Ok(handle) => cx.update(|cx| {
                     // The settings window holds a weak view onto this one. Once this window is
                     // gone its controls could only fail, so it closes with its owner.
                     let main = handle.window_id();
@@ -251,13 +254,14 @@ fn main() {
                         }
                     })
                     .detach();
-                    cx.activate(true)
-                }
-                Err(error) => {
-                    eprintln!("{}", locale.error("error-startup", error));
+                    cx.activate(true);
+                }),
+                Err(error) => cx.update(|cx| {
+                    eprintln!("{}", failure.error("error-startup", error));
                     cx.quit();
-                }
-            }
+                }),
+            })
+            .detach();
         });
 }
 

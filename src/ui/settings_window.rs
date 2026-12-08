@@ -39,9 +39,8 @@ pub(super) fn open(app: &WeakEntity<TodoApp>, locale: Locale, cx: &mut App) {
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
     );
-    if let Err(error) = opened {
-        eprintln!("Settings window could not open: {error}");
-    }
+    // Opening is asynchronous; dropping the task before it finishes cancels the request.
+    opened.detach_and_log_err(cx);
 }
 
 pub(super) struct SettingsView {
