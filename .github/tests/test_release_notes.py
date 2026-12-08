@@ -72,7 +72,7 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_writes_english_then_chinese_for_the_tagged_commit_range(self):
         english, chinese = "### Added\n\n- Edit repeaters.", "### 新增\n\n- 编辑重复规则。"
         for content in (english, chinese):
-            self.answers.append((200, {"choices": [{"message": {"content": content}}]}))
+            self.answers.append((200, {"choices": [{"finish_reason": "stop", "message": {"content": content}}]}))
         body, log = self.generate()
         self.assertEqual(body, f"{english}\n\n{MARKER}\n\n{chinese}\n")
         self.assertNotIn("::warning::", log)
@@ -91,7 +91,7 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_api_failure_or_blank_translation_falls_back_to_commit_subjects(self):
         for answers in (
             [(402, {"error": {"message": "Insufficient balance"}})],
-            [(200, {"choices": [{"message": {"content": note}}]}) for note in ("English", "  \n")],
+            [(200, {"choices": [{"finish_reason": "stop", "message": {"content": note}}]}) for note in ("English", "  \n")],
         ):
             with self.subTest(answers=answers):
                 self.answers[:] = answers
@@ -99,6 +99,16 @@ class ReleaseNotesTest(unittest.TestCase):
                 self.assertEqual(body, "### Changes\n\n- Edit repeaters\n")
                 self.assertIn("::warning::DeepSeek did not return both languages", log)
                 self.assertEqual(self.answers, [])
+
+    def test_truncated_translation_falls_back_to_commit_subjects(self):
+        self.answers[:] = [
+            (200, {"choices": [{"finish_reason": "stop", "message": {"content": "English"}}]}),
+            (200, {"choices": [{"finish_reason": "length", "message": {"content": "中文截断"}}]}),
+        ]
+        body, log = self.generate()
+        self.assertEqual(body, "### Changes\n\n- Edit repeaters\n")
+        self.assertIn("::warning::DeepSeek did not return both languages", log)
+        self.assertEqual(self.answers, [])
 
     def test_tags_on_the_same_commit_do_not_call_deepseek(self):
         body, _ = self.generate(tag="v0.2.1")

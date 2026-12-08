@@ -20,7 +20,8 @@ ask_deepseek() {
     curl --silent --fail --max-time 90 "${DEEPSEEK_URL:-https://api.deepseek.com/chat/completions}" \
       --header @- --header 'Content-Type: application/json' --data-binary "$payload") || return
   jq -er --arg marker "$marker" '
-    .choices[0].message.content | select(type == "string") |
+    .choices[0] | select(.finish_reason == "stop") |
+    .message.content | select(type == "string") |
     select((contains($marker) | not) and any(explode[]; . > 32))
   ' <<< "$response"
 }
