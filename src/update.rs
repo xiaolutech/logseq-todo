@@ -230,7 +230,15 @@ pub(crate) fn installed_notes(last_seen: Option<&str>) -> Option<String> {
     if last_seen == Some(VERSION) {
         return None;
     }
-    changelog_section(CHANGELOG, VERSION)
+    let current = changelog_section(CHANGELOG, VERSION);
+    // Cutting a release has to move its notes from `[Unreleased]` to their own heading, and that
+    // step is easy to miss: without it the shipped release carries no notes at all, so nothing
+    // records that the user has seen them and the news never arrives.
+    debug_assert!(
+        current.is_some(),
+        "CHANGELOG.md has no notes under `## [{VERSION}]`: move the release's notes there"
+    );
+    current
 }
 
 fn changelog_section(changelog: &str, version: &str) -> Option<String> {
@@ -290,6 +298,11 @@ mod tests {
             Some("### Added\n\n- New")
         );
         assert_eq!(changelog_section(log, "1.2.4"), None);
+        // A release whose notes were never moved out of `[Unreleased]` has none of its own.
+        assert_eq!(
+            changelog_section("## [Unreleased]\n\n- Soon\n", "1.2.3"),
+            None
+        );
         assert_eq!(
             changelog_section("## [1.2.3]\n\n## [1.2.2]\n- Old", "1.2.3"),
             None
@@ -320,6 +333,22 @@ mod tests {
         assert_ne!(
             localized_notes(&embedded, "en"),
             localized_notes(&embedded, "zh-CN")
+        );
+    }
+
+    /// The release that ships this build must carry notes of its own, and they must read in both
+    /// languages: they are the one thing that tells an upgraded user what changed.
+    #[test]
+    fn the_shipped_release_has_notes_in_both_languages() {
+        let notes = changelog_section(CHANGELOG, VERSION)
+            .expect("CHANGELOG.md has no notes under this build's version");
+        assert!(notes.contains(CHINESE_NOTES), "{notes}");
+        for language in ["en", "zh-CN"] {
+            assert!(!localized_notes(&notes, language).is_empty(), "{language}");
+        }
+        assert_ne!(
+            localized_notes(&notes, "en"),
+            localized_notes(&notes, "zh-CN")
         );
     }
 
