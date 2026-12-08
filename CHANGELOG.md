@@ -2,6 +2,29 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.1] - 2026-12-08
+
+### Changed
+
+- Settings opens in the main window instead of a separate window.
+- Release notes have their own page under Settings. See what's new after upgrading and browse past releases, even offline.
+
+### Fixed
+
+- When you start an update from the release notes page, that page shows the installation progress, any errors, and when to restart.
+- On macOS, builds that can't install updates in the app now open the release page instead of offering an install that would fail.
+- Settings shows an error if a change can't be saved.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 设置现在直接在主窗口中打开，不再弹出单独的窗口。
+- 设置中新增了独立的发布说明页面。升级后可以查看当前版本的新内容，离线时也能浏览历史版本的更新说明。
+- 从发布说明页面启动更新后，可以在同一页面查看安装进度、错误提示和重启提示。
+- macOS 版无法在应用内安装更新时，现在会打开发布页面，不再提供无法完成的安装选项。
+- 设置更改无法保存时，设置页面会显示错误提示。
+
 ## [0.9.0] - 2026-12-08
 
 ### Added
