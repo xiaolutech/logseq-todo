@@ -11,6 +11,76 @@ fn draw(view: &Entity<TodoApp>, window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
+fn update_notices_show_github_notes_when_available(cx: &mut gpui::TestAppContext) {
+    use crate::ui::updates::Status;
+    use crate::update::Release;
+
+    cx.update(gpui_component::init);
+    let (view, mut window) = window_view(cx, |window, cx| {
+        TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx)
+    });
+    for notes in [Some("### Added\n\n- Search tasks"), None] {
+        window.update(|_, cx| {
+            view.update(cx, |app, _| {
+                app.updates.status = Status::Available(Release::with_notes_for_test(notes), false);
+            });
+        });
+        draw(&view, &mut window);
+        assert_eq!(
+            window.debug_bounds("pending-release-notes").is_some(),
+            notes.is_some()
+        );
+    }
+}
+
+#[gpui::test]
+fn dismissing_whats_new_remembers_the_installed_version(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config.json");
+    let settings = Config {
+        last_seen_release_notes: Some("0.0.1".to_owned()),
+        automatic_updates: false,
+        ..Config::default()
+    };
+    settings.save_to(&file).unwrap();
+    {
+        let (_app, mut window) = window_view(cx, |window, cx| {
+            TodoApp::with_config(
+                Locale::resolve(None),
+                fixture_clock,
+                Config::load_from(&file),
+                Some(file.clone()),
+                window,
+                cx,
+            )
+        });
+        assert!(window.debug_bounds("installed-release-notes").is_some());
+        let dismiss = window.debug_bounds("dismiss-whats-new").unwrap();
+        window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+        window.run_until_parked();
+        assert!(window.debug_bounds("installed-release-notes").is_none());
+    }
+    let saved = Config::load_from(&file);
+    assert_eq!(
+        saved.last_seen_release_notes.as_deref(),
+        Some(crate::update::VERSION)
+    );
+    assert!(!saved.automatic_updates);
+    let (_app, mut reopened) = window_view(cx, |window, cx| {
+        TodoApp::with_config(
+            Locale::resolve(None),
+            fixture_clock,
+            saved,
+            Some(file),
+            window,
+            cx,
+        )
+    });
+    assert!(reopened.debug_bounds("installed-release-notes").is_none());
+}
+
+#[gpui::test]
 fn an_edit_on_an_open_graph_never_looks_like_a_first_read(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
 

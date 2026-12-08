@@ -19,7 +19,7 @@ companion to the Markdown workflow.)
 
 ## Download
 
-Download from [Releases](https://github.com/xiaolutech/logseq-todo/releases):
+Download from [Releases](https://github.com/xiaolutech/logseq-todo/releases) or see what changed in the [changelog](CHANGELOG.md).
 
 | System | File | Install |
 | --- | --- | --- |

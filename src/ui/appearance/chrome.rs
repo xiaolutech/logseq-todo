@@ -1,15 +1,17 @@
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, ImageSource, SharedString, div, prelude::*, px, rgb};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use gpui_component::Disableable;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
+    text::{TextView, TextViewStyle},
 };
 use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
 use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
+use crate::update::VERSION;
 
 impl TodoApp {
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -84,29 +86,83 @@ impl TodoApp {
                 );
             }
         };
+        let notes = match &self.updates.status {
+            Status::Available(release, _) => release.notes.as_deref(),
+            _ => None,
+        };
+        let banner = Self::update_banner(message, p)
+            .when_some(action, |el, label| {
+                el.child(
+                    Button::new("get-update")
+                        .small()
+                        .ghost()
+                        .label(label)
+                        .on_click(cx.listener(|app, _, _, cx| app.get_update(cx))),
+                )
+            })
+            .when(self.updates.status.can_dismiss(), |el| {
+                el.child(
+                    Button::new("dismiss-update")
+                        .small()
+                        .ghost()
+                        .label("×")
+                        .tooltip(lang.text("update-dismiss"))
+                        .accessibility_label(lang.text("update-dismiss"))
+                        .on_click(cx.listener(|app, _, _, cx| app.dismiss_update_notice(cx))),
+                )
+            });
+        Some(match notes {
+            Some(notes) => div().child(banner).child(self.release_notes(
+                "pending-release-notes",
+                notes.into(),
+                p,
+            )),
+            None => banner,
+        })
+    }
+
+    pub(super) fn whats_new_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
+        let notes = self.updates.whats_new.clone()?;
+        let lang = self.locale;
+        let title = lang.variable("whats-new", "version", VERSION.to_owned());
         Some(
-            Self::update_banner(message, p)
-                .when_some(action, |el, label| {
-                    el.child(
-                        Button::new("get-update")
+            div()
+                .child(
+                    Self::update_banner(title, p).child(
+                        Button::new("dismiss-whats-new")
+                            .debug_selector(|| "dismiss-whats-new".into())
                             .small()
                             .ghost()
-                            .label(label)
-                            .on_click(cx.listener(|app, _, _, cx| app.get_update(cx))),
-                    )
-                })
-                .when(self.updates.status.can_dismiss(), |el| {
-                    el.child(
-                        Button::new("dismiss-update")
-                            .small()
-                            .ghost()
-                            .label("×")
-                            .tooltip(lang.text("update-dismiss"))
-                            .accessibility_label(lang.text("update-dismiss"))
-                            .on_click(cx.listener(|app, _, _, cx| app.dismiss_update_notice(cx))),
-                    )
-                }),
+                            .label(lang.text("whats-new-dismiss"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.dismiss_whats_new(cx);
+                                app.focus.focus(window, cx);
+                            })),
+                    ),
+                )
+                .child(self.release_notes("installed-release-notes", notes, p)),
         )
+    }
+
+    fn release_notes(&self, id: &'static str, notes: SharedString, p: Palette) -> impl IntoElement {
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .max_h(px(120.))
+            .overflow_y_scroll()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .child(
+                TextView::markdown("release-notes-markdown", notes)
+                    .style(TextViewStyle {
+                        is_dark: self.dark,
+                        ..TextViewStyle::default()
+                    })
+                    .image_source(|_| ImageSource::Custom(std::sync::Arc::new(|_, _| None)))
+                    .link(|link, _| link.url.starts_with("https://").then(|| link.clone())),
+            )
     }
 
     fn update_banner(message: String, p: Palette) -> Div {

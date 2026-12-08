@@ -218,6 +218,9 @@ impl TodoApp {
         })
         .collect();
         let mut notices = Vec::new();
+        if let Some(notice) = self.whats_new_notice(p, cx) {
+            notices.push(notice.into_any_element());
+        }
         if let Some(notice) = self.update_notice(p, cx) {
             notices.push(notice.into_any_element());
         }

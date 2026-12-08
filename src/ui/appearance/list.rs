@@ -361,6 +361,7 @@ impl TodoApp {
                             .border_b_1()
                             .border_color(rgb(p.line))
                             .child(self.heading(total, p, cx))
+                            .children(self.whats_new_notice(p, cx))
                             .children(self.update_notice(p, cx)),
                     ),
             )

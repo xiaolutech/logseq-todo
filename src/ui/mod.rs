@@ -167,7 +167,7 @@ impl TodoApp {
                 .ok();
             }
         });
-        let updates = updates::Updates::load(&config);
+        let updates = updates::Updates::load(&config, config_file.is_some());
         Self {
             locale,
             store: None,

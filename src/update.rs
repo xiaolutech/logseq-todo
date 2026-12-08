@@ -21,11 +21,14 @@ pub(crate) use windows::{Installed, install};
 
 const REPO: &str = "https://github.com/xiaolutech/logseq-todo";
 const LATEST: &str = "https://api.github.com/repos/xiaolutech/logseq-todo/releases/latest";
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 
 #[derive(Debug)]
 pub(crate) struct Release {
     tag: String,
     pub(crate) version: Version,
+    pub(crate) notes: Option<String>,
     #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     assets: Vec<Asset>,
 }
@@ -35,6 +38,7 @@ struct Metadata {
     tag_name: String,
     draft: bool,
     prerelease: bool,
+    body: Option<String>,
     #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     assets: Vec<Asset>,
 }
@@ -148,7 +152,7 @@ pub(crate) fn check() -> Result<Option<Release>> {
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    newer_release(&body, &Version::parse(env!("CARGO_PKG_VERSION"))?)
+    newer_release(&body, &Version::parse(VERSION)?)
 }
 
 fn newer_release(body: &[u8], current: &Version) -> Result<Option<Release>> {
@@ -173,10 +177,50 @@ fn newer_release(body: &[u8], current: &Version) -> Result<Option<Release>> {
         .then_some(Release {
             tag: tag_name,
             version,
+            notes: metadata
+                .body
+                .map(|body| body.trim().to_owned())
+                .filter(|body| !body.is_empty()),
             #[cfg(any(test, target_os = "macos", target_os = "windows"))]
             assets: metadata.assets,
         }),
     )
+}
+
+pub(crate) fn installed_notes(last_seen: Option<&str>) -> Option<String> {
+    if last_seen == Some(VERSION) {
+        return None;
+    }
+    changelog_section(CHANGELOG, VERSION)
+}
+
+fn changelog_section(changelog: &str, version: &str) -> Option<String> {
+    let heading = format!("[{version}]");
+    let notes = changelog
+        .lines()
+        .skip_while(|line| {
+            let mut words = line.split_ascii_whitespace();
+            words.next() != Some("##") || words.next() != Some(heading.as_str())
+        })
+        .skip(1)
+        .take_while(|line| line.split_ascii_whitespace().next() != Some("##"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let notes = notes.trim();
+    (!notes.is_empty()).then(|| notes.to_owned())
+}
+
+#[cfg(test)]
+impl Release {
+    pub(crate) fn with_notes_for_test(notes: Option<&str>) -> Self {
+        let version = Version::new(99, 0, 0);
+        Self {
+            tag: format!("v{version}"),
+            version,
+            notes: notes.map(str::to_owned),
+            assets: Vec::new(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -197,6 +241,43 @@ mod tests {
                 "digest": format!("sha256:{}", "ab".repeat(32))
             }]
         })
+    }
+
+    #[test]
+    fn uses_notes_only_from_the_current_changelog_section() {
+        let log = "## [Unreleased]\r\n\r\n- Soon\r\n## [1.2.30] - 2026-12-05\r\n\r\n- Other\r\n## [1.2.3] - 2026-12-01\r\n\r\n### Added\r\n\r\n- New\r\n\r\n## [1.2.2]\r\n- Old";
+        assert_eq!(
+            changelog_section(log, "1.2.3").as_deref(),
+            Some("### Added\n\n- New")
+        );
+        assert_eq!(changelog_section(log, "1.2.4"), None);
+        assert_eq!(
+            changelog_section("## [1.2.3]\n\n## [1.2.2]\n- Old", "1.2.3"),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_github_notes_without_requiring_a_body() {
+        let current = Version::new(0, 1, 2);
+        let mut data = metadata("v0.1.3", false, false);
+        for (body, expected) in [
+            (None, None),
+            (Some(serde_json::Value::Null), None),
+            (Some(json!(" \n ")), None),
+            (
+                Some(json!("\n### Added\n\n- Search\n")),
+                Some("### Added\n\n- Search"),
+            ),
+        ] {
+            if let Some(body) = body {
+                data["body"] = body;
+            }
+            let release = newer_release(data.to_string().as_bytes(), &current)
+                .unwrap()
+                .unwrap();
+            assert_eq!(release.notes.as_deref(), expected);
+        }
     }
 
     #[test]
