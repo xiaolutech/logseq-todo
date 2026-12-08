@@ -482,17 +482,33 @@ pub(super) fn preview_text(text: &str) -> Option<String> {
     let facts = editable_facts(text);
     let content = facts.blocks().first()?.editable_text();
     let mut has_prose = false;
-    let sections = content_sections(&content)
-        .filter_map(|section| match section {
-            ContentSection::Text(text) if !has_prose => {
-                let line = preview_line(text)?;
-                has_prose = true;
-                Some(line)
+    let mut sections = Vec::new();
+    let mut drawer = None;
+    for section in content_sections(&content) {
+        match section {
+            ContentSection::Text(text) => {
+                for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                    if let Some((start, had_prose)) = drawer {
+                        if line.eq_ignore_ascii_case(":END:") {
+                            sections.truncate(start);
+                            has_prose = had_prose;
+                            drawer = None;
+                            continue;
+                        }
+                    } else if is_drawer_open(line) {
+                        drawer = Some((sections.len(), has_prose));
+                    }
+                    if !has_prose {
+                        sections.push(line);
+                        has_prose = true;
+                    }
+                }
             }
-            ContentSection::Directive(directive) => visible_directive_source(directive),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+            ContentSection::Directive(directive) => {
+                sections.extend(visible_directive_source(directive));
+            }
+        }
+    }
     (!sections.is_empty()).then(|| sections.join("\n"))
 }
 
@@ -508,23 +524,6 @@ fn visible_directive_source(directive: DirectiveBlock<'_>) -> Option<&str> {
         _ => {}
     }
     Some(directive.source.trim_end_matches(['\r', '\n']))
-}
-
-fn preview_line(text: &str) -> Option<&str> {
-    let mut lines = text.lines().map(str::trim);
-    while let Some(line) = lines.next() {
-        if is_drawer_open(line) {
-            let mut rest = lines.clone();
-            if rest.any(|line| line.eq_ignore_ascii_case(":END:")) {
-                lines = rest;
-                continue;
-            }
-        }
-        if !line.is_empty() {
-            return Some(line);
-        }
-    }
-    None
 }
 
 fn is_drawer_open(line: &str) -> bool {

@@ -298,6 +298,20 @@ fn reports_nested_block_context_and_journal_date() {
 }
 
 #[test]
+fn preview_skips_directives_inside_closed_drawers() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        file,
+        "- TODO Parent\n  - :LOGBOOK:\n    #+BEGIN_TIP\n    Hidden\n    #+END_TIP\n    :END:\n    After the drawer\n",
+    )
+    .unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let task = &tasks[0];
+    assert_eq!(task.children()[0].text(), "After the drawer");
+    assert_eq!(task.outline()[0].bullet().text(), "After the drawer");
+}
+
+#[test]
 fn previews_nested_bullets_without_repeating_nested_tasks() {
     let (_tmp, mut store, file) = fixture();
     let source = concat!(
