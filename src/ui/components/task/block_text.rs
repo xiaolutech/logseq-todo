@@ -37,7 +37,7 @@ impl RenderOnce for BlockText {
                     .filter_map(|(index, section)| {
                         let id = ElementId::named_usize("text", index);
                         match section {
-                            ContentSection::Text(text) => Some(
+                            ContentSection::Text(text) if !text.trim().is_empty() => Some(
                                 div()
                                     .when(clamp_prose, |el| el.line_clamp(2))
                                     .child(rich_text(
@@ -47,6 +47,7 @@ impl RenderOnce for BlockText {
                                     ))
                                     .into_any_element(),
                             ),
+                            ContentSection::Text(_) => None,
                             ContentSection::Directive(directive) => {
                                 render_directive(id, directive, locale, palette)
                             }
@@ -76,13 +77,20 @@ fn render_directive(
             .rounded(Tokens::RADIUS_SM)
             .bg(rgb(p.panel))
     };
+    let markup = || BlockText {
+        id,
+        text: body.to_owned(),
+        clamp_prose: false,
+        locale,
+        palette: p,
+    };
     let body = match directive.kind {
         Comment => return None,
         Quote => panel()
             .debug_selector(|| "directive-quote".into())
             .border_l_2()
             .border_color(rgb(p.blue))
-            .child(rich_text(id, body.to_owned(), p)),
+            .child(markup()),
         Note | Tip | Important | Caution | Warning | Pinned => {
             let (key, icon, color) = match directive.kind {
                 Note => ("directive-note", "icons/file-text.svg", p.ink),
@@ -115,7 +123,7 @@ fn render_directive(
                                 .text_color(rgb(color))
                                 .child(locale.text(key)),
                         )
-                        .child(rich_text(id, body.to_owned(), p)),
+                        .child(markup()),
                 )
         }
         Src | Example | Query | Export => {
@@ -126,7 +134,14 @@ fn render_directive(
                     .next()
                     .map(str::to_owned),
                 Query => Some(locale.text("directive-query")),
-                Export => Some(locale.text("directive-export")),
+                Export => {
+                    let format = directive.options.split_ascii_whitespace().next()?;
+                    if !format.eq_ignore_ascii_case("html") && !format.eq_ignore_ascii_case("latex")
+                    {
+                        return None;
+                    }
+                    Some(locale.text("directive-export"))
+                }
                 _ => None,
             };
             panel()
@@ -140,7 +155,7 @@ fn render_directive(
         }
         Center | Custom => div()
             .when(directive.kind == Center, |el| el.text_center())
-            .child(rich_text(id, body.to_owned(), p)),
+            .child(markup()),
     };
     Some(body.into_any_element())
 }

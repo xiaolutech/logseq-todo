@@ -770,6 +770,24 @@ fn logseq_directives_render_in_both_task_outlines(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn nested_directives_render_in_callouts_but_comments_are_hidden(cx: &mut gpui::TestAppContext) {
+    let (_graph, _view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - #+BEGIN_TIP\n    #+BEGIN_COMMENT\n    Hidden\n    #+END_COMMENT\n    #+BEGIN_NOTE\n    Visible\n    #+END_NOTE\n    #+END_TIP\n",
+    );
+    window.run_until_parked();
+    let tip = window.debug_bounds("directive-tip").unwrap();
+    let note = window
+        .debug_bounds("directive-note")
+        .expect("nested callout");
+    assert!(tip.contains(&note.center()));
+    assert!(
+        tip.size.height < note.size.height + px(40.),
+        "the comment source must not take up space above the note: {tip:?}, {note:?}"
+    );
+}
+
+#[gpui::test]
 fn task_rows_without_nested_bullets_paint_no_preview(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
