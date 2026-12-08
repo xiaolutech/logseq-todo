@@ -1,4 +1,4 @@
-use gpui::Context;
+use gpui::{Context, SharedString};
 
 use super::TodoApp;
 use crate::update::{self, Release};
@@ -7,6 +7,7 @@ use logseq_todo::config::Config;
 pub(super) struct Updates {
     pub(super) automatic: bool,
     pub(super) status: Status,
+    pub(super) whats_new: Option<SharedString>,
 }
 
 pub(super) enum Status {
@@ -44,15 +45,30 @@ impl Status {
 }
 
 impl Updates {
-    pub(super) fn load(config: &Config) -> Self {
+    pub(super) fn load(config: &Config, show_whats_new: bool) -> Self {
         Self {
             automatic: config.automatic_updates,
             status: Status::Idle,
+            whats_new: if show_whats_new {
+                update::installed_notes(config.last_seen_release_notes.as_deref()).map(Into::into)
+            } else {
+                None
+            },
         }
     }
 }
 
 impl TodoApp {
+    pub(super) fn dismiss_whats_new(&mut self, cx: &mut Context<Self>) {
+        if self.updates.whats_new.take().is_some() {
+            self.save_config(
+                |config| config.last_seen_release_notes = Some(update::VERSION.to_owned()),
+                "error-save-release-notes",
+            );
+            cx.notify();
+        }
+    }
+
     pub fn check_for_updates_on_startup(&mut self, cx: &mut Context<Self>) {
         if self.updates.automatic {
             self.check_for_updates(false, cx);
