@@ -117,7 +117,7 @@ fn an_install_started_from_the_notes_reports_on_the_notes(cx: &mut gpui::TestApp
     );
 
     set(&mut window, || {
-        Status::InstallFailed(Release::with_notes_for_test(None))
+        Status::InstallFailed(Release::with_notes_for_test(None), "Download failed".into())
     });
     assert!(
         window.debug_bounds("release-notes-update").is_some(),

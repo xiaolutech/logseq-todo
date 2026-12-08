@@ -73,7 +73,7 @@ impl TodoApp {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         let installing = matches!(
             self.updates.status,
-            Status::Installing | Status::InstallFailed(_) | Status::Restart(..)
+            Status::Installing | Status::InstallFailed(..) | Status::Restart(..)
         );
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let installing = false;
