@@ -1,12 +1,15 @@
+use std::ops::Range;
+
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, rgb,
+    AnyElement, App, ElementId, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px,
+    rgb,
 };
 use gpui_component::Icon;
 use logseq_graph::document::{ContentSection, DirectiveBlock, DirectiveKind, content_sections};
 
 use super::title::rich_text;
 use crate::locale::Locale;
-use crate::ui::theme::{Palette, Tokens};
+use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 
 #[derive(IntoElement)]
 pub(super) struct BlockText {
@@ -33,24 +36,28 @@ impl RenderOnce for BlockText {
             .gap(Tokens::SPACE_4)
             .children(
                 content_sections(&text)
-                    .enumerate()
-                    .filter_map(|(index, section)| {
-                        let id = ElementId::named_usize("text", index);
-                        match section {
-                            ContentSection::Text(text) if !text.trim().is_empty() => Some(
-                                div()
-                                    .when(clamp_prose, |el| el.line_clamp(2))
-                                    .child(rich_text(
-                                        id,
-                                        text.trim_end_matches(['\r', '\n']).to_owned(),
-                                        palette,
-                                    ))
-                                    .into_any_element(),
-                            ),
-                            ContentSection::Text(_) => None,
-                            ContentSection::Directive(directive) => {
-                                render_directive(id, directive, locale, palette)
-                            }
+                    .scan(0, |offset, section| {
+                        let start = *offset;
+                        *offset += match section {
+                            ContentSection::Text(text) => text.len(),
+                            ContentSection::Directive(directive) => directive.source.len(),
+                        };
+                        Some((start..*offset, section))
+                    })
+                    .filter_map(|(source, section)| match section {
+                        ContentSection::Text(text) if !text.trim().is_empty() => Some(
+                            div()
+                                .when(clamp_prose, |el| el.line_clamp(2))
+                                .child(rich_text(
+                                    ElementId::named_usize("text", source.start),
+                                    text.trim_end_matches(['\r', '\n']).to_owned(),
+                                    palette,
+                                ))
+                                .into_any_element(),
+                        ),
+                        ContentSection::Text(_) => None,
+                        ContentSection::Directive(directive) => {
+                            render_directive(directive, source, locale, palette)
                         }
                     }),
             )
@@ -58,8 +65,8 @@ impl RenderOnce for BlockText {
 }
 
 fn render_directive(
-    id: ElementId,
     directive: DirectiveBlock<'_>,
+    source: Range<usize>,
     locale: Locale,
     p: Palette,
 ) -> Option<AnyElement> {
@@ -70,15 +77,14 @@ fn render_directive(
         .strip_suffix("\r\n")
         .or_else(|| directive.body.strip_suffix('\n'))
         .unwrap_or(directive.body);
-    let panel = || {
+    let card = || {
         div()
             .px(Tokens::SPACE_12)
-            .py(Tokens::SPACE_6)
-            .rounded(Tokens::RADIUS_SM)
-            .bg(rgb(p.panel))
+            .py(Tokens::SPACE_8)
+            .rounded(Tokens::RADIUS_LG)
     };
     let markup = || BlockText {
-        id,
+        id: "body".into(),
         text: body.to_owned(),
         clamp_prose: false,
         locale,
@@ -86,45 +92,61 @@ fn render_directive(
     };
     let body = match directive.kind {
         Comment => return None,
-        Quote => panel()
-            .debug_selector(|| "directive-quote".into())
-            .border_l_2()
-            .border_color(rgb(p.blue))
-            .child(markup()),
+        Quote => {
+            let indigo = mixed_color(p.blue, 0x8b5cf6, 0.45);
+            card()
+                .debug_selector(|| "directive-quote".into())
+                .bg(mix(p.canvas, indigo, 0.10))
+                .text_color(mix(p.ink, indigo, 0.45))
+                .flex()
+                .items_start()
+                .gap(Tokens::SPACE_6)
+                .child(
+                    div()
+                        .w(px(16.))
+                        .flex_shrink_0()
+                        .text_size(px(28.))
+                        .line_height(px(24.))
+                        .text_color(mix(p.canvas, indigo, 0.65))
+                        .child("“"),
+                )
+                .child(div().flex_1().min_w_0().child(markup()))
+        }
         Note | Tip | Important | Caution | Warning | Pinned => {
             let (key, icon, color) = match directive.kind {
-                Note => ("directive-note", "icons/file-text.svg", p.ink),
-                Tip => ("directive-tip", "icons/lightbulb.svg", p.ink),
+                Note => ("directive-note", "icons/file-text.svg", p.blue),
+                Tip => ("directive-tip", "icons/lightbulb.svg", p.blue),
                 Important => ("directive-important", "icons/circle-alert.svg", p.red),
                 Caution => ("directive-caution", "icons/flame.svg", p.amber),
                 Warning => ("directive-warning", "icons/triangle-alert.svg", p.amber),
-                Pinned => ("directive-pinned", "icons/pin.svg", p.ink),
+                Pinned => ("directive-pinned", "icons/pin.svg", p.blue),
                 _ => unreachable!(),
             };
-            panel()
+            card()
                 .debug_selector(move || key.into())
+                .bg(mix(p.canvas, color, 0.09))
+                .text_color(rgb(p.ink))
                 .flex()
-                .items_start()
-                .gap(Tokens::SPACE_8)
-                .child(
-                    Icon::empty()
-                        .path(icon)
-                        .size(Tokens::TEXT_DETAIL_SMALL)
-                        .text_color(rgb(color)),
-                )
+                .flex_col()
+                .gap(Tokens::SPACE_2)
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .min_w_0()
+                        .items_center()
+                        .gap(Tokens::SPACE_6)
+                        .text_size(Tokens::TEXT_BODY_MEDIUM)
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(color))
                         .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(color))
-                                .child(locale.text(key)),
+                            Icon::empty()
+                                .path(icon)
+                                .size(Tokens::TEXT_DETAIL_SMALL)
+                                .text_color(rgb(color)),
                         )
-                        .child(markup()),
+                        .child(locale.text(key)),
                 )
+                .child(markup())
         }
         Src | Example | Query | Export => {
             let label = match directive.kind {
@@ -144,12 +166,20 @@ fn render_directive(
                 }
                 _ => None,
             };
-            panel()
+            let code = Palette::new(true);
+            card()
                 .debug_selector(|| "directive-literal".into())
+                .bg(mix(code.panel, code.blue_tint, 0.35))
+                .text_color(rgb(code.ink))
                 .flex()
                 .flex_col()
                 .when_some(label, |el, label| {
-                    el.child(div().text_xs().text_color(rgb(p.muted)).child(label))
+                    el.child(
+                        div()
+                            .text_size(Tokens::TEXT_SMALL)
+                            .text_color(rgb(code.muted))
+                            .child(label),
+                    )
                 })
                 .child(div().font_family("monospace").child(body.to_owned()))
         }
@@ -157,5 +187,8 @@ fn render_directive(
             .when(directive.kind == Center, |el| el.text_center())
             .child(markup()),
     };
-    Some(body.into_any_element())
+    Some(
+        body.id(ElementId::named_usize("directive", source.start))
+            .into_any_element(),
+    )
 }
