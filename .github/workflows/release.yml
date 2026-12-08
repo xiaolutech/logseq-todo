@@ -113,6 +113,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
           path: release-source
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -120,45 +121,48 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: Logseq-Todo-windows-x86_64-setup
-      - name: Stage the notarized zip and Windows installer
+      - name: Check for an existing draft
+        id: existing
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          zip="Logseq-Todo-$RELEASE_TAG-macos-aarch64.zip"
-          setup="Logseq-Todo-$RELEASE_TAG-windows-x86_64-setup.exe"
-          test -f "$zip"
-          test -f "$setup"
-          notes="$RUNNER_TEMP/release-notes.md"
-          if ! awk -v version="[${RELEASE_TAG#v}]" '
-            $1 == "##" {
-              if (section) exit
-              section = ($2 == version)
-              next
-            }
-            section {
-              print
-              if (NF) has_notes = 1
-            }
-            END { if (!has_notes) exit 1 }
-          ' release-source/CHANGELOG.md > "$notes"; then
-            echo "Add release notes for $RELEASE_TAG to CHANGELOG.md before staging this release." >&2
-            exit 1
-          fi
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' 2>&1); then
             if [[ "$draft" != true ]]; then
               echo "Release $RELEASE_TAG is already published; refusing to replace its assets." >&2
               exit 1
             fi
-            gh release upload "$RELEASE_TAG" "$zip" "$setup" --clobber
-            gh release edit "$RELEASE_TAG" --notes-file "$notes"
+            echo 'draft=true' >> "$GITHUB_OUTPUT"
           elif [[ "$draft" == 'release not found' ]]; then
-            gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag --draft \
-              --title "Logseq Todo $RELEASE_TAG" --notes-file "$notes"
+            echo 'draft=false' >> "$GITHUB_OUTPUT"
           else
             printf '%s\n' "$draft" >&2
             exit 1
+          fi
+      - name: Generate release notes
+        if: steps.existing.outputs.draft == 'false'
+        working-directory: release-source
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: bash script/release-notes "$RELEASE_TAG" "$RUNNER_TEMP/release-notes.md"
+      - name: Stage the notarized zip and Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          EXISTING_DRAFT: ${{ steps.existing.outputs.draft }}
+        run: |
+          zip="Logseq-Todo-$RELEASE_TAG-macos-aarch64.zip"
+          setup="Logseq-Todo-$RELEASE_TAG-windows-x86_64-setup.exe"
+          test -f "$zip"
+          test -f "$setup"
+          if [[ "$EXISTING_DRAFT" == true ]]; then
+            gh release upload "$RELEASE_TAG" "$zip" "$setup" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag --draft \
+              --title "Logseq Todo $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
   publish-nightly:

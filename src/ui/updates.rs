@@ -69,10 +69,29 @@ impl TodoApp {
         }
     }
 
-    pub fn check_for_updates_on_startup(&mut self, cx: &mut Context<Self>) {
+    pub fn updates_on_startup(&mut self, cx: &mut Context<Self>) {
         if self.updates.automatic {
             self.check_for_updates(false, cx);
         }
+        if self.config_file.is_none()
+            || self.updates.whats_new.is_some()
+            || self.config.last_seen_release_notes.as_deref() == Some(update::VERSION)
+        {
+            return;
+        }
+        let operation = cx
+            .background_executor()
+            .spawn(async { update::fetch_installed_notes() });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(notes)) = operation.await {
+                this.update(cx, |app, cx| {
+                    app.updates.whats_new = Some(notes.into());
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     pub(super) fn toggle_automatic_updates(&mut self, cx: &mut Context<Self>) {
