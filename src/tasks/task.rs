@@ -629,25 +629,34 @@ pub(super) fn editable_parts(text: &str, status: TaskMarker) -> EditableParts<'_
     let (prefix, headline, rest) = title_parts(text, status);
     let mut planning_end = 0;
     let mut body_end = 0;
-    for line in rest.split_inclusive('\n').skip(1) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with([':', '<', '`', '~']) {
-            break;
-        }
-        let probe = editable_facts(&format!("TODO item\n{trimmed}"));
-        let [block] = probe.blocks() else { break };
-        if !block.properties().is_empty() {
-            break;
-        }
-        let width = 1 + line.trim_end_matches('\n').len();
-        if block.timestamps() != Default::default() {
-            if body_end != planning_end {
-                break;
+    'body: for section in content_sections(rest.strip_prefix('\n').unwrap_or(rest)) {
+        let text = match section {
+            ContentSection::Text(text) => text,
+            ContentSection::Directive(directive) => {
+                body_end += 1 + directive.source.trim_end_matches('\n').len();
+                continue;
             }
-            planning_end += width;
-            body_end = planning_end;
-        } else {
-            body_end += width;
+        };
+        for line in text.split_inclusive('\n') {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with([':', '<', '`', '~']) {
+                break 'body;
+            }
+            let probe = editable_facts(&format!("TODO item\n{trimmed}"));
+            let [block] = probe.blocks() else { break 'body };
+            if !block.properties().is_empty() {
+                break 'body;
+            }
+            let width = 1 + line.trim_end_matches('\n').len();
+            if block.timestamps() != Default::default() {
+                if body_end != planning_end {
+                    break 'body;
+                }
+                planning_end += width;
+                body_end = planning_end;
+            } else {
+                body_end += width;
+            }
         }
     }
     EditableParts {

@@ -371,8 +371,7 @@ fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
 fn zoom_hides_directive_source_until_title_is_focused(cx: &mut gpui::TestAppContext) {
     use gpui::Focusable;
 
-    let source =
-        "- DOING A title\n  Before\n  #+BEGIN_QUOTE\n  Body\n  #+END_QUOTE\n  After 正文\n";
+    let source = "- DOING A title\n  Before\n  #+BEGIN_QUOTE\n  Body\n\n  More quote\n  #+END_QUOTE\n  After 正文\n";
     let (graph, view, mut window) = open_rooted_graph(cx, source);
     window.simulate_keystrokes("j e");
     window.run_until_parked();
@@ -395,7 +394,7 @@ fn zoom_hides_directive_source_until_title_is_focused(cx: &mut gpui::TestAppCont
         assert!(input.focus_handle(cx).is_focused(window));
         assert_eq!(
             input.value().as_ref(),
-            "A title\nBefore\n#+BEGIN_QUOTE\nBody\n#+END_QUOTE\nAfter 正文"
+            "A title\nBefore\n#+BEGIN_QUOTE\nBody\n\nMore quote\n#+END_QUOTE\nAfter 正文"
         );
         assert_eq!(input.cursor(), input.value().len());
         app.focus.clone().focus(window, cx);
