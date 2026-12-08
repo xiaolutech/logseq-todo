@@ -113,13 +113,23 @@ fn render_directive(
                 .child(div().flex_1().min_w_0().child(markup()))
         }
         Note | Tip | Important | Caution | Warning | Pinned => {
-            let (key, icon, color) = match directive.kind {
-                Note => ("directive-note", "icons/file-text.svg", p.blue),
-                Tip => ("directive-tip", "icons/lightbulb.svg", p.blue),
-                Important => ("directive-important", "icons/circle-alert.svg", p.red),
-                Caution => ("directive-caution", "icons/flame.svg", p.amber),
-                Warning => ("directive-warning", "icons/triangle-alert.svg", p.amber),
-                Pinned => ("directive-pinned", "icons/pin.svg", p.blue),
+            let (key, label, icon, color) = match directive.kind {
+                Note => ("directive-note", "Note", "icons/file-text.svg", p.blue),
+                Tip => ("directive-tip", "Tip", "icons/lightbulb.svg", p.blue),
+                Important => (
+                    "directive-important",
+                    "Important",
+                    "icons/circle-alert.svg",
+                    p.red,
+                ),
+                Caution => ("directive-caution", "Caution", "icons/flame.svg", p.amber),
+                Warning => (
+                    "directive-warning",
+                    "Warning",
+                    "icons/triangle-alert.svg",
+                    p.amber,
+                ),
+                Pinned => ("directive-pinned", "Pinned", "icons/pin.svg", p.blue),
                 _ => unreachable!(),
             };
             card()
@@ -131,6 +141,7 @@ fn render_directive(
                 .gap(Tokens::SPACE_2)
                 .child(
                     div()
+                        .debug_selector(move || format!("directive-label-{label}"))
                         .flex()
                         .items_center()
                         .gap(Tokens::SPACE_6)
@@ -144,7 +155,7 @@ fn render_directive(
                                 .size(Tokens::TEXT_DETAIL_SMALL)
                                 .text_color(rgb(color)),
                         )
-                        .child(locale.text(key)),
+                        .child(label),
                 )
                 .child(markup())
         }

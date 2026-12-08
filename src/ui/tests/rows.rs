@@ -738,6 +738,15 @@ fn logseq_directives_render_in_both_task_outlines(cx: &mut gpui::TestAppContext)
     let source = include_str!("../../../fixtures/begin-blocks/pages/Directive blocks.md");
     let (graph, view, mut window) = open_rooted_graph(cx, source);
     window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.locale = Locale::available()
+                .find(|locale| locale.code() == "zh-CN")
+                .unwrap();
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
         let app = view.read(cx);
         let task = app.tasks.first().unwrap();
         assert_eq!(task.children().len(), 4, "comments are not preview bullets");
@@ -758,6 +767,13 @@ fn logseq_directives_render_in_both_task_outlines(cx: &mut gpui::TestAppContext)
         assert!(window.debug_bounds("directive-note").is_some(), "{view}");
         assert!(window.debug_bounds("directive-tip").is_some(), "{view}");
         assert!(window.debug_bounds("directive-warning").is_some(), "{view}");
+        for label in [
+            "directive-label-Note",
+            "directive-label-Tip",
+            "directive-label-Warning",
+        ] {
+            assert!(window.debug_bounds(label).is_some(), "{view}: {label}");
+        }
         assert!(window.debug_bounds("directive-literal").is_some(), "{view}");
         if view == "list" {
             window.simulate_keystrokes("j e");
