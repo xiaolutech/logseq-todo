@@ -2,7 +2,7 @@ use gpui::{Context, Div, FontWeight, ImageSource, SharedString, div, prelude::*,
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use gpui_component::Disableable;
 use gpui_component::{
-    Sizable,
+    Selectable as _, Sizable,
     button::{Button, ButtonVariants},
     text::{TextView, TextViewStyle},
 };
@@ -16,8 +16,8 @@ use crate::update::{VERSION, localized_notes};
 impl TodoApp {
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.locale;
-        // One click, one destination: the gear opens the settings window. Update checks and the
-        // graph rescan live there now, so the gear no longer has to be a menu.
+        // One click, one destination: the gear shows the settings page and lights up while it is
+        // open, so the page is a place in the window rather than a window of its own.
         Button::new("settings")
             .debug_selector(|| "settings".into())
             .small()
@@ -25,9 +25,10 @@ impl TodoApp {
             .h(px(28.))
             .w(px(28.))
             .icon(gpui_component::Icon::empty().path("icons/settings.svg"))
+            .when(self.settings, |button| button.selected(true))
             .accessibility_label(lang.text("settings"))
             .tooltip(lang.text("settings"))
-            .on_click(cx.listener(|app, _, window, cx| app.open_settings(window, cx)))
+            .on_click(cx.listener(|app, _, window, cx| app.toggle_settings(window, cx)))
     }
 
     pub(super) fn update_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {

@@ -2,6 +2,7 @@ mod bindings;
 mod chrome;
 mod heading;
 mod list;
+mod settings;
 
 use super::Group;
 

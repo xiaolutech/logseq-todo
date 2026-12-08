@@ -382,7 +382,9 @@ impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_editor(window, cx);
         let p = Palette::new(self.dark);
-        let content = if let Some(editor) = &self.editor {
+        let content = if self.settings {
+            self.settings_page(p, cx).into_any_element()
+        } else if let Some(editor) = &self.editor {
             self.details(editor, p, cx)
         } else if self.view == View::Calendar {
             self.entries.clear();
@@ -390,11 +392,17 @@ impl Render for TodoApp {
         } else {
             self.task_list(p, cx).into_any_element()
         };
+        let toast = if self.settings {
+            None
+        } else {
+            self.undo_toast(p, cx)
+        };
         div()
             .id("logseq-todo")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::search_key_down))
             .capture_key_down(cx.listener(Self::editor_key_down))
+            .capture_key_down(cx.listener(Self::settings_key_down))
             .on_key_down(cx.listener(Self::key_down))
             .relative()
             .size_full()
@@ -439,7 +447,7 @@ impl Render for TodoApp {
                             .h_full()
                             .flex_1()
                             .child(content)
-                            .when_some(self.undo_toast(p, cx), |el, toast| {
+                            .when_some(toast, |el, toast| {
                                 el.child(deferred(toast).with_priority(2))
                             }),
                     ),

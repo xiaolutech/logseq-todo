@@ -11,7 +11,6 @@ mod filter;
 mod mcp_endpoint;
 mod motion;
 mod session;
-mod settings_window;
 mod theme;
 mod updates;
 mod view;
@@ -26,9 +25,10 @@ use std::{
 
 use chrono::{DateTime, Local, NaiveDate};
 use gpui::{
-    App, Context, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState,
+    App, Context, Entity, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState,
     PathPromptOptions, Window, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use logseq_todo::config::{Config, Density, Theme};
 use logseq_todo::mcp;
 use logseq_todo::presentation::{CalendarMode, Group, work_status};
@@ -51,6 +51,8 @@ pub struct TodoApp {
     graph_generation: u64,
     tasks: Vec<Task>,
     view: View,
+    /// Whether the settings page is the window's content; settings is a surface, not a window.
+    settings: bool,
     filters: Filters,
     today: NaiveDate,
     calendar_mode: CalendarMode,
@@ -76,6 +78,12 @@ pub struct TodoApp {
     compact: bool,
     config: Config,
     config_file: Option<PathBuf>,
+    /// The two text fields of the MCP section, kept alive with the view so their contents survive
+    /// leaving the page.
+    mcp_port: Entity<InputState>,
+    mcp_token: Entity<InputState>,
+    _mcp_port: gpui::Subscription,
+    _mcp_token: gpui::Subscription,
     _appearance: gpui::Subscription,
     show_shortcuts: bool,
     activity: Activity,
@@ -127,6 +135,7 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        use gpui::AppContext as _;
         let dark = config.theme.is_dark(system_dark(window));
         appearance::apply_theme(dark, window, cx);
         let focus = cx.focus_handle();
@@ -168,6 +177,31 @@ impl TodoApp {
             }
         });
         let updates = updates::Updates::load(&config, config_file.is_some());
+        let mcp_port = cx
+            .new(|cx| InputState::new(window, cx).placeholder(locale.text("mcp-port-placeholder")));
+        let mcp_token = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(locale.text("mcp-token-placeholder"))
+        });
+        let port_value = config
+            .mcp
+            .port
+            .map(|port| port.to_string())
+            .unwrap_or_default();
+        let token_value = config.mcp.token.clone().unwrap_or_default();
+        mcp_port.update(cx, |state, cx| state.set_value(port_value, window, cx));
+        mcp_token.update(cx, |state, cx| state.set_value(token_value, window, cx));
+        let _mcp_port = cx.subscribe(&mcp_port, |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().to_string();
+                app.set_mcp_port(&value, cx);
+            }
+        });
+        let _mcp_token = cx.subscribe(&mcp_token, |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().to_string();
+                app.set_mcp_token(&value, cx);
+            }
+        });
         Self {
             locale,
             store: None,
@@ -176,6 +210,7 @@ impl TodoApp {
             graph_generation: 0,
             tasks: Vec::new(),
             view: View::Today,
+            settings: false,
             filters: Filters::new(locale, window, cx),
             today,
             calendar_mode: CalendarMode::Month,
@@ -201,6 +236,10 @@ impl TodoApp {
             compact: config.density == Density::Compact,
             config,
             config_file,
+            mcp_port,
+            mcp_token,
+            _mcp_port,
+            _mcp_token,
             _appearance,
             show_shortcuts: false,
             activity: Activity::default(),
@@ -227,10 +266,74 @@ impl TodoApp {
         // Show the graph and its page before the read finishes, so choosing a folder never looks
         // like a dead end; the worker fills the rows in when it is done.
         self.opening = Some(path.clone());
+        self.settings = false;
         self.view = View::Today;
         self.calendar_popup = None;
         self.list.reset(0);
         self.enqueue(Command::Open(path), cx);
+    }
+
+    /// Show the settings page in this window.
+    ///
+    /// It is a surface of the view, not a second window: the rail, the titlebar and the theme stay
+    /// the ones the person is already looking at, and leaving is one key or one click away.
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings {
+            return;
+        }
+        if self.editor.is_some() {
+            self.close_editor(window, cx);
+        }
+        self.sync_settings_fields(window, cx);
+        self.settings = true;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings {
+            self.close_settings(window, cx);
+        } else {
+            self.open_settings(window, cx);
+        }
+    }
+
+    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings {
+            return;
+        }
+        self.settings = false;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Read the saved MCP values into the page's fields, so it never shows a value the file has
+    /// already moved past (another instance may have edited it).
+    fn sync_settings_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let port = self
+            .config
+            .mcp
+            .port
+            .map(|port| port.to_string())
+            .unwrap_or_default();
+        let token = self.config.mcp.token.clone().unwrap_or_default();
+        self.mcp_port
+            .update(cx, |state, cx| state.set_value(port, window, cx));
+        self.mcp_token
+            .update(cx, |state, cx| state.set_value(token, window, cx));
+    }
+
+    /// Escape leaves the page, even while one of its text fields has the keyboard.
+    pub(super) fn settings_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings && event.keystroke.key == "escape" {
+            self.close_settings(window, cx);
+            cx.stop_propagation();
+        }
     }
 
     pub(super) fn choose_graph(&mut self, cx: &mut Context<Self>) {
@@ -387,6 +490,9 @@ impl TodoApp {
         if key.key == "escape" && self.calendar_popup.take().is_some() {
             cx.notify();
             cx.stop_propagation();
+            return;
+        }
+        if self.settings {
             return;
         }
         if self.search_focused(window, cx) {
