@@ -85,3 +85,42 @@ fn the_rail_closes_the_notes(cx: &mut gpui::TestAppContext) {
     window.update(|_, cx| assert!(app.read(cx).surface.is_none()));
     assert!(window.debug_bounds("release-notes-page").is_none());
 }
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[gpui::test]
+fn an_install_started_from_the_notes_reports_on_the_notes(cx: &mut gpui::TestAppContext) {
+    use crate::ui::updates::Status;
+    use crate::update::Release;
+
+    let (app, mut window) = notes_open(cx);
+    let set = |window: &mut gpui::VisualTestContext, status: fn() -> Status| {
+        window.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.updates.status = status();
+                cx.notify();
+            });
+        });
+        window.run_until_parked();
+    };
+
+    set(&mut window, || {
+        Status::Available(Release::with_notes_for_test(None), true)
+    });
+    assert!(window.debug_bounds("release-notes-install").is_some());
+    assert!(window.debug_bounds("release-notes-update").is_none());
+
+    set(&mut window, || Status::Installing);
+    assert!(window.debug_bounds("release-notes-install").is_none());
+    assert!(
+        window.debug_bounds("release-notes-update").is_some(),
+        "the install's progress is said on the page"
+    );
+
+    set(&mut window, || {
+        Status::InstallFailed(Release::with_notes_for_test(None))
+    });
+    assert!(
+        window.debug_bounds("release-notes-update").is_some(),
+        "the failure and its fallback are said on the page"
+    );
+}

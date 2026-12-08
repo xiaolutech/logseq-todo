@@ -67,6 +67,24 @@ impl TodoApp {
         entries
     }
 
+    /// Once an install starts the offered card leaves the page, so the banner that reports the
+    /// install (and finishes it) is shown here too.
+    fn install_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let installing = matches!(
+            self.updates.status,
+            Status::Installing | Status::InstallFailed(_) | Status::Restart(..)
+        );
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let installing = false;
+        if installing {
+            self.update_notice(p, cx)
+                .map(|notice| notice.debug_selector(|| "release-notes-update".into()))
+        } else {
+            None
+        }
+    }
+
     fn release_badge(&self, kind: Kind, p: Palette) -> Option<Div> {
         let (key, bg, fg) = match kind {
             Kind::Available(_) => ("release-notes-upcoming", p.blue_tint, p.blue_ink),
@@ -258,7 +276,8 @@ impl TodoApp {
                                 .text_size(Tokens::TEXT_BODY_MEDIUM)
                                 .text_color(rgb(p.muted))
                                 .child(lang.text("release-notes-history")),
-                        ),
+                        )
+                        .children(self.install_notice(p, cx)),
                 ),
             )
             .child(
