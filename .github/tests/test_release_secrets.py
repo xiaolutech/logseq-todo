@@ -59,11 +59,15 @@ class ReleaseSecretsTest(unittest.TestCase):
 
         notarize = next(step for step in package["steps"] if step.get("run") == "script/bundle-mac notarize")
         upload = self.upload_step(package)
-        download_mac, download_windows, create = draft["steps"]
+        checkout, download_mac, download_windows, create = draft["steps"]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertLess(package["steps"].index(notarize), package["steps"].index(upload))
         self.assertEqual(download_mac["with"]["name"], upload["with"]["name"])
         self.assertEqual(download_windows["with"]["name"], self.upload_step(windows)["with"]["name"])
         self.assertIn('gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag --draft', create["run"])
+        self.assertIn('release-source/CHANGELOG.md', create["run"])
+        self.assertIn('--notes-file "$notes"', create["run"])
         self.assertIn('gh release upload "$RELEASE_TAG" "$zip" "$setup" --clobber', create["run"])
         self.assertIn('if [[ "$draft" != true ]]', create["run"])
         self.assertNotIn('gh release edit', create["run"])
