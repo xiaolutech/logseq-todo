@@ -436,6 +436,38 @@ fn zoom_clicking_the_title_keeps_typing_out_of_the_closing_directive(
 }
 
 #[gpui::test]
+fn zoom_clicking_the_empty_title_keeps_typing_out_of_the_opening_directive(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::EntityInputHandler;
+
+    let source = "- DOING #+BEGIN_QUOTE\n  Body\n  #+END_QUOTE\n";
+    let (graph, view, mut window) = open_rooted_graph(cx, source);
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let title = window.debug_bounds("zoom-title-preview").unwrap();
+    window.simulate_click(title.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view.read(cx).editor.as_ref().unwrap().input.clone();
+        input.update(cx, |input, cx| {
+            assert_eq!(input.cursor(), 0);
+            input.replace_text_in_range(None, "A title", window, cx);
+            assert_eq!(
+                input.value().as_ref(),
+                "A title\n#+BEGIN_QUOTE\nBody\n#+END_QUOTE"
+            );
+        });
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING A title\n  #+BEGIN_QUOTE\n  Body\n  #+END_QUOTE\n"
+    );
+}
+
+#[gpui::test]
 fn zoom_replaces_the_list_and_escape_saves_before_returning(cx: &mut gpui::TestAppContext) {
     let (graph, view, mut window) = open_rooted_graph(
         cx,

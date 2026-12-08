@@ -1,7 +1,7 @@
 use chrono::{Datelike, Days, NaiveDate};
 use gpui::{
-    App, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, MouseButton, RenderOnce,
-    Window, div, prelude::*, px, relative, rgb,
+    App, Div, Entity, EntityInputHandler, FocusHandle, Focusable, FontWeight, IntoElement,
+    MouseButton, RenderOnce, Window, div, prelude::*, px, relative, rgb,
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
@@ -307,6 +307,14 @@ impl TaskDetails {
                                 .font_weight(FontWeight::BOLD)
                                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                     input.update(cx, |input, cx| {
+                                        if title_end == 0 && !input.value().starts_with('\n') {
+                                            input.replace_text_in_range(
+                                                Some(0..0),
+                                                "\n",
+                                                window,
+                                                cx,
+                                            );
+                                        }
                                         let end = input.text().offset_to_position(title_end);
                                         input.set_cursor_position(end, window, cx);
                                     });
