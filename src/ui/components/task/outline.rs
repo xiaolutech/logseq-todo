@@ -6,6 +6,7 @@ use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
 use super::TaskAction;
+use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront};
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
@@ -120,7 +121,19 @@ impl RenderOnce for TaskOutline {
                                             ElementId::named_usize("outline-task-text", index),
                                             task.title.clone(),
                                             p,
-                                        )),
+                                        ))
+                                        .when(!task.directives().is_empty(), |el| {
+                                            el.child(BlockText {
+                                                id: ElementId::named_usize(
+                                                    "outline-task-directives",
+                                                    index,
+                                                ),
+                                                text: task.directives().to_owned(),
+                                                clamp_prose: false,
+                                                locale,
+                                                palette: p,
+                                            })
+                                        }),
                                 )
                                 .into_any_element();
                             let select = on_select.map(move |()| id.clone());
@@ -136,11 +149,13 @@ impl RenderOnce for TaskOutline {
                             let body = div()
                                 .text_size(Tokens::TEXT_DETAIL_SMALL)
                                 .line_height(px(22.))
-                                .child(rich_text(
-                                    ElementId::named_usize("outline-text", index),
-                                    row.text,
-                                    p,
-                                ))
+                                .child(BlockText {
+                                    id: ElementId::named_usize("outline-text", index),
+                                    text: row.text,
+                                    clamp_prose: false,
+                                    locale,
+                                    palette: p,
+                                })
                                 .into_any_element();
                             (marker, body, None)
                         }

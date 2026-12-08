@@ -3,9 +3,9 @@ use gpui::{
 };
 use logseq_todo::tasks::ChildBullet;
 
+use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront, STEP};
 use super::open::OpenTask;
-use super::title::rich_text;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
@@ -64,15 +64,16 @@ impl RenderOnce for ChildPreview {
                 .bg(rgb(p.faint));
             let text = div()
                 .min_w_0()
-                .line_clamp(2)
                 .text_size(Tokens::TEXT_DETAIL_SMALL)
                 .line_height(px(21.))
                 .text_color(rgb(p.muted))
-                .child(rich_text(
-                    ElementId::named_usize("task-child-text", index),
-                    child.text().to_owned(),
-                    p,
-                ));
+                .child(BlockText {
+                    id: ElementId::named_usize("task-child-text", index),
+                    text: child.text().to_owned(),
+                    clamp_prose: true,
+                    locale,
+                    palette: p,
+                });
             Bullet {
                 id: ElementId::Name(format!("task-child-{row}-{index}").into()),
                 debug: format!("task-child-{index}"),

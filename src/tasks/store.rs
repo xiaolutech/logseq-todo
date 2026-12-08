@@ -327,7 +327,7 @@ impl TaskStore {
                     task.outline.push(OutlineEntry {
                         fold: BlockFold::new(block.selector().clone(), folds[&block.preorder()]),
                         bullet: ChildBullet {
-                            text: text.unwrap_or_default(),
+                            text: text.clone().unwrap_or_default(),
                             level: depth - task.depth,
                         },
                         task: identities.get(&block.preorder()).cloned(),
@@ -350,7 +350,7 @@ impl TaskStore {
                         outline: Vec::new(),
                     });
                 } else if let Some(task) = open.last_mut()
-                    && let Some(text) = preview_text(block.text())
+                    && let Some(text) = text
                 {
                     task.lines.push(ChildBullet {
                         text,

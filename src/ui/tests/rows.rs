@@ -734,6 +734,42 @@ fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn logseq_directives_render_in_both_task_outlines(cx: &mut gpui::TestAppContext) {
+    let source = include_str!("../../../fixtures/begin-blocks/pages/Directive blocks.md");
+    let (graph, view, mut window) = open_rooted_graph(cx, source);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let task = app.tasks.first().unwrap();
+        assert_eq!(task.children().len(), 4, "comments are not preview bullets");
+        assert_eq!(task.outline().len(), 4, "comments are not outline bullets");
+        assert!(task.directives().starts_with("#+BEGIN_TIP\n"));
+        let text = task.children()[0].text();
+        assert!(text.contains("[[Local coding models]]。\n\nThis is a second paragraph"));
+        assert!(text.ends_with("#+END_QUOTE"));
+        assert_eq!(text, task.outline()[0].bullet().text());
+        assert!(task.children()[3].text().contains("\n    println!"));
+    });
+    for view in ["list", "outline"] {
+        let quote = window.debug_bounds("directive-quote").expect(view);
+        assert!(
+            quote.size.height > px(42.),
+            "{view} lays out both quote paragraphs"
+        );
+        assert!(window.debug_bounds("directive-note").is_some(), "{view}");
+        assert!(window.debug_bounds("directive-tip").is_some(), "{view}");
+        assert!(window.debug_bounds("directive-warning").is_some(), "{view}");
+        assert!(window.debug_bounds("directive-literal").is_some(), "{view}");
+        if view == "list" {
+            window.simulate_keystrokes("j e");
+            window.run_until_parked();
+            assert!(window.debug_bounds("task-outline").is_some());
+            assert!(window.debug_bounds("task-children").is_none());
+        }
+    }
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+}
+
+#[gpui::test]
 fn task_rows_without_nested_bullets_paint_no_preview(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 

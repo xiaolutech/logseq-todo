@@ -12,6 +12,7 @@ use gpui_component::{
 use logseq_todo::tasks::{BlockFold, Cadence, RepeatUnit, Task, TaskId};
 
 use super::TaskAction;
+use super::block_text::BlockText;
 use super::fold::FoldToggle;
 use super::marker::StatusCircle;
 use super::menu::{RepeatMenu, RepeatPickerEvent, priority_menu, repeat_menu, status_menu};
@@ -154,41 +155,53 @@ impl RenderOnce for TaskDetails {
                 ),
             );
         // The only scrolling content: the outline, in the same centered 768px column.
-        let outline =
-            div()
-                .id(gpui::SharedString::from(format!(
-                    "task-zoom-{}",
-                    self.task.id()
-                )))
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .items_start()
-                .justify_center()
-                .when(!self.task.fold().collapsed(), |el| {
+        let outline = div()
+            .id(gpui::SharedString::from(format!(
+                "task-zoom-{}",
+                self.task.id()
+            )))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .items_start()
+            .justify_center()
+            .when(
+                !self.task.fold().collapsed() || !self.task.directives().is_empty(),
+                |el| {
                     el.child(
                         div()
                             .w_full()
                             .max_w(Tokens::DETAILS_COLUMN_WIDTH)
                             .px_6()
                             .pb_10()
-                            .child(div().ml(px(32.)).mt_3().child(TaskOutline {
-                                locale: self.locale,
-                                rows: std::mem::take(&mut self.outline),
-                                busy: self.busy,
-                                palette: p,
-                                on_select: self.on_event.map(TaskDetailsEvent::Select),
-                                on_change:
-                                    self.on_event.map(|(id, action)| {
+                            .when(!self.task.directives().is_empty(), |el| {
+                                el.child(div().ml(px(32.)).mt_3().child(BlockText {
+                                    id: "zoom-directives".into(),
+                                    text: self.task.directives().to_owned(),
+                                    clamp_prose: false,
+                                    locale: self.locale,
+                                    palette: p,
+                                }))
+                            })
+                            .when(!self.task.fold().collapsed(), |el| {
+                                el.child(div().ml(px(32.)).mt_3().child(TaskOutline {
+                                    locale: self.locale,
+                                    rows: std::mem::take(&mut self.outline),
+                                    busy: self.busy,
+                                    palette: p,
+                                    on_select: self.on_event.map(TaskDetailsEvent::Select),
+                                    on_change: self.on_event.map(|(id, action)| {
                                         TaskDetailsEvent::EditSubtask(id, action)
                                     }),
-                                on_fold: self.on_event.map(|(block, collapsed)| {
-                                    TaskDetailsEvent::FoldBlock(block, collapsed)
-                                }),
-                            })),
+                                    on_fold: self.on_event.map(|(block, collapsed)| {
+                                        TaskDetailsEvent::FoldBlock(block, collapsed)
+                                    }),
+                                }))
+                            }),
                     )
-                });
+                },
+            );
         div()
             .id("task-details")
             .debug_selector(|| "task-zoom".into())

@@ -45,6 +45,11 @@ impl AssetSource for Icons {
                 "M12 2v2m-7 5 1.5 1.5M19 9l-1.5 1.5M2 18h20M2 22h20M7 18a5 5 0 0 1 10 0"
             }
             "icons/circle-alert.svg" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5v4m0 4h.01",
+            "icons/lightbulb.svg" => "M9 18h6m-5 3h4M9 15v-1a6 6 0 1 1 6 0v1z",
+            "icons/flame.svg" => {
+                "M12 21a6 6 0 0 0 6-6c0-4-2-6-4-8a4 4 0 0 1-2 4c1-4-1-7-3-9 1 5-3 8-3 13a6 6 0 0 0 6 6z"
+            }
+            "icons/triangle-alert.svg" => "M12 4 2 20h20L12 4zm0 6v4m0 3h.01",
             "icons/calendar-clock.svg" => {
                 "M11 21H3V5h18v7M3 10h18M8 3v4m8-4v4m1 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2v2h1"
             }

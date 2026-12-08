@@ -4,7 +4,10 @@ use std::{
 };
 
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
-use logseq_graph::document::{PageDocument, PageFacts, PropertyRules};
+use logseq_graph::document::{
+    ContentSection, DirectiveBlock, DirectiveKind, PageDocument, PageFacts, PropertyRules,
+    content_sections,
+};
 use logseq_graph::domain::{
     BlockId, BlockSelector, Cadence, PlanningKind, Priority, PropertyValue, QueryBlock, RepeatUnit,
     TaskMarker, page_name_key,
@@ -65,6 +68,7 @@ pub struct Task {
     pub(super) ancestors: Arc<[String]>,
     pub(super) children: Arc<[ChildBullet]>,
     pub(super) outline: Arc<[OutlineEntry]>,
+    directives: String,
     logbook_time: Option<i64>,
     tags: OnceLock<Vec<Tag>>,
     pub title: String,
@@ -419,7 +423,14 @@ impl Task {
                 .any(|line| line.trim().eq_ignore_ascii_case(":LOGBOOK:")))
         .then(|| terminal_logbook_time(block.text()))
         .flatten();
-        let (_, title, _) = title_parts(block.text(), status);
+        let (_, title, continuation) = title_parts(block.text(), status);
+        let directives = content_sections(continuation)
+            .filter_map(|section| match section {
+                ContentSection::Directive(directive) => visible_directive_source(directive),
+                ContentSection::Text(_) => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let title = if title.is_empty() {
             "Untitled task"
         } else {
@@ -435,6 +446,7 @@ impl Task {
             ancestors: Arc::default(),
             children: Arc::default(),
             outline: Arc::default(),
+            directives,
             logbook_time,
             tags: OnceLock::new(),
             title,
@@ -444,6 +456,10 @@ impl Task {
 
     pub fn title_text(&self) -> &str {
         title_parts(self.block.text(), self.status).1
+    }
+
+    pub fn directives(&self) -> &str {
+        &self.directives
     }
 
     /// The raw Markdown of the task block, including property lines.
@@ -456,7 +472,7 @@ impl Task {
     }
 }
 
-/// The line a nested bullet contributes to its task's preview.
+/// The first visible prose line and the displayable directives in a nested bullet's preview.
 ///
 /// A block's text can hold property lines and drawers, which describe the bullet rather than say
 /// anything, so the first other line with content is the one worth showing. Logseq Graph decides
@@ -465,7 +481,37 @@ impl Task {
 pub(super) fn preview_text(text: &str) -> Option<String> {
     let facts = editable_facts(text);
     let content = facts.blocks().first()?.editable_text();
-    let mut lines = content.lines().map(str::trim);
+    let mut has_prose = false;
+    let sections = content_sections(&content)
+        .filter_map(|section| match section {
+            ContentSection::Text(text) if !has_prose => {
+                let line = preview_line(text)?;
+                has_prose = true;
+                Some(line)
+            }
+            ContentSection::Directive(directive) => visible_directive_source(directive),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    (!sections.is_empty()).then(|| sections.join("\n"))
+}
+
+fn visible_directive_source(directive: DirectiveBlock<'_>) -> Option<&str> {
+    match directive.kind {
+        DirectiveKind::Comment => return None,
+        DirectiveKind::Export => {
+            let format = directive.options.split_ascii_whitespace().next()?;
+            if !format.eq_ignore_ascii_case("html") && !format.eq_ignore_ascii_case("latex") {
+                return None;
+            }
+        }
+        _ => {}
+    }
+    Some(directive.source.trim_end_matches(['\r', '\n']))
+}
+
+fn preview_line(text: &str) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim);
     while let Some(line) = lines.next() {
         if is_drawer_open(line) {
             let mut rest = lines.clone();
@@ -475,7 +521,7 @@ pub(super) fn preview_text(text: &str) -> Option<String> {
             }
         }
         if !line.is_empty() {
-            return Some(line.to_owned());
+            return Some(line);
         }
     }
     None

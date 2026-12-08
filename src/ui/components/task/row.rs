@@ -7,6 +7,7 @@ use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::Task;
 
 use super::TaskAction;
+use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront, STEP};
 use super::children::ChildPreview;
 use super::fold::FoldToggle;
@@ -164,6 +165,15 @@ impl RenderOnce for TaskRow {
                         palette: p,
                     }),
             )
+            .when(!task.directives().is_empty(), |el| {
+                el.child(div().ml(gutter).child(BlockText {
+                    id: "task-row-directives".into(),
+                    text: task.directives().to_owned(),
+                    clamp_prose: false,
+                    locale: self.locale,
+                    palette: p,
+                }))
+            })
             .when(has_meta, |el| {
                 el.child(
                     div()
