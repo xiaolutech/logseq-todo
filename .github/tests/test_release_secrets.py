@@ -70,7 +70,10 @@ class ReleaseSecretsTest(unittest.TestCase):
         self.assertIn('--notes-file "$notes"', create["run"])
         self.assertIn('gh release upload "$RELEASE_TAG" "$zip" "$setup" --clobber', create["run"])
         self.assertIn('if [[ "$draft" != true ]]', create["run"])
-        self.assertNotIn('gh release edit', create["run"])
+        self.assertLess(
+            create["run"].index('if [[ "$draft" != true ]]'),
+            create["run"].index('gh release edit "$RELEASE_TAG" --notes-file "$notes"\n'),
+        )
 
     def test_nightly_only_packages_changed_commits_and_publishes_a_prerelease(self):
         workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"
