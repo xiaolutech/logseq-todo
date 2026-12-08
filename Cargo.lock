@@ -3869,18 +3869,19 @@ dependencies = [
 [[package]]
 name = "logseq-graph"
 version = "0.0.1"
-source = "git+https://github.com/xiaolutech/logseq-graph?rev=40fb9cd4e681cbecf293e7ad577693d403b33176#40fb9cd4e681cbecf293e7ad577693d403b33176"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=35e93ae4a886107ffe7a5ccf1eab48fc2938203b#35e93ae4a886107ffe7a5ccf1eab48fc2938203b"
 dependencies = [
  "getrandom 0.4.3",
  "interim",
  "jiff 1.1.0",
  "rusqlite",
+ "ryu-js",
  "serde_json",
 ]
 
 [[package]]
 name = "logseq-todo"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5997,6 +5998,12 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "same-file"

@@ -2,6 +2,18 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.3] - 2026-12-08
+
+### Fixed
+
+- Reviews now save card dates and numbers in Logseq 0.10.9's format, including millisecond timestamps, so Logseq can read reviews saved by Todo.
+
+<!-- lang:zh -->
+
+### 修复
+
+- 卡片复习记录现在按 Logseq 0.10.9 的格式写入日期和数值（时间精确到毫秒），以便在 Logseq 中读取 Todo 保存的复习记录。
+
 ## [0.9.2] - 2026-12-08
 
 ### Added

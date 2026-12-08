@@ -1,6 +1,6 @@
 [package]
 name = "logseq-todo"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2024"
 publish = false
 default-run = "logseq-todo"
@@ -18,7 +18,7 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.16", features =
 hex = "0.4"
 include_dir = "0.7.4"
 jiff = "1"
-logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "40fb9cd4e681cbecf293e7ad577693d403b33176" }
+logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "35e93ae4a886107ffe7a5ccf1eab48fc2938203b" }
 notify = "9"
 percent-encoding = "2.3"
 semver = "1"
