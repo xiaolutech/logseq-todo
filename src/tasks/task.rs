@@ -479,7 +479,7 @@ impl Task {
 /// which lines are properties; a drawer is a `:NAME:` line, its name free of colons and whitespace
 /// as in Logseq's grammar, closed by a later `:END:`.
 pub(super) fn preview_text(text: &str) -> Option<String> {
-    let facts = editable_facts(text);
+    let facts = editable_facts(text.trim_start_matches([' ', '\t']));
     let content = facts.blocks().first()?.editable_text();
     let mut has_prose = false;
     let mut sections = Vec::new();

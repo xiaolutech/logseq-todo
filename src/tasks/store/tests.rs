@@ -312,6 +312,21 @@ fn preview_skips_directives_inside_closed_drawers() {
 }
 
 #[test]
+fn previews_preserve_source_indentation_after_bare_bullets() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        file,
+        "- TODO Parent\n  -\n    #+BEGIN_SRC rust\n      indented\n    #+END_SRC\n",
+    )
+    .unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let task = &tasks[0];
+    let source = "#+BEGIN_SRC rust\n  indented\n#+END_SRC";
+    assert_eq!(task.children()[0].text(), source);
+    assert_eq!(task.outline()[0].bullet().text(), source);
+}
+
+#[test]
 fn previews_nested_bullets_without_repeating_nested_tasks() {
     let (_tmp, mut store, file) = fixture();
     let source = concat!(
