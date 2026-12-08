@@ -32,6 +32,8 @@ class ReleaseSecretsTest(unittest.TestCase):
             self.assertEqual(step.pop("env"), expected)
             if phase == "notarize":
                 self.assertIn("if", step)
+        (notes,) = [step for step in jobs["draft-release"]["steps"] if step.get("name") == "Generate release notes"]
+        self.assertEqual(notes["env"].pop("DEEPSEEK_API_KEY"), "${{ secrets.DEEPSEEK_API_KEY }}")
         self.assertNotIn("secrets.", str(config))
 
     def test_release_stages_the_packaged_artifact_with_job_scoped_write_permission(self):
@@ -59,21 +61,25 @@ class ReleaseSecretsTest(unittest.TestCase):
 
         notarize = next(step for step in package["steps"] if step.get("run") == "script/bundle-mac notarize")
         upload = self.upload_step(package)
-        checkout, download_mac, download_windows, create = draft["steps"]
+        checkout, download_mac, download_windows, existing, notes, create = draft["steps"]
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
         self.assertIs(checkout["with"]["persist-credentials"], False)
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
         self.assertLess(package["steps"].index(notarize), package["steps"].index(upload))
         self.assertEqual(download_mac["with"]["name"], upload["with"]["name"])
         self.assertEqual(download_windows["with"]["name"], self.upload_step(windows)["with"]["name"])
         self.assertIn('gh release create "$RELEASE_TAG" "$zip" "$setup" --verify-tag --draft', create["run"])
-        self.assertIn('release-source/CHANGELOG.md', create["run"])
-        self.assertIn('--notes-file "$notes"', create["run"])
+        self.assertEqual(notes["if"], "steps.existing.outputs.draft == 'false'")
+        self.assertEqual(notes["working-directory"], "release-source")
+        self.assertIn('bash script/release-notes "$RELEASE_TAG"', notes["run"])
+        self.assertIn('--notes-file "$RUNNER_TEMP/release-notes.md"', create["run"])
         self.assertIn('gh release upload "$RELEASE_TAG" "$zip" "$setup" --clobber', create["run"])
-        self.assertIn('if [[ "$draft" != true ]]', create["run"])
+        self.assertIn('if [[ "$draft" != true ]]', existing["run"])
         self.assertLess(
-            create["run"].index('if [[ "$draft" != true ]]'),
-            create["run"].index('gh release edit "$RELEASE_TAG" --notes-file "$notes"\n'),
+            existing["run"].index('if [[ "$draft" != true ]]'),
+            existing["run"].index("echo 'draft=true'"),
         )
+        self.assertNotIn("gh release edit", create["run"])
 
     def test_nightly_only_packages_changed_commits_and_publishes_a_prerelease(self):
         workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"

@@ -15,6 +15,12 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 - See how often a task repeats and set, change, or clear its repeater in the task detail page.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- 在任务详情中查看重复频率，也可以设置、更改或清除重复规则。
+
 ## [0.7.3] - 2026-12-05
 
 ### Changed
@@ -26,11 +32,25 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 - The sidebar starts at the top of the page on Windows.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- 截止日期会根据紧急程度显示不同颜色，鼠标悬停时可查看还剩多少时间。
+- 已完成任务有了独立分区，应用标题栏与侧边栏的样式也更加统一。
+- 修复 Windows 侧边栏没有从页面顶部开始显示的问题。
+
 ## [0.7.2] - 2026-12-05
 
 ### Fixed
 
 - Tasks without a priority show an empty priority slot even when you aren't hovering over them.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 未设置优先级的任务会一直显示空的优先级入口，无需鼠标悬停。
 
 ## [0.7.1] - 2026-12-05
 
@@ -38,6 +58,13 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 - The priority picker is more compact and can be opened directly from an empty priority slot.
 - The task detail outline now uses the same bullet styling as the task list.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 优先级菜单更紧凑，可以直接点击空的优先级入口打开。
+- 任务详情大纲与任务列表使用相同的项目符号样式。
 
 ## [0.7.0] - 2026-12-05
 
@@ -51,12 +78,28 @@ Notable changes to Logseq Todo are listed here, newest version first.
 - Task lists group each page in a card and show metadata beneath the title.
 - The task detail page has a fixed header and compact controls for task fields.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- 任务标题和备注支持行内 Markdown。
+- MCP 客户端可以在页面的指定分区下创建任务。
+- 任务列表按页面分卡片显示，任务信息移到标题下方。
+- 任务详情页固定显示标题栏，字段控件也更紧凑。
+
 ## [0.6.1] - 2026-12-04
 
 ### Fixed
 
 - The sidebar brand shows the app icon again.
 - A stale MCP endpoint file no longer routes clients around the running app.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 恢复侧边栏顶部的应用图标。
+- 过期的 MCP 端点文件不再导致客户端绕过正在运行的应用。
 
 ## [0.6.0] - 2026-12-04
 
@@ -72,6 +115,14 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 - The task list no longer shifts down to show a loading line on every edit.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- MCP 客户端可以认领和释放任务，便于多个客户端协作。
+- 移除了编辑和删除已有备注条目的 MCP 工具。
+- 编辑任务时不再插入加载提示，列表不会因此跳动。
+
 ## [0.5.1] - 2026-12-04
 
 ### Added
@@ -83,6 +134,14 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 - MCP status changes reject stale reads, and note writes better preserve multiline content.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- 无需打开应用即可通过独立的 stdio 服务使用 MCP 工具；PyPI 提供各平台的安装包。
+- MCP 客户端可以读取、编辑和删除已有的备注条目。
+- MCP 不再根据过期数据修改任务状态，写入备注时也能更好地保留多行内容。
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
@@ -90,6 +149,14 @@ Notable changes to Logseq Todo are listed here, newest version first.
 - Open a dedicated Settings window and start, pause, or configure the MCP server without restarting.
 - MCP clients can create and complete tasks.
 - The sidebar shows the installed version.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 新增独立的设置窗口，无需重启即可启动、暂停或配置 MCP 服务。
+- MCP 客户端可以创建和完成任务。
+- 侧边栏显示当前安装的版本。
 
 ## [0.3.0] - 2026-12-03
 
@@ -104,6 +171,16 @@ Notable changes to Logseq Todo are listed here, newest version first.
 - Today focuses on the day's work and includes in-progress tasks.
 - Theme and density choices are remembered across restarts.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- 全宽任务详情页用大纲展示备注和子任务。
+- 在任务列表中展开或折叠子任务，不会改变 Logseq 保存的折叠状态。
+- 可以连接本地 MCP 客户端读取任务并追加进度备注。
+- 「今天」视图更聚焦于当天的工作，并显示进行中的任务。
+- 重启后会保留主题和显示密度设置。
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
@@ -113,6 +190,13 @@ Notable changes to Logseq Todo are listed here, newest version first.
 ### Changed
 
 - Task and calendar views share a notebook-style layout.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 在月视图和周视图中查看有日期的任务。日记页中没有单独设置日期的任务会使用该页日期。
+- 任务视图和日历采用统一的笔记本风格。
 
 ## [0.1.2] - 2026-12-02
 
@@ -126,11 +210,26 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 - The app has a new icon and refined task detail and filter controls.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- 除了 macOS 版本，现在也提供 Windows 安装包。
+- 支持自动检查更新，在符合条件的 macOS 安装中可以直接从应用内更新。
+- 启动时可重新打开上次使用的图谱，任务行也会显示嵌套条目。
+- 换用了新图标，并改进了任务详情和筛选控件。
+
 ## [0.1.1] - 2026-12-01
 
 ### Fixed
 
 - Restore text rendering in the macOS app.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 修复 macOS 应用无法显示文字的问题。
 
 ## [0.1.0] - 2026-12-02
 
@@ -142,9 +241,23 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 - Open unindexed graphs faster and refresh date-based views at midnight.
 
+<!-- lang:zh -->
+
+### 更新日志
+
+- 支持搜索任务、按标签筛选，以及从任务跳转到 Logseq 中的原始块。
+- 加快首次打开未建立索引的图谱，按日期划分的视图会在午夜自动刷新。
+
 ## [0.0.1] - 2026-12-01
 
 ### Added
 
 - First macOS release for file-based Logseq graphs: browse tasks by planning horizon or status, edit them in the app, and see changes made in Logseq.
 - The interface is available in English and Simplified Chinese.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 首个 macOS 版本，支持文件型 Logseq 图谱。可以按计划时间或状态浏览和编辑任务，Logseq 中的改动也会同步显示。
+- 界面支持英语和简体中文。

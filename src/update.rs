@@ -20,9 +20,10 @@ mod windows;
 pub(crate) use windows::{Installed, install};
 
 const REPO: &str = "https://github.com/xiaolutech/logseq-todo";
-const LATEST: &str = "https://api.github.com/repos/xiaolutech/logseq-todo/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/xiaolutech/logseq-todo/releases";
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
+const CHINESE_NOTES: &str = "<!-- lang:zh -->";
 
 #[derive(Debug)]
 pub(crate) struct Release {
@@ -135,24 +136,32 @@ fn verify_download(mut payload: impl std::io::Read, hash: &[u8; 32]) -> Result<(
 }
 
 pub(crate) fn check() -> Result<Option<Release>> {
+    let Some(body) = fetch_release(&format!("{RELEASES}/latest"))? else {
+        return Ok(None);
+    };
+    newer_release(&body, &Version::parse(VERSION)?)
+}
+
+fn fetch_release(url: &str) -> Result<Option<Vec<u8>>> {
     let response = agent(Duration::from_secs(15))
-        .get(LATEST)
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .header(
             "User-Agent",
             concat!("logseq-todo/", env!("CARGO_PKG_VERSION")),
         )
         .call();
-    let body = match response {
-        Ok(mut response) => response
-            .body_mut()
-            .with_config()
-            .limit(1024 * 1024)
-            .read_to_vec()?,
-        Err(ureq::Error::StatusCode(404)) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    newer_release(&body, &Version::parse(VERSION)?)
+    match response {
+        Ok(mut response) => Ok(Some(
+            response
+                .body_mut()
+                .with_config()
+                .limit(1024 * 1024)
+                .read_to_vec()?,
+        )),
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn newer_release(body: &[u8], current: &Version) -> Result<Option<Release>> {
@@ -177,14 +186,44 @@ fn newer_release(body: &[u8], current: &Version) -> Result<Option<Release>> {
         .then_some(Release {
             tag: tag_name,
             version,
-            notes: metadata
-                .body
-                .map(|body| body.trim().to_owned())
-                .filter(|body| !body.is_empty()),
+            notes: nonempty_notes(metadata.body),
             #[cfg(any(test, target_os = "macos", target_os = "windows"))]
             assets: metadata.assets,
         }),
     )
+}
+
+pub(crate) fn fetch_installed_notes() -> Result<Option<String>> {
+    let tag = format!("v{VERSION}");
+    let Some(body) = fetch_release(&format!("{RELEASES}/tags/{tag}"))? else {
+        return Ok(None);
+    };
+    published_notes(&body, &tag)
+}
+
+fn published_notes(body: &[u8], tag: &str) -> Result<Option<String>> {
+    let release: Metadata = serde_json::from_slice(body)?;
+    if release.draft || release.prerelease || release.tag_name != tag {
+        return Ok(None);
+    }
+    Ok(nonempty_notes(release.body))
+}
+
+fn nonempty_notes(body: Option<String>) -> Option<String> {
+    body.map(|body| body.trim().to_owned())
+        .filter(|body| !body.is_empty())
+}
+
+pub(crate) fn localized_notes<'a>(body: &'a str, language: &str) -> &'a str {
+    let Some((english, chinese)) = body.split_once(CHINESE_NOTES) else {
+        return body;
+    };
+    let chinese = chinese.trim();
+    if language == "zh-CN" && !chinese.is_empty() {
+        chinese
+    } else {
+        english.trim()
+    }
 }
 
 pub(crate) fn installed_notes(last_seen: Option<&str>) -> Option<String> {
@@ -255,6 +294,49 @@ mod tests {
             changelog_section("## [1.2.3]\n\n## [1.2.2]\n- Old", "1.2.3"),
             None
         );
+    }
+
+    #[test]
+    fn bilingual_notes_follow_the_app_language() {
+        let notes =
+            "### Features\n\n- Edit repeaters.\n\n<!-- lang:zh -->\n\n### 功能\n\n- 编辑重复规则。";
+        assert_eq!(
+            localized_notes(notes, "en"),
+            "### Features\n\n- Edit repeaters."
+        );
+        assert_eq!(
+            localized_notes(notes, "zh-CN"),
+            "### 功能\n\n- 编辑重复规则。"
+        );
+        let english = "Single-language notes";
+        assert_eq!(localized_notes(english, "en"), english);
+        assert_eq!(localized_notes(english, "zh-CN"), english);
+        assert_eq!(
+            localized_notes("English\n<!-- lang:zh -->\n ", "zh-CN"),
+            "English"
+        );
+        let embedded = changelog_section(CHANGELOG, "0.8.0").unwrap();
+        assert!(!localized_notes(&embedded, "en").contains(CHINESE_NOTES));
+        assert_ne!(
+            localized_notes(&embedded, "en"),
+            localized_notes(&embedded, "zh-CN")
+        );
+    }
+
+    #[test]
+    fn installed_notes_only_read_the_matching_published_release() {
+        let tag = "v0.1.3";
+        for (metadata_tag, draft, prerelease, found) in [
+            (tag, false, false, true),
+            (tag, true, false, false),
+            (tag, false, true, false),
+            ("v0.1.4", false, false, false),
+        ] {
+            let mut data = metadata(metadata_tag, draft, prerelease);
+            data["body"] = json!("Release notes");
+            let notes = published_notes(data.to_string().as_bytes(), tag).unwrap();
+            assert_eq!(notes.as_deref(), found.then_some("Release notes"));
+        }
     }
 
     #[test]

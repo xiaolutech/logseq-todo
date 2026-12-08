@@ -11,7 +11,7 @@ use logseq_todo::tasks::Task;
 use super::super::{Group, TodoApp, updates::Status};
 use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
-use crate::update::VERSION;
+use crate::update::{VERSION, localized_notes};
 
 impl TodoApp {
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -114,7 +114,7 @@ impl TodoApp {
         Some(match notes {
             Some(notes) => div().child(banner).child(self.release_notes(
                 "pending-release-notes",
-                notes.into(),
+                localized_notes(notes, lang.code()).to_owned().into(),
                 p,
             )),
             None => banner,
@@ -122,7 +122,7 @@ impl TodoApp {
     }
 
     pub(super) fn whats_new_notice(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
-        let notes = self.updates.whats_new.clone()?;
+        let notes = self.updates.whats_new.as_deref()?;
         let lang = self.locale;
         let title = lang.variable("whats-new", "version", VERSION.to_owned());
         Some(
@@ -140,7 +140,11 @@ impl TodoApp {
                             })),
                     ),
                 )
-                .child(self.release_notes("installed-release-notes", notes, p)),
+                .child(self.release_notes(
+                    "installed-release-notes",
+                    localized_notes(notes, lang.code()).to_owned().into(),
+                    p,
+                )),
         )
     }
 
