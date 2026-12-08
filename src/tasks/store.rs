@@ -62,7 +62,7 @@ const GRAPH_PATH: &percent_encoding::AsciiSet = &URL_COMPONENT
     .remove(b'@');
 
 pub struct TaskStore {
-    graph: Graph,
+    pub(super) graph: Graph,
     root: PathBuf,
     pages: HashMap<String, PageCache>,
     /// Hash ids become durable ids once MCP grants a block its `id::`.

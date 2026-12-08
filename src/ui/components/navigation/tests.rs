@@ -54,6 +54,7 @@ fn sidebar_reports_navigation_graph_choice_and_shortcut_disclosure(cx: &mut gpui
             palette: Palette::new(false),
             selected: Some(View::Today),
             graph: None,
+            cards: None,
             views: vec![
                 NavEntry {
                     view: View::Today,
@@ -109,6 +110,7 @@ fn sidebar_brand_leaves_the_version_to_settings(cx: &mut gpui::TestAppContext) {
             palette: Palette::new(false),
             selected: Some(View::Today),
             graph: None,
+            cards: None,
             views: Vec::new(),
             statuses: Vec::new(),
             shortcuts: Vec::new(),

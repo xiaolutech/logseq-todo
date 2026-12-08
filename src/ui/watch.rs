@@ -45,14 +45,16 @@ impl FileChanges {
             let Ok(path) = path.strip_prefix(root) else {
                 continue;
             };
-            if path == Path::new("logseq/config.edn")
-                || (matches!(path.to_str(), Some("" | "pages" | "journals" | "logseq"))
-                    && matches!(
-                        event.kind,
-                        EventKind::Create(_)
-                            | EventKind::Remove(_)
-                            | EventKind::Modify(notify::event::ModifyKind::Name(_))
-                    ))
+            if matches!(
+                path.to_str(),
+                Some("logseq/config.edn" | "logseq/srs-of-matrix.edn")
+            ) || (matches!(path.to_str(), Some("" | "pages" | "journals" | "logseq"))
+                && matches!(
+                    event.kind,
+                    EventKind::Create(_)
+                        | EventKind::Remove(_)
+                        | EventKind::Modify(notify::event::ModifyKind::Name(_))
+                ))
             {
                 relevant = true;
                 self.full = true;

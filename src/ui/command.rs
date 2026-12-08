@@ -4,7 +4,7 @@ use std::{collections::VecDeque, path::PathBuf};
 
 use async_channel::Sender;
 use logseq_todo::mcp::Request;
-use logseq_todo::tasks::{Change, TaskId};
+use logseq_todo::tasks::{Card, Change, TaskId};
 
 use super::watch::FileChanges;
 
@@ -16,11 +16,19 @@ pub(super) enum Command {
     /// Open a new graph and replace the current store.
     Open(PathBuf),
     /// Write one change to one task, resolved by id when the command runs.
-    Edit { id: TaskId, change: Change },
+    Edit {
+        id: TaskId,
+        change: Change,
+    },
     /// Resolve a task's source link, assigning a durable id if necessary.
     Jump(TaskId),
     /// Reload the graph after external file changes.
     Refresh(FileChanges),
+    LoadCards,
+    ReviewCard {
+        card: Card,
+        score: u8,
+    },
     /// One MCP request, answered on `reply` when the command runs.
     Mcp {
         request: Request,
@@ -60,7 +68,15 @@ pub(super) fn enqueue(pending: &mut VecDeque<Command>, command: Command) -> bool
                 None => pending.push_back(Command::Refresh(changes)),
             }
         }
-        Command::Edit { .. } | Command::Jump(_) | Command::Mcp { .. } => pending.push_back(command),
+        Command::LoadCards => {
+            if !matches!(pending.back(), Some(Command::LoadCards)) {
+                pending.push_back(command);
+            }
+        }
+        Command::Edit { .. }
+        | Command::Jump(_)
+        | Command::Mcp { .. }
+        | Command::ReviewCard { .. } => pending.push_back(command),
     }
     true
 }

@@ -2,6 +2,7 @@
 
 mod activity;
 mod appearance;
+mod cards;
 mod command;
 mod components;
 mod day;
@@ -45,6 +46,7 @@ use motion::{StatusMotion, UndoStatus};
 /// A page of the window that is not one of the task views.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Surface {
+    Cards,
     Settings,
     ReleaseNotes,
 }
@@ -60,6 +62,7 @@ pub struct TodoApp {
     view: View,
     /// The page standing in for the task views, if any: pages replace the content, not the window.
     surface: Option<Surface>,
+    cards: cards::Cards,
     filters: Filters,
     today: NaiveDate,
     calendar_mode: CalendarMode,
@@ -218,6 +221,7 @@ impl TodoApp {
             tasks: Vec::new(),
             view: View::Today,
             surface: None,
+            cards: cards::Cards::default(),
             filters: Filters::new(locale, window, cx),
             today,
             calendar_mode: CalendarMode::Month,
@@ -273,6 +277,7 @@ impl TodoApp {
         // Show the graph and its page before the read finishes, so choosing a folder never looks
         // like a dead end; the worker fills the rows in when it is done.
         self.opening = Some(path.clone());
+        self.cards = cards::Cards::default();
         self.surface = None;
         self.view = View::Today;
         self.calendar_popup = None;
@@ -305,7 +310,10 @@ impl TodoApp {
     }
 
     pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.surface.is_some() {
+        if matches!(
+            self.surface,
+            Some(Surface::Settings | Surface::ReleaseNotes)
+        ) {
             self.close_surface(window, cx);
         } else {
             self.open_settings(window, cx);
@@ -343,6 +351,10 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.surface == Some(Surface::Cards) && self.card_key_down(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.key != "escape" {
             return;
         }
@@ -351,7 +363,7 @@ impl TodoApp {
                 self.show_surface(Surface::Settings, window, cx);
                 cx.stop_propagation();
             }
-            Some(Surface::Settings) => {
+            Some(Surface::Settings | Surface::Cards) => {
                 self.close_surface(window, cx);
                 cx.stop_propagation();
             }

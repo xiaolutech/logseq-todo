@@ -384,6 +384,7 @@ impl Render for TodoApp {
         let p = Palette::new(self.dark);
         let content = if let Some(surface) = self.surface {
             match surface {
+                Surface::Cards => self.cards_page(p, cx).into_any_element(),
                 Surface::Settings => self.settings_page(p, cx).into_any_element(),
                 Surface::ReleaseNotes => self.release_notes_page(p, cx).into_any_element(),
             }

@@ -301,6 +301,27 @@ impl TodoApp {
             .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| lang.text("settings-graph-none"));
+        let cards_enabled = config.cards_enabled;
+        let cards_toggle = Button::new("settings-cards-toggle")
+            .small()
+            .when(cards_enabled, |button| button.primary())
+            .when(!cards_enabled, |button| button.ghost())
+            .label(lang.text(if cards_enabled {
+                "settings-on"
+            } else {
+                "settings-off"
+            }))
+            .on_click(cx.listener(|app, _, _, cx| app.toggle_cards(cx)));
+        let cards = self.settings_section(
+            "cards",
+            vec![self.settings_row(
+                lang.text("cards"),
+                Some(lang.text("settings-cards-hint")),
+                cards_toggle,
+                p,
+            )],
+            p,
+        );
         let pick_graph = Button::new("settings-default-graph")
             .small()
             .ghost()
@@ -487,6 +508,7 @@ impl TodoApp {
                                 .when_some(error, |el, error| el.child(error))
                                 .child(appearance)
                                 .child(behaviour)
+                                .child(cards)
                                 .child(graph)
                                 .child(mcp_section)
                                 .child(about),

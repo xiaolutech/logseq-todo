@@ -2,6 +2,22 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.2] - 2026-12-08
+
+### Added
+
+- Enable Cards in Settings to review Logseq `#card` blocks in Todo. Cards are off by default.
+- Browse due, new, or all cards. Press S to show the answer, then F, T, or R to rate your recall. Forgotten cards are scheduled for tomorrow, not repeated in the same session.
+- Reviews save back to your Logseq graph, so you can continue reviewing in Logseq.
+
+<!-- lang:zh -->
+
+### 更新日志
+
+- 在设置中开启「卡片」，即可在 Todo 中复习 Logseq 的 `#card` 区块。此功能默认关闭。
+- 可查看到期、新建或全部卡片。按 S 显示答案，再按 F、T 或 R 评分。「忘记了」的卡片会安排到明天，本轮不会再次出现。
+- 复习记录会写回 Logseq 图谱，可以回到 Logseq 继续复习。
+
 ## [0.9.1] - 2026-12-08
 
 ### Changed

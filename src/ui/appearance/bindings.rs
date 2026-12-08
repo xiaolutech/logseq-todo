@@ -161,6 +161,10 @@ impl TodoApp {
                     count: None,
                 }])
                 .collect(),
+            cards: self
+                .config
+                .cards_enabled
+                .then(|| self.cards_sidebar_item(p, cx).into_any_element()),
             statuses: self
                 .status_views()
                 .into_iter()

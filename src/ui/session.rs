@@ -8,7 +8,7 @@ use gpui::Context;
 use logseq_graph::engine::WriteError;
 use logseq_todo::mcp::{self, Request};
 use logseq_todo::tasks::{
-    Change, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View,
+    Card, Change, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View,
 };
 
 use super::{TodoApp, activity::Activity, command, command::Command, watch};
@@ -80,6 +80,21 @@ impl TodoApp {
                     self.in_flight = true;
                     self.spawn_refresh(store, changes, cx);
                 }
+                Command::LoadCards if self.config.cards_enabled => {
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    self.in_flight = true;
+                    self.spawn_cards(store, None, cx);
+                }
+                Command::ReviewCard { card, score } if self.config.cards_enabled => {
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    self.in_flight = true;
+                    self.spawn_cards(store, Some((card, score)), cx);
+                }
+                Command::LoadCards | Command::ReviewCard { .. } => {}
                 Command::Mcp { request, reply } => match &request.kind {
                     mcp::RequestKind::Call { .. } => {
                         let Some(store) = self.store.take() else {
@@ -253,6 +268,9 @@ impl TodoApp {
                         }
                         app.root = Some(store.root().to_owned());
                         app.store = Some(store);
+                        if app.config.cards_enabled {
+                            command::enqueue(&mut app.pending, Command::LoadCards);
+                        }
                         app.tasks = tasks;
                         app.view = View::Today;
                         app.motion = None;
@@ -439,8 +457,40 @@ impl TodoApp {
                     Ok(None) => {}
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
+                if app.config.cards_enabled {
+                    command::enqueue(&mut app.pending, Command::LoadCards);
+                }
                 app.pump(cx);
                 app.refresh_day(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn spawn_cards(
+        &mut self,
+        mut store: TaskStore,
+        review: Option<(Card, u8)>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.card_time();
+        let generation = self.graph_generation;
+        let operation = cx.background_executor().spawn(async move {
+            let result = review.map(|(card, score)| store.review_card(&card, score, &now));
+            let deck = store.cards(&now);
+            (store, result, deck)
+        });
+        cx.spawn(async move |this, cx| {
+            let (store, review, deck) = operation.await;
+            this.update(cx, |app, cx| {
+                app.in_flight = false;
+                app.store = Some(store);
+                if app.graph_generation == generation && app.config.cards_enabled {
+                    app.cards_loaded(review, deck);
+                }
+                app.pump(cx);
                 cx.notify();
             })
             .ok();

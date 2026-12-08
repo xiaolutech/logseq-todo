@@ -30,6 +30,7 @@ pub(in crate::ui) struct Sidebar {
     pub selected: Option<View>,
     pub graph: Option<PathBuf>,
     pub views: Vec<NavEntry>,
+    pub cards: Option<AnyElement>,
     pub statuses: Vec<NavEntry>,
     pub shortcuts: Vec<Shortcut>,
     pub show_shortcuts: bool,
@@ -78,8 +79,9 @@ impl Sidebar {
         }
     }
 
-    fn views(&self) -> impl IntoElement {
+    fn views(&mut self) -> impl IntoElement {
         let p = self.palette;
+        let cards = self.cards.take();
         div()
             .id("sidebar-views")
             .flex_1()
@@ -87,6 +89,7 @@ impl Sidebar {
             .overflow_y_scroll()
             .mt_2()
             .children(self.views.iter().map(|&entry| self.nav(entry)))
+            .when_some(cards, |el, cards| el.child(cards))
             .when(!self.statuses.is_empty(), |el| {
                 el.child(
                     div()

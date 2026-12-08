@@ -125,6 +125,7 @@ pub struct Config {
     /// The language code last chosen; `None` follows the system.
     pub language: Option<String>,
     pub automatic_updates: bool,
+    pub cards_enabled: bool,
     pub last_seen_release_notes: Option<String>,
     /// The graph to open at startup, ahead of the one opened last.
     pub default_graph: Option<PathBuf>,
@@ -138,6 +139,7 @@ impl Default for Config {
             density: Density::default(),
             language: None,
             automatic_updates: true,
+            cards_enabled: false,
             last_seen_release_notes: None,
             default_graph: None,
             mcp: Mcp::default(),
@@ -301,6 +303,7 @@ mod tests {
             density: Density::Compact,
             language: Some("zh-CN".to_owned()),
             automatic_updates: false,
+            cards_enabled: true,
             last_seen_release_notes: Some("0.8.0".to_owned()),
             default_graph: Some(PathBuf::from("/graphs/work")),
             mcp: Mcp {
@@ -316,6 +319,11 @@ mod tests {
             !file.with_extension("json.tmp").exists(),
             "the staging file must not survive"
         );
+    }
+
+    #[test]
+    fn cards_are_off_in_existing_settings() {
+        assert!(!serde_json::from_str::<Config>("{}").unwrap().cards_enabled);
     }
 
     #[cfg(unix)]
