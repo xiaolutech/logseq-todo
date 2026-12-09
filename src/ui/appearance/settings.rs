@@ -6,11 +6,10 @@
 //! back through the app, so what the page shows cannot drift from what is saved.
 
 use gpui::{
-    App, Context, Div, FontWeight, PathPromptOptions, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
-    Sizable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::Input,
 };
@@ -19,7 +18,9 @@ use logseq_todo::mcp;
 
 use super::super::TodoApp;
 use crate::locale::Locale;
+use crate::ui::appearance::home_path;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
+use crate::ui::updates::Status;
 use crate::ui::widgets::glyph;
 use crate::update::VERSION;
 
@@ -70,6 +71,18 @@ impl TodoApp {
 
     /// One section: a tinted band and the rows it holds, framed like a page group in the list.
     fn settings_section(&self, title: &str, rows: Vec<Div>, p: Palette) -> Div {
+        self.settings_section_with(title, None, rows, p)
+    }
+
+    /// The same section, with a state that belongs to the section rather than to a row: what the
+    /// graph section is looking at sits in its band, so the rows below hold settings only.
+    fn settings_section_with(
+        &self,
+        title: &str,
+        status: Option<AnyElement>,
+        rows: Vec<Div>,
+        p: Palette,
+    ) -> Div {
         div()
             .flex_none()
             .border_1()
@@ -81,6 +94,7 @@ impl TodoApp {
                     .min_h(px(30.))
                     .flex()
                     .items_center()
+                    .gap_2()
                     .px(px(12.))
                     .bg(mix(p.canvas, p.rail, 0.2))
                     .border_b_1()
@@ -88,7 +102,21 @@ impl TodoApp {
                     .text_size(Tokens::TEXT_BODY_MEDIUM)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(p.ink))
-                    .child(self.locale.text(title)),
+                    .child(self.locale.text(title))
+                    .when_some(status, |el, status| {
+                        el.child(
+                            div()
+                                .ml_auto()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(Tokens::TEXT_SMALL)
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(rgb(p.muted))
+                                .child(status),
+                        )
+                    }),
             )
             .children(rows)
     }
@@ -96,7 +124,7 @@ impl TodoApp {
     /// One row: what it changes on the left, the control on the right.
     fn settings_row(
         &self,
-        label: String,
+        label: impl IntoElement,
         hint: Option<String>,
         control: impl IntoElement,
         p: Palette,
@@ -210,6 +238,212 @@ impl TodoApp {
         }
     }
 
+    /// A check's answer said in the row that asked: an optional glyph and the words carry the
+    /// state, the selector carries it to the tests.
+    fn update_status(
+        &self,
+        selector: &'static str,
+        icon: Option<(&'static str, u32)>,
+        text: String,
+        color: u32,
+    ) -> Div {
+        div()
+            .debug_selector(move || selector.into())
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .flex_shrink_0()
+            .text_size(Tokens::TEXT_BODY_MEDIUM)
+            .text_color(rgb(color))
+            .when_some(icon, |el, (path, color)| el.child(glyph(path, 13., color)))
+            .child(text)
+    }
+
+    fn update_check_button(
+        &self,
+        id: &'static str,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .small()
+            .ghost()
+            .label(label)
+            .on_click(cx.listener(|app, _, _window, cx| app.check_for_updates(true, cx)))
+    }
+
+    /// The update row's control: the switch, then the answer to the last check and the one action
+    /// that answer allows. Idle, and an automatic check in flight, keep the plain Check for updates button.
+    ///
+    /// The answer lives here rather than in a banner under the row so a check never changes the
+    /// page's height; the long-form install notice stays on the release notes page.
+    fn update_control(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        let automatic = self.config.automatic_updates;
+        let mut control = div()
+            .debug_selector(|| "settings-update-actions".into())
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("settings-automatic-updates")
+                    .small()
+                    .when(automatic, |button| button.primary())
+                    .when(!automatic, |button| button.ghost())
+                    .label(lang.text(if automatic {
+                        "settings-on"
+                    } else {
+                        "settings-off"
+                    }))
+                    .on_click(cx.listener(|app, _, _window, cx| {
+                        app.toggle_automatic_updates(cx);
+                    })),
+            );
+        match &self.updates.status {
+            Status::Idle | Status::Checking(false) => {
+                control = control.child(self.update_check_button(
+                    "settings-check-updates",
+                    lang.text("check-for-updates"),
+                    cx,
+                ));
+            }
+            Status::Checking(true) => {
+                control = control.child(self.update_status(
+                    "settings-update-status-checking",
+                    None,
+                    lang.text("update-checking-short"),
+                    p.muted,
+                ));
+            }
+            Status::Current => {
+                control = control
+                    .child(self.update_status(
+                        "settings-update-status-current",
+                        Some(("icons/check.svg", p.green)),
+                        lang.text("update-current-short"),
+                        p.muted,
+                    ))
+                    .child(self.update_check_button(
+                        "settings-check-updates",
+                        lang.text("update-check-again"),
+                        cx,
+                    ));
+            }
+            Status::CheckFailed => {
+                control = control
+                    .child(self.update_status(
+                        "settings-update-status-failed",
+                        Some(("icons/circle-alert.svg", p.red)),
+                        lang.text("update-check-failed-short"),
+                        p.red,
+                    ))
+                    .child(self.update_check_button(
+                        "settings-check-updates",
+                        lang.text("update-retry"),
+                        cx,
+                    ));
+            }
+            Status::Available(release, can_install) => {
+                let version = lang.variable(
+                    "update-available-short",
+                    "version",
+                    release.version.to_string(),
+                );
+                let mut actions = control
+                    .child(self.update_status(
+                        "settings-update-status-available",
+                        None,
+                        format!("↑ {version}"),
+                        p.blue,
+                    ))
+                    .child(
+                        Button::new("settings-update-whats-new")
+                            .debug_selector(|| "settings-update-whats-new".into())
+                            .small()
+                            .ghost()
+                            .label(lang.text("update-whats-new"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.open_release_notes(window, cx);
+                            })),
+                    );
+                actions = actions.child(if *can_install {
+                    Button::new("settings-update-install")
+                        .debug_selector(|| "settings-update-install".into())
+                        .small()
+                        .primary()
+                        .label(lang.text("update-install"))
+                        .on_click(cx.listener(|app, _, _window, cx| app.get_update(cx)))
+                } else {
+                    Button::new("settings-update-release")
+                        .debug_selector(|| "settings-update-release".into())
+                        .small()
+                        .ghost()
+                        .label(lang.text("update-release"))
+                        .on_click(cx.listener(|app, _, _window, cx| app.get_update(cx)))
+                });
+                control = actions;
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Status::Installing => {
+                control = control.child(self.update_status(
+                    "settings-update-status-installing",
+                    None,
+                    lang.text("update-installing-short"),
+                    p.muted,
+                ));
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Status::InstallFailed(_, _) => {
+                control = control
+                    .child(self.update_status(
+                        "settings-update-status-install-failed",
+                        Some(("icons/circle-alert.svg", p.red)),
+                        lang.text("update-install-failed-short"),
+                        p.red,
+                    ))
+                    .child(
+                        Button::new("settings-update-release")
+                            .debug_selector(|| "settings-update-release".into())
+                            .small()
+                            .ghost()
+                            .label(lang.text("update-release"))
+                            .on_click(cx.listener(|app, _, _window, cx| app.get_update(cx))),
+                    );
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Status::Restart(_, failed) => {
+                let can_restart = self.can_restart_update();
+                control = control
+                    .child(self.update_status(
+                        if *failed {
+                            "settings-update-status-restart-failed"
+                        } else {
+                            "settings-update-status-installed"
+                        },
+                        None,
+                        lang.text(if *failed {
+                            "update-restart-failed-short"
+                        } else {
+                            "update-installed-short"
+                        }),
+                        if *failed { p.red } else { p.muted },
+                    ))
+                    .child(
+                        Button::new("settings-restart-update")
+                            .debug_selector(|| "settings-restart-update".into())
+                            .small()
+                            .ghost()
+                            .disabled(!can_restart)
+                            .label(lang.text("update-restart"))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.restart_after_update(cx);
+                            })),
+                    );
+            }
+        }
+        control
+    }
+
     pub(super) fn settings_page(
         &self,
         p: Palette,
@@ -277,30 +511,8 @@ impl TodoApp {
             })
             .collect();
 
-        let automatic = config.automatic_updates;
-        let updates_toggle = Button::new("settings-automatic-updates")
-            .small()
-            .when(automatic, |button| button.primary())
-            .when(!automatic, |button| button.ghost())
-            .label(lang.text(if automatic {
-                "settings-on"
-            } else {
-                "settings-off"
-            }))
-            .on_click(cx.listener(|app, _, _window, cx| {
-                app.toggle_automatic_updates(cx);
-            }));
-        let check = Button::new("settings-check-updates")
-            .small()
-            .ghost()
-            .label(lang.text("check-for-updates"))
-            .on_click(cx.listener(|app, _, _window, cx| app.check_for_updates(true, cx)));
+        let updates_control = self.update_control(p, cx);
 
-        let graph_path = config
-            .default_graph
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| lang.text("settings-graph-none"));
         let cards_enabled = config.cards_enabled;
         let cards_toggle = Button::new("settings-cards-toggle")
             .small()
@@ -322,22 +534,57 @@ impl TodoApp {
             )],
             p,
         );
-        let pick_graph = Button::new("settings-default-graph")
-            .small()
-            .ghost()
-            .label(lang.text("settings-graph-choose"))
-            .on_click(cx.listener(|app, _, _window, cx| app.choose_default_graph(cx)));
-        let clear_graph = Button::new("settings-default-graph-clear")
-            .small()
-            .ghost()
-            .label(lang.text("settings-graph-clear"))
-            .on_click(cx.listener(|app, _, _window, cx| app.clear_default_graph(cx)));
+        // What the window is looking at is section state, not a setting: it sits in the band, and
+        // the row below holds the one graph choice the page makes.
+        let open_graph = self.root.as_deref().or(self.opening.as_deref());
         let rescan = Button::new("settings-rescan-graph")
             .debug_selector(|| "settings-rescan-graph".into())
             .small()
             .ghost()
+            .text_color(rgb(p.blue))
+            .disabled(open_graph.is_none())
             .label(lang.text("settings-graph-rescan"))
             .on_click(cx.listener(|app, _, _window, cx| app.update_graph(None, cx)));
+        let mut graph_band = div().flex().items_center().gap_2().min_w_0();
+        if let Some(path) = open_graph {
+            graph_band = graph_band.child(
+                div()
+                    .debug_selector(|| "settings-graph-current".into())
+                    .min_w_0()
+                    .truncate()
+                    .child(lang.variable("settings-graph-current", "path", home_path(path))),
+            );
+        }
+        let graph_band = graph_band.child(rescan).into_any_element();
+        let pinned = config.default_graph.is_some();
+        let startup = config.default_graph.as_deref().or(open_graph);
+        let startup_path = startup.map_or_else(|| lang.text("settings-graph-none"), home_path);
+        let startup_note = if pinned {
+            div()
+                .debug_selector(|| "settings-graph-pinned".into())
+                .child(parenthetical(lang, "settings-graph-pinned"))
+        } else {
+            div()
+                .debug_selector(|| "settings-graph-follow".into())
+                .child(parenthetical(lang, "settings-graph-follow"))
+        };
+        let pin = Button::new("settings-graph-pin")
+            .debug_selector(|| "settings-graph-pin".into())
+            .small()
+            .ghost()
+            .disabled(!pinned && self.root.is_none())
+            .label(lang.text(if pinned {
+                "settings-graph-unpin"
+            } else {
+                "settings-graph-pin"
+            }))
+            .on_click(cx.listener(|app, _, _window, cx| {
+                if app.config.default_graph.is_some() {
+                    app.clear_default_graph(cx);
+                } else {
+                    app.pin_default_graph(cx);
+                }
+            }));
 
         let mcp_enabled = config.mcp.enabled;
         let endpoint = mcp::endpoint_path()
@@ -374,46 +621,51 @@ impl TodoApp {
             .small()
             .ghost()
             .text_color(rgb(p.blue))
-            .label(lang.text("release-notes"))
+            .label(lang.text("release-notes-history"))
             .on_click(cx.listener(|app, _, window, cx| app.open_release_notes(window, cx)));
-        let behaviour = self.settings_section(
-            "settings-updates",
-            vec![
-                self.settings_row(
-                    lang.text("automatic-update-checks"),
-                    Some(lang.text("settings-updates-hint")),
-                    div()
-                        .debug_selector(|| "settings-update-actions".into())
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(updates_toggle)
-                        .child(check),
-                    p,
-                ),
-                self.settings_row(
-                    format!("Logseq Todo {VERSION}"),
-                    Some(lang.text("release-notes-hint")),
-                    release_notes,
-                    p,
-                ),
-            ],
-            p,
-        );
-        let graph = self.settings_section(
+        // The check is answered in the row that asked, so the section keeps the height it had
+        // before the check; the version row below stays the way into the whole history.
+        let update_rows = vec![
+            self.settings_row(
+                lang.text("automatic-update-checks"),
+                Some(lang.text("settings-updates-hint")),
+                updates_control,
+                p,
+            ),
+            self.settings_row(format!("Logseq Todo {VERSION}"), None, release_notes, p),
+        ];
+        let behaviour = self.settings_section("settings-updates", update_rows, p);
+        let graph = self.settings_section_with(
             "settings-graph",
+            Some(graph_band),
             vec![
                 self.settings_row(
-                    graph_path,
-                    Some(lang.text("settings-graph-hint")),
+                    lang.text("settings-graph-startup"),
+                    None,
                     div()
-                        .debug_selector(|| "settings-graph-actions".into())
+                        .debug_selector(|| "settings-graph-startup".into())
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(pick_graph)
-                        .child(clear_graph)
-                        .child(rescan),
+                        .min_w_0()
+                        .child(
+                            div()
+                                .debug_selector(|| "settings-graph-startup-value".into())
+                                .text_size(Tokens::TEXT_BODY_MEDIUM)
+                                .text_color(rgb(p.ink))
+                                .max_w(px(280.))
+                                .min_w_0()
+                                .truncate()
+                                .child(startup_path),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(Tokens::TEXT_SMALL)
+                                .text_color(rgb(p.muted))
+                                .child(startup_note),
+                        )
+                        .child(pin),
                     p,
                 ),
             ],
@@ -536,30 +788,16 @@ impl TodoApp {
         self.restart_mcp(cx);
     }
 
-    /// The graph opened at startup, ahead of the one opened last.
-    pub(super) fn choose_default_graph(&mut self, cx: &mut Context<Self>) {
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(self.locale.text("settings-graph-choose").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picker.await
-                && let Some(path) = paths.first()
-            {
-                this.update(cx, |app, cx| {
-                    let picked = path.clone();
-                    app.save_config(
-                        |config| config.default_graph = Some(picked.clone()),
-                        "error-save-settings",
-                    );
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
+    /// Pin the graph this window has open as the one startup opens first.
+    pub(super) fn pin_default_graph(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        self.save_config(
+            |config| config.default_graph = Some(root.clone()),
+            "error-save-settings",
+        );
+        cx.notify();
     }
 
     pub(super) fn clear_default_graph(&mut self, cx: &mut Context<Self>) {
@@ -572,6 +810,17 @@ impl TodoApp {
         let enabled = !self.config.mcp.enabled;
         self.save_config(|config| config.mcp.enabled = enabled, "error-save-settings");
         self.restart_mcp(cx);
+    }
+}
+
+/// A phrase as a parenthetical in the locale's own punctuation: Chinese sets full-width marks,
+/// English its own.
+fn parenthetical(lang: Locale, key: &str) -> String {
+    let text = lang.text(key);
+    if lang.code().starts_with("zh") {
+        format!("（{text}）")
+    } else {
+        format!("({text})")
     }
 }
 

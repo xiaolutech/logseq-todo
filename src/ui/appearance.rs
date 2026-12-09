@@ -14,6 +14,16 @@ fn page_label(task: &logseq_todo::tasks::Task, locale: crate::locale::Locale) ->
         .map_or_else(|| task.page().to_owned(), |date| locale.journal(date))
 }
 
+/// A graph path as the app writes it down: `~` stands for the home directory.
+pub(in crate::ui) fn home_path(root: &std::path::Path) -> String {
+    directories::BaseDirs::new()
+        .and_then(|base| root.strip_prefix(base.home_dir()).ok())
+        .map_or_else(
+            || root.display().to_string(),
+            |path| std::path::Path::new("~").join(path).display().to_string(),
+        )
+}
+
 pub(super) fn apply_theme(dark: bool, window: &mut gpui::Window, cx: &mut gpui::App) {
     use crate::ui::theme::{Palette, Tokens, mixed_color};
     use gpui::rgb;
