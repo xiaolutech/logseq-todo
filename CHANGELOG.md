@@ -2,6 +2,18 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [Unreleased]
+
+### Fixed
+
+- Cards show their front, answer and source blocks the way the task list does: inline Markdown, tags, links and block quotes are rendered rather than shown as syntax.
+
+<!-- lang:zh -->
+
+### 修复
+
+- 卡片的正反面和来源区块现在与任务列表一样渲染：行内 Markdown、标签、链接和引用会正常显示，而不是显示原始语法。
+
 ## [0.9.3] - 2026-12-08
 
 ### Fixed

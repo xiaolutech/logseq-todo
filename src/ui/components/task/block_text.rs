@@ -12,12 +12,36 @@ use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 
 #[derive(IntoElement)]
-pub(super) struct BlockText {
+pub(in crate::ui) struct BlockText {
     pub id: ElementId,
     pub text: String,
     pub clamp_prose: bool,
     pub locale: Locale,
     pub palette: Palette,
+}
+
+impl BlockText {
+    /// A whole block, the way a list row draws it: prose with its inline Markdown applied.
+    pub(in crate::ui) fn new(
+        id: impl Into<ElementId>,
+        text: impl Into<String>,
+        locale: Locale,
+        palette: Palette,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+            clamp_prose: false,
+            locale,
+            palette,
+        }
+    }
+
+    /// Keep the prose to two lines, for a block shown as a summary rather than read.
+    pub(in crate::ui) fn clamped(mut self) -> Self {
+        self.clamp_prose = true;
+        self
+    }
 }
 
 impl RenderOnce for BlockText {
@@ -30,7 +54,7 @@ impl RenderOnce for BlockText {
             palette,
         } = self;
         div()
-            .id(id)
+            .id(id.clone())
             .flex()
             .flex_col()
             .gap(Tokens::SPACE_4)
@@ -49,7 +73,7 @@ impl RenderOnce for BlockText {
                             div()
                                 .when(clamp_prose, |el| el.line_clamp(2))
                                 .child(rich_text(
-                                    ElementId::named_usize("text", source.start),
+                                    ElementId::Name(format!("{id}-text-{}", source.start).into()),
                                     text.trim_end_matches(['\r', '\n']).to_owned(),
                                     palette,
                                 ))

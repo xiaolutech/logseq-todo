@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use chrono::NaiveDate;
-use gpui::{Context, FontWeight, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui::{Context, ElementId, FontWeight, KeyDownEvent, Window, div, prelude::*, px, rgb};
 use gpui_component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -9,7 +9,9 @@ use gpui_component::{
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use logseq_todo::tasks::{Card, CardDeck};
 
+use super::components::task::BlockText;
 use super::{Surface, TodoApp, command::Command};
+use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens, mixed_color};
 use crate::ui::widgets::glyph;
 
@@ -325,7 +327,7 @@ impl TodoApp {
                         .border_1()
                         .border_color(rgb(p.line))
                         .rounded(Tokens::RADIUS_XL)
-                        .children(rows.map(|card| {
+                        .children(rows.enumerate().map(|(index, card)| {
                             div()
                                 .flex()
                                 .flex_col()
@@ -334,15 +336,21 @@ impl TodoApp {
                                 .border_b_1()
                                 .border_color(rgb(p.line))
                                 .child(
-                                    div()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(card.front.clone()),
+                                    div().font_weight(FontWeight::MEDIUM).child(
+                                        BlockText::new(
+                                            ElementId::Name(format!("cards-row-{index}").into()),
+                                            &card.front,
+                                            lang,
+                                            p,
+                                        )
+                                        .clamped(),
+                                    ),
                                 )
                                 .child(
                                     div()
                                         .text_size(Tokens::TEXT_SMALL)
                                         .text_color(rgb(p.muted))
-                                        .child(source(card)),
+                                        .child(source(card, lang, p, p.muted)),
                                 )
                         })),
                 );
@@ -424,13 +432,14 @@ impl TodoApp {
                 div()
                     .text_size(Tokens::TEXT_SMALL)
                     .text_color(rgb(p.muted))
-                    .child(source(card)),
+                    .child(source(card, lang, p, p.muted)),
             )
             .child(
                 div()
                     .text_lg()
+                    .line_height(px(28.))
                     .font_weight(FontWeight::BOLD)
-                    .child(card.front.clone()),
+                    .child(BlockText::new("cards-front", &card.front, lang, p)),
             );
         if !review.revealed {
             return page.child(panel).child(
@@ -448,9 +457,21 @@ impl TodoApp {
                 .when(card.answer.is_empty(), |el| {
                     el.child(lang.text("cards-no-answer"))
                 })
-                .children(card.answer.iter().map(|(depth, text)| {
-                    div().pl(px(*depth as f32 * 16.)).py_1().child(text.clone())
-                }));
+                .children(
+                    card.answer
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (depth, text))| {
+                            div().pl(px(*depth as f32 * 16.)).py_1().min_w_0().child(
+                                BlockText::new(
+                                    ElementId::Name(format!("cards-answer-{index}").into()),
+                                    text,
+                                    lang,
+                                    p,
+                                ),
+                            )
+                        }),
+                );
         let mut ratings = div().flex().flex_wrap().gap_2();
         for (score, key, label) in RATINGS {
             let next = self.cards.deck.preview(card, score, now).and_then(|next| {
@@ -497,10 +518,30 @@ impl TodoApp {
     }
 }
 
-fn source(card: &Card) -> String {
-    std::iter::once(card.page.as_str())
+/// Where the card lives, `<page> › <parent> › …`, each block rendered the way its row is.
+///
+/// The trail reads the way its ancestors do in the list: their text, their inline Markdown, and
+/// the colour the caller gives every line, including the markers and links inside them.
+fn source(card: &Card, lang: Locale, p: Palette, ink: u32) -> impl IntoElement {
+    let mut trail = div().flex().flex_wrap().items_center().gap(px(4.));
+    for (index, block) in std::iter::once(card.page.as_str())
         .chain(card.breadcrumb.iter().map(String::as_str))
-        .map(|part| part.lines().next().unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join(" › ")
+        .enumerate()
+    {
+        if index > 0 {
+            trail = trail.child(div().text_color(rgb(ink)).child("›"));
+        }
+        trail = trail.child(
+            div().text_color(rgb(ink)).child(
+                BlockText::new(
+                    ElementId::Name(format!("cards-source-{index}").into()),
+                    block,
+                    lang,
+                    p,
+                )
+                .clamped(),
+            ),
+        );
+    }
+    trail
 }
