@@ -7,7 +7,9 @@ use gpui::{
 use gpui_component::Icon;
 use logseq_graph::document::{ContentSection, DirectiveBlock, DirectiveKind, content_sections};
 
-use super::title::rich_text;
+use super::fence::{self, Segment};
+use super::highlight::{Inline, render_inline};
+use super::title::rich_inline;
 use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 
@@ -46,6 +48,92 @@ impl BlockText {
     }
 }
 
+/// One piece of a block's text, in the order the reader sees it.
+///
+/// [`BlockText`] paints these, and the tests read them, so what a block shows is decided here
+/// rather than in the layout below.
+pub(in crate::ui) enum Piece<'a> {
+    /// Text outside a fence, with its inline Markdown already applied.
+    Prose {
+        /// Where the piece starts in the block, for the element id.
+        at: usize,
+        inline: Inline,
+    },
+    /// A fenced code block's body, verbatim, its delimiters removed.
+    Code {
+        /// Where the fence starts in the block, for the element id.
+        at: usize,
+        body: &'a str,
+    },
+    /// A directive, which paints a subtree of its own.
+    Directive {
+        source: Range<usize>,
+        directive: DirectiveBlock<'a>,
+    },
+}
+
+#[cfg(test)]
+impl Piece<'_> {
+    /// Whether the piece is a fenced code block.
+    pub(in crate::ui) fn is_code(&self) -> bool {
+        matches!(self, Self::Code { .. })
+    }
+
+    /// The characters this piece shows. A directive paints its own subtree, so it has no text of
+    /// its own here.
+    pub(in crate::ui) fn text(&self) -> &str {
+        match self {
+            Self::Prose { inline, .. } => &inline.text,
+            Self::Code { body, .. } => body,
+            Self::Directive { .. } => "",
+        }
+    }
+}
+
+/// Everything a block shows, in order: prose with its inline Markdown, fenced code verbatim, and
+/// directives as themselves.
+///
+/// Fences are cut before the inline parser sees them: `render_inline` reads a single backtick as
+/// an inline code span, so a template literal inside a fence would otherwise lose its backticks.
+pub(in crate::ui) fn pieces(text: &str, palette: Palette) -> Vec<Piece<'_>> {
+    let mut pieces = Vec::new();
+    for (source, section) in content_sections(text).scan(0, |offset, section| {
+        let start = *offset;
+        *offset += match section {
+            ContentSection::Text(text) => text.len(),
+            ContentSection::Directive(directive) => directive.source.len(),
+        };
+        Some((start..*offset, section))
+    }) {
+        match section {
+            ContentSection::Text(section) => {
+                for segment in fence::segments(section) {
+                    let at = source.start + segment.range().start;
+                    let part = segment.text();
+                    if part.trim().is_empty() {
+                        continue;
+                    }
+                    // The line break that ends the piece is the line's terminator, not a blank
+                    // line the reader wrote: prose lost it when the whole section was trimmed,
+                    // and a fence's body carries the closing line's break.
+                    let part = part.trim_end_matches(['\r', '\n']);
+                    match segment {
+                        Segment::Prose { .. } => pieces.push(Piece::Prose {
+                            at,
+                            inline: render_inline(part, palette),
+                        }),
+                        Segment::Code { .. } => pieces.push(Piece::Code { at, body: part }),
+                    }
+                }
+            }
+            ContentSection::Directive(directive) => {
+                pieces.push(Piece::Directive { source, directive })
+            }
+        }
+    }
+    pieces
+}
+
 impl RenderOnce for BlockText {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
@@ -60,34 +148,52 @@ impl RenderOnce for BlockText {
             .flex()
             .flex_col()
             .gap(Tokens::SPACE_4)
-            .children(
-                content_sections(&text)
-                    .scan(0, |offset, section| {
-                        let start = *offset;
-                        *offset += match section {
-                            ContentSection::Text(text) => text.len(),
-                            ContentSection::Directive(directive) => directive.source.len(),
-                        };
-                        Some((start..*offset, section))
-                    })
-                    .filter_map(|(source, section)| match section {
-                        ContentSection::Text(text) if !text.trim().is_empty() => Some(
-                            div()
-                                .when(clamp_prose, |el| el.line_clamp(2))
-                                .child(rich_text(
-                                    ElementId::named_usize(format!("{name}-text"), source.start),
-                                    text.trim_end_matches(['\r', '\n']).to_owned(),
-                                    palette,
-                                ))
-                                .into_any_element(),
-                        ),
-                        ContentSection::Text(_) => None,
-                        ContentSection::Directive(directive) => {
-                            render_directive(directive, source, &name, locale, palette)
-                        }
-                    }),
-            )
+            .children(pieces(&text, palette).into_iter().filter_map(|piece| {
+                match piece {
+                    Piece::Prose { at, inline } => Some(
+                        div()
+                            .when(clamp_prose, |el| el.line_clamp(2))
+                            .child(rich_inline(
+                                ElementId::named_usize(format!("{name}-text"), at),
+                                inline,
+                            ))
+                            .into_any_element(),
+                    ),
+                    Piece::Code { at, body } => Some(code_block(
+                        ElementId::named_usize(format!("{name}-code"), at),
+                        body,
+                        clamp_prose,
+                        palette,
+                    )),
+                    // A directive's body is rendered by a nested `BlockText`, so a fence
+                    // inside it reaches this same split.
+                    Piece::Directive { source, directive } => {
+                        render_directive(directive, source, &name, locale, palette)
+                    }
+                }
+            }))
     }
+}
+
+/// A fenced code block's body, painted as code.
+///
+/// The body is the text's own characters — backticks, `*`, and indentation are what the reader
+/// wrote — on the surface inline code already uses, so a fence reads as code and not as prose
+/// that lost its syntax.
+fn code_block(id: ElementId, body: &str, clamp: bool, p: Palette) -> AnyElement {
+    div()
+        .id(id)
+        .debug_selector(|| "block-code".into())
+        .when(clamp, |el| el.line_clamp(2))
+        .min_w_0()
+        .px(Tokens::SPACE_8)
+        .py(Tokens::SPACE_6)
+        .rounded(Tokens::RADIUS_MD)
+        .bg(rgb(mixed_color(p.canvas, p.ink, 0.06)))
+        .text_color(rgb(p.ink))
+        .font_family("monospace")
+        .child(body.to_owned())
+        .into_any_element()
 }
 
 /// The name a directive's inner block carries.
