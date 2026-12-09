@@ -4,11 +4,19 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 ## [Unreleased]
 
+### Changed
+
+- The review page's three grades are now equal tiles, each carrying the date it schedules; the date no longer floats under a button, and F/T/R appear as keycaps.
+
 ### Fixed
 
 - Cards show their front, answer and source blocks the way the task list does: inline Markdown, tags, links and block quotes are rendered rather than shown as syntax.
 
 <!-- lang:zh -->
+
+### 变更
+
+- 复习页的三档评分改成三张等宽的操作卡，每张卡直接带着它换来的复习日期；日期不再挂在按钮下方飘着，F/T/R 也做成键帽的样子。
 
 ### 修复
 

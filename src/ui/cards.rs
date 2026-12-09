@@ -472,7 +472,11 @@ impl TodoApp {
                             )
                         }),
                 );
-        let mut ratings = div().flex().flex_wrap().gap_2();
+        // The three grades are the page's one decision: equal tiles, each carrying the date its
+        // own answer buys, so a reader compares outcomes rather than reading a caption under a
+        // button. The keycap keeps the F/T/R shortcuts visible without smuggling them into the
+        // label.
+        let mut ratings = div().flex().w_full().gap(Tokens::SPACE_8);
         for (score, key, label) in RATINGS {
             let next = self.cards.deck.preview(card, score, now).and_then(|next| {
                 let next = next.to_zoned_datetime(now.time_zone().clone());
@@ -492,29 +496,78 @@ impl TodoApp {
                     }
                 },
             );
+            let tone = grade_tone(p, score);
             ratings = ratings.child(
                 div()
+                    .id(ElementId::Name(format!("cards-rate-{key}").into()))
+                    .debug_selector(move || format!("cards-rate-{key}"))
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .gap_1()
+                    .gap(Tokens::SPACE_2)
+                    .px(Tokens::SPACE_12)
+                    .py(Tokens::SPACE_8)
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(Tokens::RADIUS_LG)
+                    .when(review.saving, |el| el.opacity(0.5))
+                    .when(!review.saving, |el| {
+                        el.cursor_pointer()
+                            .hover(move |el| el.bg(rgb(p.hover)).border_color(rgb(p.rail_line)))
+                            .on_click(cx.listener(move |app, _, _, cx| app.rate_card(score, cx)))
+                    })
                     .child(
-                        Button::new(label)
-                            .small()
-                            .outline()
-                            .disabled(review.saving)
-                            .label(format!("{} · {key}", lang.text(label)))
-                            .on_click(cx.listener(move |app, _, _, cx| app.rate_card(score, cx))),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(Tokens::SPACE_6)
+                            .child(div().size(px(6.)).rounded_full().bg(rgb(tone)))
+                            .child(
+                                div()
+                                    .text_size(Tokens::TEXT_BODY_MEDIUM)
+                                    .line_height(px(18.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(lang.text(label)),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .size(px(16.))
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .justify_center()
+                                    .border_1()
+                                    .border_color(rgb(p.line))
+                                    .rounded(Tokens::RADIUS_SM)
+                                    .text_size(Tokens::TEXT_XSMALL)
+                                    .line_height(px(16.))
+                                    .text_color(rgb(p.muted))
+                                    .child(key),
+                            ),
                     )
                     .child(
                         div()
+                            .debug_selector(move || format!("cards-preview-{key}"))
                             .text_size(Tokens::TEXT_SMALL)
+                            .line_height(px(15.))
                             .text_color(rgb(p.muted))
                             .child(preview),
                     ),
             );
         }
         page.child(panel.child(answer)).child(ratings)
+    }
+}
+
+/// The dot that marks a grade's place on the forgotten-to-remembered axis. The label carries the
+/// meaning; the colour only repeats it, so a reader who cannot tell them apart loses nothing.
+fn grade_tone(p: Palette, score: u8) -> u32 {
+    match score {
+        1 => p.red,
+        3 => p.amber,
+        _ => p.green,
     }
 }
 
