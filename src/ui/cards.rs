@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use chrono::NaiveDate;
-use gpui::{Context, FontWeight, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui::{Context, ElementId, FontWeight, KeyDownEvent, Window, div, prelude::*, px, rgb};
 use gpui_component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -9,7 +9,9 @@ use gpui_component::{
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use logseq_todo::tasks::{Card, CardDeck};
 
+use super::components::task::BlockText;
 use super::{Surface, TodoApp, command::Command};
+use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens, mixed_color};
 use crate::ui::widgets::glyph;
 
@@ -325,7 +327,7 @@ impl TodoApp {
                         .border_1()
                         .border_color(rgb(p.line))
                         .rounded(Tokens::RADIUS_XL)
-                        .children(rows.map(|card| {
+                        .children(rows.enumerate().map(|(index, card)| {
                             div()
                                 .flex()
                                 .flex_col()
@@ -334,15 +336,21 @@ impl TodoApp {
                                 .border_b_1()
                                 .border_color(rgb(p.line))
                                 .child(
-                                    div()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(card.front.clone()),
+                                    div().font_weight(FontWeight::MEDIUM).child(
+                                        BlockText::new(
+                                            format!("cards-row-{index}"),
+                                            &card.front,
+                                            lang,
+                                            p,
+                                        )
+                                        .clamped(),
+                                    ),
                                 )
                                 .child(
                                     div()
                                         .text_size(Tokens::TEXT_SMALL)
                                         .text_color(rgb(p.muted))
-                                        .child(source(card)),
+                                        .child(source(card, lang, p, p.muted)),
                                 )
                         })),
                 );
@@ -424,13 +432,14 @@ impl TodoApp {
                 div()
                     .text_size(Tokens::TEXT_SMALL)
                     .text_color(rgb(p.muted))
-                    .child(source(card)),
+                    .child(source(card, lang, p, p.muted)),
             )
             .child(
                 div()
                     .text_lg()
+                    .line_height(px(28.))
                     .font_weight(FontWeight::BOLD)
-                    .child(card.front.clone()),
+                    .child(BlockText::new("cards-front", &card.front, lang, p)),
             );
         if !review.revealed {
             return page.child(panel).child(
@@ -448,10 +457,21 @@ impl TodoApp {
                 .when(card.answer.is_empty(), |el| {
                     el.child(lang.text("cards-no-answer"))
                 })
-                .children(card.answer.iter().map(|(depth, text)| {
-                    div().pl(px(*depth as f32 * 16.)).py_1().child(text.clone())
-                }));
-        let mut ratings = div().flex().flex_wrap().gap_2();
+                .children(
+                    card.answer
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (depth, text))| {
+                            div().pl(px(*depth as f32 * 16.)).py_1().min_w_0().child(
+                                BlockText::new(format!("cards-answer-{index}"), text, lang, p),
+                            )
+                        }),
+                );
+        // The three grades are the page's one decision: equal tiles, each carrying the date its
+        // own answer buys, so a reader compares outcomes rather than reading a caption under a
+        // button. The keycap keeps the F/T/R shortcuts visible without smuggling them into the
+        // label.
+        let mut ratings = div().flex().w_full().gap(Tokens::SPACE_8);
         for (score, key, label) in RATINGS {
             let next = self.cards.deck.preview(card, score, now).and_then(|next| {
                 let next = next.to_zoned_datetime(now.time_zone().clone());
@@ -471,23 +491,62 @@ impl TodoApp {
                     }
                 },
             );
+            let tone = grade_tone(p, score);
             ratings = ratings.child(
                 div()
+                    .id(ElementId::Name(format!("cards-rate-{key}").into()))
+                    .debug_selector(move || format!("cards-rate-{key}"))
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .gap_1()
+                    .gap(Tokens::SPACE_2)
+                    .px(Tokens::SPACE_12)
+                    .py(Tokens::SPACE_8)
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(Tokens::RADIUS_LG)
+                    .when(review.saving, |el| el.opacity(0.5))
+                    .when(!review.saving, |el| {
+                        el.cursor_pointer()
+                            .hover(move |el| el.bg(rgb(p.hover)).border_color(rgb(p.rail_line)))
+                            .on_click(cx.listener(move |app, _, _, cx| app.rate_card(score, cx)))
+                    })
                     .child(
-                        Button::new(label)
-                            .small()
-                            .outline()
-                            .disabled(review.saving)
-                            .label(format!("{} · {key}", lang.text(label)))
-                            .on_click(cx.listener(move |app, _, _, cx| app.rate_card(score, cx))),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(Tokens::SPACE_6)
+                            .child(div().size(px(6.)).rounded_full().bg(rgb(tone)))
+                            .child(
+                                div()
+                                    .text_size(Tokens::TEXT_BODY_MEDIUM)
+                                    .line_height(px(18.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(lang.text(label)),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .size(px(16.))
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .justify_center()
+                                    .border_1()
+                                    .border_color(rgb(p.line))
+                                    .rounded(Tokens::RADIUS_SM)
+                                    .text_size(Tokens::TEXT_XSMALL)
+                                    .line_height(px(16.))
+                                    .text_color(rgb(p.muted))
+                                    .child(key),
+                            ),
                     )
                     .child(
                         div()
+                            .debug_selector(move || format!("cards-preview-{key}"))
                             .text_size(Tokens::TEXT_SMALL)
+                            .line_height(px(15.))
                             .text_color(rgb(p.muted))
                             .child(preview),
                     ),
@@ -497,10 +556,34 @@ impl TodoApp {
     }
 }
 
-fn source(card: &Card) -> String {
-    std::iter::once(card.page.as_str())
+/// The dot that marks a grade's place on the forgotten-to-remembered axis. The label carries the
+/// meaning; the colour only repeats it, so a reader who cannot tell them apart loses nothing.
+fn grade_tone(p: Palette, score: u8) -> u32 {
+    match score {
+        1 => p.red,
+        3 => p.amber,
+        _ => p.green,
+    }
+}
+
+/// Where the card lives, `<page> › <parent> › …`, each block rendered the way its row is.
+///
+/// The trail reads the way its ancestors do in the list: their text, their inline Markdown, and
+/// the colour the caller gives every line, including the markers and links inside them.
+fn source(card: &Card, lang: Locale, p: Palette, ink: u32) -> impl IntoElement {
+    let mut trail = div().flex().flex_wrap().items_center().gap(px(4.));
+    for (index, block) in std::iter::once(card.page.as_str())
         .chain(card.breadcrumb.iter().map(String::as_str))
-        .map(|part| part.lines().next().unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join(" › ")
+        .enumerate()
+    {
+        if index > 0 {
+            trail = trail.child(div().text_color(rgb(ink)).child("›"));
+        }
+        trail = trail.child(
+            div()
+                .text_color(rgb(ink))
+                .child(BlockText::new(format!("cards-source-{index}"), block, lang, p).clamped()),
+        );
+    }
+    trail
 }

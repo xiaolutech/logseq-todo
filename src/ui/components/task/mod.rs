@@ -38,6 +38,7 @@ pub(in crate::ui) fn repeat_target(task: &Task) -> (PlanningKind, Option<Repeat>
     }
 }
 
+pub(in crate::ui) use block_text::BlockText;
 pub(in crate::ui) use details::{RepeatEditorAction, TaskDetails, TaskDetailsEvent};
 #[cfg(test)]
 pub(in crate::ui) use menu::task_menu_item;

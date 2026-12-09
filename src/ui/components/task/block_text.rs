@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 use gpui_component::Icon;
 use logseq_graph::document::{ContentSection, DirectiveBlock, DirectiveKind, content_sections};
@@ -12,25 +12,51 @@ use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 
 #[derive(IntoElement)]
-pub(super) struct BlockText {
-    pub id: ElementId,
+pub(in crate::ui) struct BlockText {
+    /// Names every element this block draws. Children derive their ids from it, so two blocks on
+    /// one screen cannot collide and a block copied twice keeps its own subtree apart.
+    pub name: SharedString,
     pub text: String,
     pub clamp_prose: bool,
     pub locale: Locale,
     pub palette: Palette,
 }
 
+impl BlockText {
+    /// A whole block, the way a list row draws it: prose with its inline Markdown applied.
+    pub(in crate::ui) fn new(
+        name: impl Into<SharedString>,
+        text: impl Into<String>,
+        locale: Locale,
+        palette: Palette,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            text: text.into(),
+            clamp_prose: false,
+            locale,
+            palette,
+        }
+    }
+
+    /// Keep the prose to two lines, for a block shown as a summary rather than read.
+    pub(in crate::ui) fn clamped(mut self) -> Self {
+        self.clamp_prose = true;
+        self
+    }
+}
+
 impl RenderOnce for BlockText {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
-            id,
+            name,
             text,
             clamp_prose,
             locale,
             palette,
         } = self;
         div()
-            .id(id)
+            .id(ElementId::Name(name.clone()))
             .flex()
             .flex_col()
             .gap(Tokens::SPACE_4)
@@ -49,7 +75,7 @@ impl RenderOnce for BlockText {
                             div()
                                 .when(clamp_prose, |el| el.line_clamp(2))
                                 .child(rich_text(
-                                    ElementId::named_usize("text", source.start),
+                                    ElementId::named_usize(format!("{name}-text"), source.start),
                                     text.trim_end_matches(['\r', '\n']).to_owned(),
                                     palette,
                                 ))
@@ -57,16 +83,25 @@ impl RenderOnce for BlockText {
                         ),
                         ContentSection::Text(_) => None,
                         ContentSection::Directive(directive) => {
-                            render_directive(directive, source, locale, palette)
+                            render_directive(directive, source, &name, locale, palette)
                         }
                     }),
             )
     }
 }
 
+/// The name a directive's inner block carries.
+///
+/// Its parent block, where the directive starts, and the role: two directives in one block differ
+/// in the middle segment, and the same block in two places differs in the first.
+fn directive_body_name(name: &str, start: usize) -> SharedString {
+    format!("{name}-{start}-body").into()
+}
+
 fn render_directive(
     directive: DirectiveBlock<'_>,
     source: Range<usize>,
+    name: &SharedString,
     locale: Locale,
     p: Palette,
 ) -> Option<AnyElement> {
@@ -83,8 +118,11 @@ fn render_directive(
             .py(Tokens::SPACE_8)
             .rounded(Tokens::RADIUS_LG)
     };
+    // A directive's own subtree is namespaced by the block it sits in and where it starts, so a
+    // second directive in the same block cannot answer to the same element ids.
+    let inner = directive_body_name(name, source.start);
     let markup = || BlockText {
-        id: "body".into(),
+        name: inner.clone(),
         text: body.to_owned(),
         clamp_prose: false,
         locale,
@@ -199,7 +237,30 @@ fn render_directive(
             .child(markup()),
     };
     Some(
-        body.id(ElementId::named_usize("directive", source.start))
-            .into_any_element(),
+        body.id(ElementId::named_usize(
+            format!("{name}-directive"),
+            source.start,
+        ))
+        .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directives_in_one_block_get_different_names() {
+        let first = directive_body_name("block", 0);
+        let second = directive_body_name("block", 128);
+        assert_ne!(
+            first, second,
+            "two directives in one block must not collide"
+        );
+        assert_ne!(
+            directive_body_name("left", 0),
+            directive_body_name("right", 0),
+            "the same offset in two blocks must not collide"
+        );
+    }
 }
