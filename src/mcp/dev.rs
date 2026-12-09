@@ -30,14 +30,11 @@ pub fn answer(store: &mut TaskStore, request: &Request) -> String {
         RequestKind::Call { name, arguments } => {
             let today = Local::now().date_naive();
             let result = match store.list(today, true) {
-                Ok(tasks) => {
-                    serde_json::from_str(&mcp::execute(store, &tasks, today, name, arguments))
-                        .unwrap_or_default()
-                }
+                Ok(tasks) => mcp::execute_result(store, &tasks, today, name, arguments),
                 // An empty list would read as a graph with no tasks.
                 Err(error) => tool_error("graph", format!("{error:#}")),
             };
-            serde_json::to_string(&mcp::success(&request.id, result)).unwrap_or_default()
+            mcp::success(&request.id, result).to_string()
         }
         _ => mcp::direct_response(request),
     }

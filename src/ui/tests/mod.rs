@@ -192,21 +192,7 @@ fn open_graph(
     cx: &mut gpui::TestAppContext,
     source: &str,
 ) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
-    use gpui::{point, size};
-
-    let (tmp, store, tasks, root) = fixture(source);
-    cx.update(gpui_component::init);
-    let (view, mut window) = window_view(cx, |window, cx| {
-        let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
-        app.store = Some(store);
-        app.root = Some(root);
-        app.tasks = tasks;
-        app
-    });
-    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone().into_element()
-    });
-    (tmp, view, window)
+    open_graph_fixture(cx, source, None)
 }
 
 /// Opens the graph under [`gpui_component::Root`], the way `main.rs` opens the real window.
@@ -282,21 +268,28 @@ fn open_graph_sized(
     width: f32,
     height: f32,
 ) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
+    open_graph_fixture(cx, source, Some(gpui::size(px(width), px(height))))
+}
+
+fn open_graph_fixture(
+    cx: &mut gpui::TestAppContext,
+    source: &str,
+    window_size: Option<gpui::Size<gpui::Pixels>>,
+) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
     use gpui::{point, size};
 
     let (tmp, store, tasks, root) = fixture(source);
     cx.update(gpui_component::init);
-    let (view, mut window) =
-        window_view_sized(cx, Some(size(px(width), px(height))), |window, cx| {
-            let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
-            app.store = Some(store);
-            app.root = Some(root);
-            app.tasks = tasks;
-            app
-        });
+    let (view, mut window) = window_view_sized(cx, window_size, |window, cx| {
+        let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
+        app.store = Some(store);
+        app.root = Some(root);
+        app.tasks = tasks;
+        app
+    });
     window.draw(
         point(px(0.), px(0.)),
-        size(px(width), px(height)),
+        window_size.unwrap_or_else(|| size(px(1120.), px(740.))),
         |_, _| view.clone().into_element(),
     );
     (tmp, view, window)

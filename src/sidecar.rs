@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
 /// Default lease lifetime in seconds. Tuning, not an ADR decision (ADR-0015 "Not decided here").
 pub const DEFAULT_TTL_SECS: u64 = 120;
@@ -234,18 +234,7 @@ impl Sidecar {
                 "SELECT lease_id, task_id, anchor, fencing_token, actor_id, pid, worktree, expires_at
                  FROM leases WHERE task_id = ?1 AND expires_at > ?2",
                 params![old_task_id, now],
-                |row| {
-                    Ok(Lease {
-                        lease_id: row.get(0)?,
-                        task_id: row.get(1)?,
-                        anchor: row.get(2)?,
-                        fencing_token: row.get(3)?,
-                        actor_id: row.get(4)?,
-                        pid: row.get(5)?,
-                        worktree: row.get(6)?,
-                        expires_at: row.get(7)?,
-                    })
-                },
+                decode_lease,
             )
             .optional()?;
         let Some(lease) = row else {
@@ -378,18 +367,7 @@ impl Sidecar {
                 "SELECT lease_id, task_id, anchor, fencing_token, actor_id, pid, worktree, expires_at
                  FROM leases WHERE task_id = ?1 AND expires_at > ?2",
                 params![task_id, now],
-                |row| {
-                    Ok(Lease {
-                        lease_id: row.get(0)?,
-                        task_id: row.get(1)?,
-                        anchor: row.get(2)?,
-                        fencing_token: row.get(3)?,
-                        actor_id: row.get(4)?,
-                        pid: row.get(5)?,
-                        worktree: row.get(6)?,
-                        expires_at: row.get(7)?,
-                    })
-                },
+                decode_lease,
             )
             .optional()
             .map_err(Into::into)
@@ -486,21 +464,23 @@ fn lease_row(tx: &Transaction<'_>, lease_id: &str) -> Result<Lease, SidecarError
         "SELECT lease_id, task_id, anchor, fencing_token, actor_id, pid, worktree, expires_at
          FROM leases WHERE lease_id = ?1",
         params![lease_id],
-        |row| {
-            Ok(Lease {
-                lease_id: row.get(0)?,
-                task_id: row.get(1)?,
-                anchor: row.get(2)?,
-                fencing_token: row.get(3)?,
-                actor_id: row.get(4)?,
-                pid: row.get(5)?,
-                worktree: row.get(6)?,
-                expires_at: row.get(7)?,
-            })
-        },
+        decode_lease,
     )
     .optional()?
     .ok_or(SidecarError::NotFound)
+}
+
+fn decode_lease(row: &Row<'_>) -> rusqlite::Result<Lease> {
+    Ok(Lease {
+        lease_id: row.get(0)?,
+        task_id: row.get(1)?,
+        anchor: row.get(2)?,
+        fencing_token: row.get(3)?,
+        actor_id: row.get(4)?,
+        pid: row.get(5)?,
+        worktree: row.get(6)?,
+        expires_at: row.get(7)?,
+    })
 }
 
 fn reclaim_expired_in(tx: &Transaction<'_>, now: u64) -> Result<usize, SidecarError> {

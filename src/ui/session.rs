@@ -128,10 +128,8 @@ impl TodoApp {
         let operation = cx.background_executor().spawn(async move {
             let response = match request.kind {
                 mcp::RequestKind::Call { name, arguments } => {
-                    let result = mcp::execute(&mut store, &tasks, today, &name, &arguments);
-                    let result: serde_json::Value =
-                        serde_json::from_str(&result).unwrap_or_default();
-                    serde_json::to_string(&mcp::success(&id, result)).unwrap_or_default()
+                    let result = mcp::execute_result(&mut store, &tasks, today, &name, &arguments);
+                    mcp::success(&id, result).to_string()
                 }
                 _ => mcp::direct_response(&request),
             };
@@ -147,8 +145,7 @@ impl TodoApp {
             let (store, response, refreshed, undo_current) = operation.await;
             let _ = reply.send(response).await;
             this.update(cx, |app, cx| {
-                app.in_flight = false;
-                app.store = Some(store);
+                app.restore_store(store);
                 if !undo_current {
                     app.undo = None;
                 }
@@ -158,6 +155,33 @@ impl TodoApp {
                 }
                 app.pump(cx);
                 app.refresh_day(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn restore_store(&mut self, store: TaskStore) {
+        self.in_flight = false;
+        self.store = Some(store);
+    }
+
+    fn finish_worker<T: 'static>(
+        operation: gpui::Task<(TaskStore, T)>,
+        refresh_day: bool,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let (store, result) = operation.await;
+            this.update(cx, |app, cx| {
+                app.restore_store(store);
+                apply(app, result, cx);
+                app.pump(cx);
+                if refresh_day {
+                    app.refresh_day(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -334,13 +358,12 @@ impl TodoApp {
                     .map(|assignment| store.list(today, false).map(|tasks| (assignment, tasks)));
                 (url, tasks)
             });
-            (store, target, result)
+            (store, (target, result))
         });
-        cx.spawn(async move |this, cx| {
-            let (store, target, result) = operation.await;
-            this.update(cx, |app, cx| {
-                app.in_flight = false;
-                app.store = Some(store);
+        Self::finish_worker(
+            operation,
+            true,
+            move |app, (target, result), cx| {
                 match result {
                     Ok((url, tasks)) => {
                         let assigned_id = tasks.is_some();
@@ -375,13 +398,9 @@ impl TodoApp {
                     }
                     Err(error) => app.error = Some(app.locale.error("error-open-logseq", error)),
                 }
-                app.pump(cx);
-                app.refresh_day(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     fn apply_jump(
@@ -447,11 +466,10 @@ impl TodoApp {
             };
             (store, tasks)
         });
-        cx.spawn(async move |this, cx| {
-            let (store, tasks) = operation.await;
-            this.update(cx, |app, cx| {
-                app.in_flight = false;
-                app.store = Some(store);
+        Self::finish_worker(
+            operation,
+            true,
+            |app, tasks, cx| {
                 match tasks {
                     Ok(Some(tasks)) => app.apply_external(tasks, cx),
                     Ok(None) => {}
@@ -460,13 +478,9 @@ impl TodoApp {
                 if app.config.cards_enabled {
                     command::enqueue(&mut app.pending, Command::LoadCards);
                 }
-                app.pump(cx);
-                app.refresh_day(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     fn spawn_cards(
@@ -480,22 +494,18 @@ impl TodoApp {
         let operation = cx.background_executor().spawn(async move {
             let result = review.map(|(card, score)| store.review_card(&card, score, &now));
             let deck = store.cards(&now);
-            (store, result, deck)
+            (store, (result, deck))
         });
-        cx.spawn(async move |this, cx| {
-            let (store, review, deck) = operation.await;
-            this.update(cx, |app, cx| {
-                app.in_flight = false;
-                app.store = Some(store);
+        Self::finish_worker(
+            operation,
+            false,
+            move |app, (review, deck), _| {
                 if app.graph_generation == generation && app.config.cards_enabled {
                     app.cards_loaded(review, deck);
                 }
-                app.pump(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     fn spawn_edit(
@@ -518,13 +528,12 @@ impl TodoApp {
             let undo_current = pending_undo
                 .as_ref()
                 .is_none_or(|undo| store.status_undo_is_current(undo));
-            (store, tasks, edited, error, undo_current)
+            (store, (tasks, edited, error, undo_current))
         });
-        cx.spawn(async move |this, cx| {
-            let (store, tasks, edited, edit_error, undo_current) = operation.await;
-            this.update(cx, |app, cx| {
-                app.in_flight = false;
-                app.store = Some(store);
+        Self::finish_worker(
+            operation,
+            true,
+            move |app, (tasks, edited, edit_error, undo_current), cx| {
                 if !undo_current {
                     app.undo = None;
                 }
@@ -558,13 +567,9 @@ impl TodoApp {
                     }
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
-                app.pump(cx);
-                app.refresh_day(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     /// Applies one completed edit: activity, animation, undo toast and editor bookkeeping.

@@ -564,10 +564,11 @@ pub fn execute(
     name: &str,
     args: &Value,
 ) -> String {
-    serde_json::to_string(&execute_tool(store, tasks, today, name, args)).unwrap_or_default()
+    execute_result(store, tasks, today, name, args).to_string()
 }
 
-fn execute_tool(
+/// Execute one tool call and return its structured `tools/call` result.
+pub fn execute_result(
     store: &mut TaskStore,
     tasks: &[Task],
     today: NaiveDate,

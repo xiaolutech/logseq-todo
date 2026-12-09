@@ -290,13 +290,6 @@ impl Read for Timed<'_> {
     }
 }
 
-/// One newline-terminated frame of at most `limit` bytes; `None` on EOF, error or an oversized frame.
-fn read_frame(reader: &mut impl BufRead, limit: u64) -> Option<String> {
-    let mut line = String::new();
-    reader.take(limit).read_line(&mut line).ok()?;
-    line.ends_with('\n').then_some(line)
-}
-
 fn serve_one(
     mut stream: &TcpStream,
     credential: &str,
@@ -308,15 +301,15 @@ fn serve_one(
         stream,
         deadline: Some(Instant::now() + limits.greeting),
     });
-    let greeting = read_frame(&mut reader, credential.len() as u64 + 2);
-    if greeting.as_deref().map(str::trim) != Some(credential) {
+    let greeting = protocol::read_frame(&mut reader, credential.len() as u64 + 2);
+    if greeting.ok().flatten().as_deref().map(str::trim) != Some(credential) {
         return;
     }
     reader.get_mut().deadline = None;
     if stream.set_read_timeout(None).is_err() {
         return;
     }
-    while let Some(line) = read_frame(&mut reader, limits.frame) {
+    while let Ok(Some(line)) = protocol::read_frame(&mut reader, limits.frame) {
         // A connection admitted before the server was switched off keeps its socket, so the check
         // has to happen per request or the change would not take effect until the client left.
         if stop.load(Ordering::Acquire) {

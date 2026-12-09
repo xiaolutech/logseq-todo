@@ -17,5 +17,5 @@ pub use protocol::{
     success,
 };
 pub use standalone::run as run_stdio;
-pub use tools::execute;
+pub use tools::{execute, execute_result};
 pub use transport::{Server, bridge, claim, endpoint_path, start};

@@ -1,9 +1,24 @@
 //! MCP 2026-07-28 JSON-RPC framing and the advertised tool surface.
 
+use std::io::{BufRead, Read};
+
 use anyhow::{Context as _, Result, anyhow, ensure};
 use serde_json::{Value, json};
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
+
+/// One newline-terminated frame of at most `limit` bytes, or `None` at EOF.
+pub(super) fn read_frame(reader: &mut impl BufRead, limit: u64) -> Result<Option<String>> {
+    let mut line = String::new();
+    if reader.take(limit).read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    ensure!(
+        line.ends_with('\n'),
+        "a request line ran past {limit} bytes or ended without a newline"
+    );
+    Ok(Some(line))
+}
 
 /// The discovery and tool lists only change with the binary, so clients may cache them.
 const LIST_TTL_MS: u64 = 3_600_000;
@@ -237,6 +252,15 @@ fn tool_definitions() -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bounded_frames_preserve_the_next_line_and_reject_partial_input() {
+        let mut input = &b"a\nb\n"[..];
+        assert_eq!(read_frame(&mut input, 2).unwrap().as_deref(), Some("a\n"));
+        assert_eq!(read_frame(&mut input, 2).unwrap().as_deref(), Some("b\n"));
+        assert!(read_frame(&mut input, 2).unwrap().is_none());
+        assert!(read_frame(&mut &b"ab\n"[..], 2).is_err());
+        assert!(read_frame(&mut &b"a"[..], 2).is_err());
+    }
     #[test]
     fn parse_accepts_the_three_methods_and_rejects_others() {
         let discover =

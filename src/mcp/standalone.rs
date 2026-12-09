@@ -9,7 +9,7 @@
 //! writer, so one command works in both states.
 
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpStream},
     path::Path,
     time::Duration,
@@ -74,7 +74,7 @@ pub fn run(graph: &Path, prefer_app: bool) -> Result<()> {
 /// list would answer with what Logseq wrote before the last call.
 pub fn serve(mut store: TaskStore, input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut reader = BufReader::new(input);
-    while let Some(line) = read_frame(&mut reader)? {
+    while let Some(line) = protocol::read_frame(&mut reader, FRAME)? {
         if line.trim().is_empty() {
             continue;
         }
@@ -85,19 +85,6 @@ pub fn serve(mut store: TaskStore, input: impl BufRead, mut output: impl Write) 
         output.flush()?;
     }
     Ok(())
-}
-
-/// One newline-terminated frame of at most [`FRAME`] bytes; `None` on end of input.
-fn read_frame(reader: &mut impl BufRead) -> Result<Option<String>> {
-    let mut line = String::new();
-    if reader.take(FRAME).read_line(&mut line)? == 0 {
-        return Ok(None);
-    }
-    anyhow::ensure!(
-        line.ends_with('\n'),
-        "a request line ran past {FRAME} bytes or ended without a newline"
-    );
-    Ok(Some(line))
 }
 
 /// The answer to one line, or `None` for a notification, which takes no answer.
