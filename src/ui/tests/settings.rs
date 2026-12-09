@@ -159,3 +159,71 @@ fn a_failed_write_is_said_on_the_page_and_can_be_dismissed(cx: &mut gpui::TestAp
     window.update(|_, cx| assert!(app.read(cx).error.is_none()));
     assert!(window.debug_bounds("settings-error").is_none());
 }
+
+/// The graph section names the graph the window has open, not only the one pinned for startup:
+/// opening a graph never wrote the startup pin, so the page used to say "None chosen" beside an
+/// open graph.
+#[gpui::test]
+fn the_graph_section_names_the_open_graph_and_pins_it(cx: &mut gpui::TestAppContext) {
+    let (_graph, app, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| app.open_settings(window, cx));
+    });
+    window.run_until_parked();
+
+    assert!(
+        window.debug_bounds("settings-graph-open").is_some(),
+        "the open graph is not named on the page"
+    );
+    assert!(
+        window.debug_bounds("settings-graph-none").is_none(),
+        "the page still says no graph is open"
+    );
+    assert!(
+        window.debug_bounds("settings-graph-startup-last").is_some(),
+        "nothing is pinned, so startup opens the last graph"
+    );
+
+    let pin = window.debug_bounds("settings-graph-pin").unwrap();
+    window.simulate_click(pin.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert_eq!(
+            app.config.default_graph.as_deref(),
+            app.root.as_deref(),
+            "the pin is the graph the window has open"
+        );
+    });
+    assert!(
+        window.debug_bounds("settings-graph-pinned").is_some(),
+        "the pinned graph is not shown after pinning"
+    );
+}
+
+/// A check started on the settings page is answered on it; the list's banner is behind the page,
+/// so a person who asked there would otherwise see nothing.
+#[gpui::test]
+fn a_check_started_on_the_settings_page_is_answered_there(cx: &mut gpui::TestAppContext) {
+    use crate::ui::updates::Status;
+
+    let (app, mut window) = settings_page(cx);
+    assert!(
+        window.debug_bounds("settings-update-notice").is_none(),
+        "an idle check has nothing to say"
+    );
+
+    window.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.updates.status = Status::Current;
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+
+    assert!(
+        window.debug_bounds("settings-update-notice").is_some(),
+        "the answer to the check is not on the page that asked"
+    );
+}

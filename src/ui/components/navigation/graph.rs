@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 
 use crate::locale::Locale;
+use crate::ui::appearance::home_path;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
 
@@ -18,18 +19,10 @@ pub(super) struct GraphChoice {
 impl RenderOnce for GraphChoice {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (lang, p) = (self.locale, self.palette);
-        let path = self.graph.as_deref().map_or_else(
-            || lang.text("no-graph"),
-            |root| {
-                let home = directories::BaseDirs::new();
-                home.as_ref()
-                    .and_then(|base| root.strip_prefix(base.home_dir()).ok())
-                    .map_or_else(
-                        || root.display().to_string(),
-                        |path| Path::new("~").join(path).display().to_string(),
-                    )
-            },
-        );
+        let path = self
+            .graph
+            .as_deref()
+            .map_or_else(|| lang.text("no-graph"), home_path);
         let name = self.graph.as_deref().and_then(Path::file_name).map_or_else(
             || lang.text("no-graph"),
             |name| name.to_string_lossy().into_owned(),

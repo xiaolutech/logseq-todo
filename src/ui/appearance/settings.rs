@@ -6,11 +6,10 @@
 //! back through the app, so what the page shows cannot drift from what is saved.
 
 use gpui::{
-    App, Context, Div, FontWeight, PathPromptOptions, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
-    Sizable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::Input,
 };
@@ -19,6 +18,7 @@ use logseq_todo::mcp;
 
 use super::super::TodoApp;
 use crate::locale::Locale;
+use crate::ui::appearance::home_path;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 use crate::ui::widgets::glyph;
 use crate::update::VERSION;
@@ -96,8 +96,19 @@ impl TodoApp {
     /// One row: what it changes on the left, the control on the right.
     fn settings_row(
         &self,
-        label: String,
+        label: impl IntoElement,
         hint: Option<String>,
+        control: impl IntoElement,
+        p: Palette,
+    ) -> Div {
+        self.settings_row_with(label, hint.map(|hint| hint.into_any_element()), control, p)
+    }
+
+    /// The same row with a hint that is more than text, such as a path.
+    fn settings_row_with(
+        &self,
+        label: impl IntoElement,
+        hint: Option<AnyElement>,
         control: impl IntoElement,
         p: Palette,
     ) -> Div {
@@ -296,11 +307,6 @@ impl TodoApp {
             .label(lang.text("check-for-updates"))
             .on_click(cx.listener(|app, _, _window, cx| app.check_for_updates(true, cx)));
 
-        let graph_path = config
-            .default_graph
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| lang.text("settings-graph-none"));
         let cards_enabled = config.cards_enabled;
         let cards_toggle = Button::new("settings-cards-toggle")
             .small()
@@ -322,14 +328,43 @@ impl TodoApp {
             )],
             p,
         );
-        let pick_graph = Button::new("settings-default-graph")
+        // The graph the window has open is the one to name here: the startup graph is a second
+        // fact, not a substitute for it.
+        let open_graph = self.root.as_deref().or(self.opening.as_deref());
+        let open_hint = match open_graph {
+            Some(path) => div()
+                .debug_selector(|| "settings-graph-open".into())
+                .truncate()
+                .child(home_path(path))
+                .into_any_element(),
+            None => div()
+                .debug_selector(|| "settings-graph-none".into())
+                .child(lang.text("settings-graph-none"))
+                .into_any_element(),
+        };
+        let pinned = config.default_graph.as_deref();
+        let startup_hint = match pinned {
+            Some(path) => div()
+                .debug_selector(|| "settings-graph-pinned".into())
+                .truncate()
+                .child(home_path(path))
+                .into_any_element(),
+            None => div()
+                .debug_selector(|| "settings-graph-startup-last".into())
+                .child(lang.text("settings-graph-startup-last"))
+                .into_any_element(),
+        };
+        let pin = Button::new("settings-graph-pin")
+            .debug_selector(|| "settings-graph-pin".into())
             .small()
             .ghost()
-            .label(lang.text("settings-graph-choose"))
-            .on_click(cx.listener(|app, _, _window, cx| app.choose_default_graph(cx)));
-        let clear_graph = Button::new("settings-default-graph-clear")
+            .disabled(self.root.is_none() || self.root.as_deref() == pinned)
+            .label(lang.text("settings-graph-pin"))
+            .on_click(cx.listener(|app, _, _window, cx| app.pin_default_graph(cx)));
+        let clear_graph = Button::new("settings-graph-clear")
             .small()
             .ghost()
+            .disabled(pinned.is_none())
             .label(lang.text("settings-graph-clear"))
             .on_click(cx.listener(|app, _, _window, cx| app.clear_default_graph(cx)));
         let rescan = Button::new("settings-rescan-graph")
@@ -376,44 +411,57 @@ impl TodoApp {
             .text_color(rgb(p.blue))
             .label(lang.text("release-notes"))
             .on_click(cx.listener(|app, _, window, cx| app.open_release_notes(window, cx)));
-        let behaviour = self.settings_section(
-            "settings-updates",
-            vec![
-                self.settings_row(
-                    lang.text("automatic-update-checks"),
-                    Some(lang.text("settings-updates-hint")),
-                    div()
-                        .debug_selector(|| "settings-update-actions".into())
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(updates_toggle)
-                        .child(check),
-                    p,
-                ),
-                self.settings_row(
-                    format!("Logseq Todo {VERSION}"),
-                    Some(lang.text("release-notes-hint")),
-                    release_notes,
-                    p,
-                ),
-            ],
+        let mut update_rows = vec![
+            self.settings_row(
+                lang.text("automatic-update-checks"),
+                Some(lang.text("settings-updates-hint")),
+                div()
+                    .debug_selector(|| "settings-update-actions".into())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(updates_toggle)
+                    .child(check),
+                p,
+            ),
+        ];
+        // The check is started from this page, so its answer is said here: the banner the list
+        // shows would otherwise be waiting on a page the person has already left.
+        if let Some(notice) = self.update_notice(p, cx) {
+            update_rows.push(
+                div()
+                    .debug_selector(|| "settings-update-notice".into())
+                    .px(px(12.))
+                    .pb_2()
+                    .child(notice),
+            );
+        }
+        update_rows.push(self.settings_row(
+            format!("Logseq Todo {VERSION}"),
+            Some(lang.text("release-notes-hint")),
+            release_notes,
             p,
-        );
+        ));
+        let behaviour = self.settings_section("settings-updates", update_rows, p);
         let graph = self.settings_section(
             "settings-graph",
             vec![
-                self.settings_row(
-                    graph_path,
-                    Some(lang.text("settings-graph-hint")),
+                self.settings_row_with(
+                    lang.text("settings-graph-open"),
+                    Some(open_hint),
+                    rescan,
+                    p,
+                ),
+                self.settings_row_with(
+                    lang.text("settings-graph-startup"),
+                    Some(startup_hint),
                     div()
                         .debug_selector(|| "settings-graph-actions".into())
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(pick_graph)
-                        .child(clear_graph)
-                        .child(rescan),
+                        .child(pin)
+                        .child(clear_graph),
                     p,
                 ),
             ],
@@ -536,30 +584,16 @@ impl TodoApp {
         self.restart_mcp(cx);
     }
 
-    /// The graph opened at startup, ahead of the one opened last.
-    pub(super) fn choose_default_graph(&mut self, cx: &mut Context<Self>) {
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(self.locale.text("settings-graph-choose").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picker.await
-                && let Some(path) = paths.first()
-            {
-                this.update(cx, |app, cx| {
-                    let picked = path.clone();
-                    app.save_config(
-                        |config| config.default_graph = Some(picked.clone()),
-                        "error-save-settings",
-                    );
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
+    /// Pin the graph this window has open as the one startup opens first.
+    pub(super) fn pin_default_graph(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        self.save_config(
+            |config| config.default_graph = Some(root.clone()),
+            "error-save-settings",
+        );
+        cx.notify();
     }
 
     pub(super) fn clear_default_graph(&mut self, cx: &mut Context<Self>) {
