@@ -1105,27 +1105,22 @@ fn execute_tool(
 }
 
 fn references(store: &mut TaskStore, task: &Task) -> Vec<Value> {
-    use logseq_graph::document::PageFacts;
-
-    let mut page_refs = Vec::new();
-    let mut block_refs = Vec::new();
-    for text in std::iter::once(task.block_text())
-        .chain(task.outline().iter().map(|entry| entry.bullet().text()))
-    {
-        let source = format!("- {}\n", text.replace('\n', "\n  "));
-        let facts = PageFacts::extract(&logseq_graph::document::PageDocument::parse(&source));
-        if let Some(block) = facts.blocks().first() {
-            let links = block.content_links();
-            page_refs.extend(links.page_refs().iter().cloned());
-            block_refs.extend(links.block_refs().iter().cloned());
-        }
-    }
+    let (page_refs, block_refs) = task.references();
+    let outline: Vec<_> = task
+        .outline()
+        .iter()
+        .map(|entry| logseq_graph::document::extract_links(entry.bullet().text()))
+        .collect();
     let mut out: Vec<Value> = page_refs
-        .into_iter()
+        .iter()
+        .chain(outline.iter().flat_map(|links| links.page_refs()))
         .map(|page| json!({ "kind": "page", "target": page }))
         .collect();
-    for id in block_refs {
-        let resolved = store.resolve_ref(&id).unwrap_or_default();
+    for id in block_refs
+        .iter()
+        .chain(outline.iter().flat_map(|links| links.block_refs()))
+    {
+        let resolved = store.resolve_ref(id).unwrap_or_default();
         out.push(json!({ "kind": "block", "target": id, "resolved": resolved }));
     }
     out
@@ -1134,6 +1129,29 @@ fn references(store: &mut TaskStore, task: &Task) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_references_follow_the_visible_outline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, _) = studio(
+            &tmp,
+            "- TODO Ship [[Main]]\n  owner:: [[HiddenProperty]]\n  - Note [[Visible]]\n    hidden:: [[OtherProperty]]\n    More text [[HiddenContinuation]]\n  - TODO Follow [[Nested]]\n    - Note [[NestedChild]]\n",
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let task = tasks
+            .iter()
+            .find(|task| task.title.starts_with("Ship"))
+            .unwrap();
+        assert_eq!(
+            references(&mut store, task),
+            [
+                json!({ "kind": "page", "target": "Main" }),
+                json!({ "kind": "page", "target": "Visible" }),
+                json!({ "kind": "page", "target": "Nested" }),
+            ]
+        );
+    }
 
     /// A graph whose one page holds `body`, and the store that reads it.
     fn studio(tmp: &tempfile::TempDir, body: &str) -> (TaskStore, std::path::PathBuf) {

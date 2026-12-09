@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
 use anyhow::{Result, bail};
 use jiff::{Timestamp, ZonedDateTime};
 use logseq_graph::domain::{
-    FlashcardQuery, JournalDate, OfMatrix, PageVersion, QueryContext, QueryOutcome, ReviewState,
-    SnapshotBlock, SrsConfig,
+    CardMatchFacts, FlashcardQuery, JournalDate, OfMatrix, PageVersion, QueryContext, ReviewState,
+    SrsConfig,
 };
 
 use super::TaskStore;
@@ -15,7 +17,13 @@ pub struct Card {
     pub front: String,
     pub breadcrumb: Vec<String>,
     pub answer: Vec<(usize, String)>,
-    pub state: ReviewState,
+    facts: Arc<CardMatchFacts>,
+}
+
+impl Card {
+    pub fn state(&self) -> &ReviewState {
+        &self.facts.state
+    }
 }
 
 #[derive(Default)]
@@ -26,14 +34,8 @@ pub struct CardDeck {
 
 impl CardDeck {
     pub fn preview(&self, card: &Card, score: u8, now: &ZonedDateTime) -> Option<Timestamp> {
-        card.state
-            .review_in_zone(
-                score,
-                &self.matrix,
-                SrsConfig::default(),
-                now.timestamp(),
-                now.time_zone(),
-            )
+        card.facts
+            .preview(score, &self.matrix, SrsConfig::default(), now)
             .ok()
             .map(|outcome| outcome.next_schedule())
     }
@@ -49,44 +51,40 @@ impl TaskStore {
         let context = QueryContext::new(day, u32::MAX);
         let result = self
             .graph
-            .flashcards(&FlashcardQuery::parse("")?, &context)?
+            .flashcard_facts(&FlashcardQuery::parse("")?, &context)?
             .into_value();
-        let QueryOutcome::Blocks(matches) = result.outcome() else {
-            bail!("Cards query did not return blocks");
-        };
-        let mut cards = Vec::with_capacity(matches.len());
-        for block in matches {
-            let Some(snapshot) = self.graph.block_snapshot(block.selector())?.into_value() else {
+        let mut cards = Vec::with_capacity(result.matches.len());
+        for hit in result.matches {
+            let Some(facts) = hit.facts else {
                 continue;
             };
-            let root = snapshot.root();
-            let property = |name| {
-                root.properties()
-                    .iter()
-                    .rev()
-                    .find(|property| property.normalized_key() == name)
-                    .map(|property| property.value())
-            };
-            let state = ReviewState::from_optional(
-                property("card-last-interval").and_then(|value| value.parse().ok()),
-                property("card-repeats").and_then(|value| value.parse().ok()),
-                property("card-ease-factor").and_then(|value| value.parse().ok()),
-                property("card-next-schedule").and_then(|value| value.parse().ok()),
-            );
-            let mut answer = Vec::new();
-            flatten_answer(root.children(), 0, &mut answer);
+            let page = &result.pages[hit.block.page()];
+            let root = &page.blocks()[hit.block.preorder() as usize];
+            let depth = hit.block.depth();
+            let answer = page
+                .blocks()
+                .iter()
+                .skip(hit.block.preorder() as usize + 1)
+                .take_while(|child| child.block.depth() > depth)
+                .map(|child| {
+                    (
+                        (child.block.depth() - depth - 1) as usize,
+                        child.editable_text.clone(),
+                    )
+                })
+                .collect();
             cards.push(Card {
-                page: snapshot.page().into(),
-                path: root.child_path().to_vec(),
-                version: snapshot.version().clone(),
-                front: root.text().into(),
-                breadcrumb: snapshot
-                    .ancestors()
-                    .iter()
-                    .map(|block| block.text().into())
+                page: hit.block.page().into(),
+                path: root.child_path.clone(),
+                version: page.version.clone(),
+                front: root.editable_text.clone(),
+                breadcrumb: page
+                    .ancestors(hit.block.preorder())
+                    .into_iter()
+                    .map(|block| block.editable_text.clone())
                     .collect(),
                 answer,
-                state,
+                facts: Arc::new(facts),
             });
         }
         Ok(CardDeck {
@@ -105,13 +103,6 @@ impl TaskStore {
             now,
         )?;
         Ok(())
-    }
-}
-
-fn flatten_answer(blocks: &[SnapshotBlock], depth: usize, answer: &mut Vec<(usize, String)>) {
-    for block in blocks {
-        answer.push((depth, block.text().into()));
-        flatten_answer(block.children(), depth + 1, answer);
     }
 }
 
@@ -136,13 +127,13 @@ mod tests {
         let card = &deck.cards[0];
         assert_eq!(card.breadcrumb, ["Ordinary parent"]);
         assert_eq!(card.answer, [(0, "Answer".into()), (1, "Detail".into())]);
-        assert!(card.state.is_due_at(now.timestamp()));
+        assert!(card.state().is_due_at(now.timestamp()));
         let preview = deck.preview(card, 1, &now);
         store.review_card(card, 1, &now).unwrap();
         assert!(store.review_card(card, 1, &now).is_err());
         let deck = store.cards(&now).unwrap();
-        assert_eq!(deck.cards[0].state.next_schedule(), preview);
-        assert!(!deck.cards[0].state.is_due_at(now.timestamp()));
+        assert_eq!(deck.cards[0].state().next_schedule(), preview);
+        assert!(!deck.cards[0].state().is_due_at(now.timestamp()));
         assert_eq!(deck.matrix.factor(0, 2.5), Some(3.58));
     }
 }

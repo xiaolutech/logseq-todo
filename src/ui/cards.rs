@@ -43,8 +43,8 @@ impl Tab {
 
     fn includes(self, card: &Card, now: Timestamp) -> bool {
         match self {
-            Self::Due => card.state.is_due_at(now),
-            Self::New => card.state.repeats() == 0,
+            Self::Due => card.state().is_due_at(now),
+            Self::New => card.state().repeats() == 0,
             Self::All => true,
         }
     }
@@ -164,7 +164,7 @@ impl TodoApp {
                                 && updated.front == card.front
                                 && updated.answer == card.answer
                                 && updated.breadcrumb == card.breadcrumb
-                                && updated.state == card.state
+                                && updated.state() == card.state()
                         }) {
                             card.version = updated.version.clone();
                         }

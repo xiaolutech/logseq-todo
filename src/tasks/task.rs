@@ -1,15 +1,14 @@
 use std::{
-    collections::{BTreeMap, HashSet},
-    sync::{Arc, OnceLock},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
 };
 
-use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _};
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone as _};
 use logseq_graph::document::{
-    ContentSection, DirectiveBlock, DirectiveKind, PageDocument, PageFacts, PropertyRules,
-    content_sections,
+    ContentSection, DirectiveBlock, DirectiveKind, PageDocument, PageFacts, content_sections,
 };
 use logseq_graph::domain::{
-    BlockId, BlockSelector, Cadence, PlanningKind, Priority, PropertyValue, QueryBlock, RepeatUnit,
+    BlockId, BlockSelector, Cadence, MatchFacts, PlanningKind, Priority, QueryBlock, RepeatUnit,
     TaskMarker, page_name_key,
 };
 use sha2::{Digest, Sha256};
@@ -70,7 +69,9 @@ pub struct Task {
     pub(super) outline: Arc<[OutlineEntry]>,
     directives: String,
     logbook_time: Option<i64>,
-    tags: OnceLock<Vec<Tag>>,
+    tags: Arc<[Tag]>,
+    page_refs: Arc<[String]>,
+    block_refs: Arc<[String]>,
     pub title: String,
     pub status: TaskMarker,
 }
@@ -262,35 +263,7 @@ impl Task {
     }
 
     pub fn tags(&self) -> &[Tag] {
-        self.tags.get_or_init(|| {
-            let facts = editable_facts(self.block.text());
-            let Some(block) = facts.blocks().first() else {
-                return Vec::new();
-            };
-            let property_tags = block
-                .property("tags")
-                .and_then(
-                    |property| match property.interpret(&PropertyRules::default()).value {
-                        PropertyValue::Refs(names) => Some(names),
-                        _ => None,
-                    },
-                )
-                .unwrap_or_default();
-            let links = block.content_links();
-            let mut seen = HashSet::new();
-            links
-                .tags()
-                .iter()
-                .chain(&property_tags)
-                .filter_map(|name| {
-                    let key = page_name_key(name);
-                    seen.insert(key.clone()).then(|| Tag {
-                        name: name.clone(),
-                        key,
-                    })
-                })
-                .collect()
-        })
+        &self.tags
     }
 
     pub fn journal_date(&self) -> Option<NaiveDate> {
@@ -416,15 +389,25 @@ impl Task {
         days.into_iter()
     }
 
-    pub(super) fn from_block(block: QueryBlock) -> Option<Self> {
+    pub(super) fn from_block(
+        block: QueryBlock,
+        facts: MatchFacts,
+        local_times: &mut HashMap<NaiveDateTime, Option<i64>>,
+    ) -> Option<Self> {
         let status = block.task_marker()?;
-        let logbook_time = (!active(status)
-            && block
-                .text()
-                .lines()
-                .any(|line| line.trim().eq_ignore_ascii_case(":LOGBOOK:")))
-        .then(|| terminal_logbook_time(block.text()))
-        .flatten();
+        let logbook_time = (!active(status))
+            .then(|| terminal_logbook_time(&facts, local_times))
+            .flatten();
+        let mut seen = HashSet::new();
+        let tags = facts
+            .content_tags
+            .into_iter()
+            .chain(facts.property_tags)
+            .filter_map(|name| {
+                let key = page_name_key(&name);
+                seen.insert(key.clone()).then_some(Tag { name, key })
+            })
+            .collect();
         let (_, title, continuation) = title_parts(block.text(), status);
         let directives = content_sections(continuation)
             .filter_map(|section| match section {
@@ -450,7 +433,9 @@ impl Task {
             outline: Arc::default(),
             directives,
             logbook_time,
-            tags: OnceLock::new(),
+            tags,
+            page_refs: facts.content_page_refs.into(),
+            block_refs: facts.content_block_refs.into(),
             title,
             status,
         })
@@ -469,6 +454,10 @@ impl Task {
         self.block.text()
     }
 
+    pub(crate) fn references(&self) -> (&[String], &[String]) {
+        (&self.page_refs, &self.block_refs)
+    }
+
     pub fn editable_text(&self) -> String {
         editable_parts(self.block.text(), self.status).text()
     }
@@ -480,13 +469,11 @@ impl Task {
 /// anything, so the first other line with content is the one worth showing. Logseq Graph decides
 /// which lines are properties; a drawer is a `:NAME:` line, its name free of colons and whitespace
 /// as in Logseq's grammar, closed by a later `:END:`.
-pub(super) fn preview_text(text: &str) -> Option<String> {
-    let facts = editable_facts(text.trim_start_matches([' ', '\t']));
-    let content = facts.blocks().first()?.editable_text();
+pub(super) fn preview_text(content: &str) -> Option<String> {
     let mut has_prose = false;
     let mut sections = Vec::new();
     let mut drawer = None;
-    for section in content_sections(&content) {
+    for section in content_sections(content.trim_start()) {
         match section {
             ContentSection::Text(text) => {
                 for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -562,8 +549,11 @@ pub(super) fn editable_facts(text: &str) -> PageFacts {
     PageFacts::extract(&PageDocument::parse(&source))
 }
 
-fn terminal_logbook_time(text: &str) -> Option<i64> {
-    fn instant(stamp: &str) -> Option<i64> {
+fn terminal_logbook_time(
+    facts: &MatchFacts,
+    local_times: &mut HashMap<NaiveDateTime, Option<i64>>,
+) -> Option<i64> {
+    fn written_time(stamp: &str) -> Option<NaiveDateTime> {
         let mut parts = stamp.split_ascii_whitespace();
         let day = NaiveDate::parse_from_str(parts.next()?, "%Y-%m-%d").ok()?;
         parts.next()?;
@@ -571,26 +561,33 @@ fn terminal_logbook_time(text: &str) -> Option<i64> {
         let time = NaiveTime::parse_from_str(time, "%H:%M:%S")
             .or_else(|_| NaiveTime::parse_from_str(time, "%H:%M"))
             .ok()?;
-        Some(
-            Local
-                .from_local_datetime(&day.and_time(time))
-                .earliest()?
-                .timestamp_micros(),
-        )
+        Some(day.and_time(time))
     }
+    let mut instant = |at| {
+        *local_times.entry(at).or_insert_with(|| {
+            Local
+                .from_local_datetime(&at)
+                .earliest()
+                .map(|time| time.timestamp_micros())
+        })
+    };
 
-    let facts = editable_facts(text);
-    let block = facts.blocks().first()?;
-    block
-        .clock_entries()
-        .into_iter()
-        .filter_map(|clock| clock.end.and_then(instant))
+    facts
+        .clocks
+        .iter()
+        .filter_map(|clock| {
+            let end = clock.end?;
+            let date = end.day();
+            let day = NaiveDate::from_ymd_opt(date.year() as i32, date.month(), date.day())?;
+            let (hour, minute, second) = end.time();
+            instant(day.and_hms_opt(hour.into(), minute.into(), second.into())?)
+        })
         .max()
         .or_else(|| {
-            block
-                .completion_stamps()
-                .into_iter()
-                .filter_map(instant)
+            facts
+                .completion_stamps
+                .iter()
+                .filter_map(|stamp| instant(written_time(stamp)?))
                 .max()
         })
 }

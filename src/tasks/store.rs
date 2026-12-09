@@ -1,15 +1,15 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
-    Backlink, BlockId, BlockSelector, JournalDate, PageCommit, PageOperation, QueryContext,
-    QueryOutcome, RootedSnapshot, TaskEdit, TaskMarker, TaskTime, page_name_key,
+    Backlink, BlockId, BlockSelector, FactPage, JournalDate, PageCommit, PageOperation,
+    PageVersion, QueryContext, QueryExpr, RootedSnapshot, TaskEdit, TaskMarker, TaskTime,
+    page_name_key,
 };
 use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -64,42 +64,16 @@ const GRAPH_PATH: &percent_encoding::AsciiSet = &URL_COMPONENT
 pub struct TaskStore {
     pub(super) graph: Graph,
     root: PathBuf,
-    pages: HashMap<String, PageCache>,
     /// Hash ids become durable ids once MCP grants a block its `id::`.
     id_remap: HashMap<String, String>,
+    task_groups: HashMap<String, TaskGroup>,
+    task_groups_instance: String,
 }
 
-/// One page's ancestors and nested bullets, kept between listings.
-///
-/// The key is folded by [`page_name_key`], and every entry is only reused while the page still
-/// answers the same revision, so a rewrite of any of its blocks is never mistaken for a cache hit.
-struct PageCache {
-    revision: Option<u64>,
-    titles: HashMap<u32, Arc<[String]>>,
-    children: HashMap<u32, Arc<[ChildBullet]>>,
-    outlines: HashMap<u32, Arc<[OutlineEntry]>>,
-    folds: HashMap<u32, bool>,
-}
-
-impl PageCache {
-    fn matches(&self, revision: Option<u64>, tasks: &[Task], indices: &[usize]) -> bool {
-        // A page with no revision is one the index only links, not one it projected: nothing about it
-        // can be reused, so the entry never matches and the next read fills it again.
-        let same_page = revision.is_some() && self.revision == revision;
-        same_page
-            && indices.iter().all(|&index| {
-                let preorder = tasks[index].block.preorder();
-                self.children.contains_key(&preorder)
-                    && (tasks[index].block.depth() == 0 || self.titles.contains_key(&preorder))
-            })
-    }
-}
-
-struct OpenTask {
-    preorder: u32,
-    depth: u32,
-    lines: Vec<ChildBullet>,
-    outline: Vec<OutlineEntry>,
+struct TaskGroup {
+    revision: u64,
+    version: PageVersion,
+    tasks: Vec<Task>,
 }
 
 impl TaskStore {
@@ -127,8 +101,9 @@ impl TaskStore {
         Ok(Self {
             graph,
             root,
-            pages: HashMap::new(),
             id_remap: HashMap::new(),
+            task_groups: HashMap::new(),
+            task_groups_instance: String::new(),
         })
     }
 
@@ -195,194 +170,106 @@ impl TaskStore {
     pub fn list(&mut self, today: NaiveDate, refresh: bool) -> Result<Vec<Task>> {
         let day = JournalDate::new(i64::from(today.year()), today.month(), today.day())
             .context("Date is outside the Logseq calendar")?;
-        let query = format!(
-            "(task {})",
-            TaskMarker::ALL.map(TaskMarker::as_str).join(" ")
-        );
         let freshness = if refresh {
             Freshness::CheckNow
         } else {
             Freshness::LastScan
         };
-        let answer = self
-            .graph
-            .reads(freshness)
-            .query(&query, &QueryContext::new(day, u32::MAX))?
-            .into_value();
-        let QueryOutcome::Blocks(blocks) = answer.outcome() else {
-            anyhow::bail!("Task query did not return blocks");
-        };
-        let mut tasks: Vec<_> = blocks
-            .iter()
-            .cloned()
-            .filter_map(Task::from_block)
-            .collect();
-        if tasks.is_empty() {
-            self.pages.clear();
-            return Ok(tasks);
+        let answer = self.graph.reads(freshness).query_block_facts(
+            &QueryExpr::Task(TaskMarker::ALL.to_vec()),
+            &QueryContext::new(day, u32::MAX),
+        )?;
+        if answer.meta().instance_id() != self.task_groups_instance {
+            self.task_groups.clear();
+            self.task_groups_instance = answer.meta().instance_id().to_owned();
         }
-        let mut reads = self.graph.reads(Freshness::LastScan);
-        let pages = reads.pages()?;
-        // The page's own revision is the cache's freshness token. A block's id cannot be one: an
-        // edit to a neighbour leaves an unchanged block's id alone (logseq-graph ADR-0012), while
-        // the ancestors and children a cached entry answers for it may have changed.
-        let pages = pages.into_value();
-        let revisions: HashMap<_, _> = pages
-            .iter()
-            .map(|page| (page.name().to_owned(), page.revision()))
-            .collect();
-        let journals: HashMap<_, _> = pages
-            .into_iter()
-            .filter_map(|page| Some((page.name().to_owned(), page.journal_date()?)))
-            .collect();
-        let mut tasks_by_page = HashMap::<String, (String, Vec<usize>)>::new();
-        for (index, task) in tasks.iter_mut().enumerate() {
-            if let Some(&day) = journals.get(task.page()) {
-                task.journal_date =
-                    NaiveDate::from_ymd_opt(day.year() as i32, day.month(), day.day());
-            }
-            let key = page_name_key(task.page());
-            tasks_by_page
-                .entry(key)
-                .or_insert_with(|| (task.page().to_owned(), Vec::new()))
-                .1
-                .push(index);
-        }
-        self.pages
-            .retain(|page, _| tasks_by_page.contains_key(page));
-        let mut misses = Vec::new();
-        for (key, (page, indices)) in tasks_by_page {
-            let page_revision = revisions.get(&page).copied().flatten();
-            if let Some(cached) = self.pages.get(&key)
-                && cached.matches(page_revision, &tasks, &indices)
-            {
-                for index in indices {
-                    let task = &mut tasks[index];
-                    let preorder = task.block.preorder();
-                    task.ancestors = cached.titles.get(&preorder).cloned().unwrap_or_default();
-                    task.children = cached.children.get(&preorder).cloned().unwrap_or_default();
-                    task.outline = cached.outlines.get(&preorder).cloned().unwrap_or_default();
-                    task.fold.collapsed = cached.folds.get(&preorder).copied().unwrap_or_default();
+        let answer = answer.into_value();
+        ensure!(
+            answer.matches.iter().all(|hit| hit.facts.is_some()),
+            TaskEditError::Stale
+        );
+        let mut groups = HashMap::with_capacity(answer.pages.len());
+        let mut tasks = Vec::with_capacity(answer.matches.len());
+        let mut local_times = HashMap::new();
+        let mut matches = answer.matches.into_iter().peekable();
+        while let Some(hit) = matches.next() {
+            let name = hit.block.page().to_owned();
+            let page = &answer.pages[&name];
+            let revision = page.metadata.revision();
+            let hits = std::iter::once(hit).chain(std::iter::from_fn(|| {
+                matches.next_if(|hit| hit.block.page() == name)
+            }));
+            let group = match self.task_groups.remove(&name) {
+                Some(group) if group.revision == revision && group.version == page.version => {
+                    hits.for_each(drop);
+                    group
                 }
-                continue;
-            }
-            self.pages.remove(&key);
-            misses.push((key, page, indices, page_revision));
-        }
-        for (key, page, indices, page_revision) in misses {
-            let positions: HashSet<_> = indices
-                .iter()
-                .map(|&index| tasks[index].block.preorder())
-                .collect();
-            let identities: HashMap<_, _> = indices
-                .iter()
-                .map(|&index| (tasks[index].block.preorder(), tasks[index].id().clone()))
-                .collect();
-            let snapshot = self
-                .graph
-                .page_snapshot(&page)?
-                .into_value()
-                .context("Task page disappeared")?;
-            let blocks = self
-                .graph
-                .reads(Freshness::LastScan)
-                .page_blocks(&page)?
-                .into_value()
-                .unwrap_or_default();
-            let versions = self
-                .graph
-                .page_versions(&page)?
-                .into_value()
-                .context("Task page disappeared")?;
-            anyhow::ensure!(snapshot.version() == versions.index(), TaskEditError::Stale);
-            let mut pending: Vec<_> = snapshot.blocks().iter().collect();
-            let mut folds = HashMap::new();
-            while let Some(block) = pending.pop() {
-                folds.insert(block.preorder(), block.collapsed());
-                pending.extend(block.children());
-            }
-            let mut titles = HashMap::<u32, Arc<[String]>>::new();
-            let mut children = HashMap::<u32, Arc<[ChildBullet]>>::new();
-            let mut outlines = HashMap::<u32, Arc<[OutlineEntry]>>::new();
-            let mut stack: Vec<(&str, u32)> = Vec::new();
-            // Task blocks still open, innermost last: a block belongs to the nearest one, and a
-            // nested task starts its own list instead of extending its ancestors'.
-            let mut open: Vec<OpenTask> = Vec::new();
-            for (index, block) in blocks.iter().enumerate() {
-                let depth = block.depth();
-                while open.last().is_some_and(|task| task.depth >= depth) {
-                    if let Some(task) = open.pop() {
-                        children.insert(task.preorder, Arc::from(task.lines));
-                        outlines.insert(task.preorder, Arc::from(task.outline));
+                _ => {
+                    let mut tasks: Vec<_> = hits
+                        .filter_map(|hit| Task::from_block(hit.block, hit.facts?, &mut local_times))
+                        .collect();
+                    Self::build_task_outlines(page, &mut tasks);
+                    TaskGroup {
+                        revision,
+                        version: page.version.clone(),
+                        tasks,
                     }
                 }
-                stack.truncate(depth as usize);
-                let text = preview_text(block.text());
-                if let Some(task) = open.last_mut()
-                    && (text.is_some()
-                        || blocks
-                            .get(index + 1)
-                            .is_some_and(|next| next.depth() > depth))
-                {
-                    task.outline.push(OutlineEntry {
-                        fold: BlockFold::new(block.selector().clone(), folds[&block.preorder()]),
-                        bullet: ChildBullet {
-                            text: text.clone().unwrap_or_default(),
-                            level: depth - task.depth,
-                        },
-                        task: identities.get(&block.preorder()).cloned(),
-                    });
-                }
-                if positions.contains(&block.preorder()) {
-                    if depth > 0 {
-                        titles.insert(
-                            block.preorder(),
-                            stack
-                                .iter()
-                                .map(|(text, _)| parent_title(text).to_owned())
-                                .collect(),
-                        );
-                    }
-                    open.push(OpenTask {
-                        preorder: block.preorder(),
-                        depth,
-                        lines: Vec::new(),
-                        outline: Vec::new(),
-                    });
-                } else if let Some(task) = open.last_mut()
-                    && let Some(text) = text
-                {
-                    task.lines.push(ChildBullet {
-                        text,
-                        level: depth - task.depth,
-                    });
-                }
-                stack.push((block.text(), depth));
-            }
-            while let Some(task) = open.pop() {
-                children.insert(task.preorder, Arc::from(task.lines));
-                outlines.insert(task.preorder, Arc::from(task.outline));
-            }
-            for index in indices {
-                let task = &mut tasks[index];
-                let preorder = task.block.preorder();
-                task.ancestors = titles.get(&preorder).cloned().unwrap_or_default();
-                task.children = children.get(&preorder).cloned().unwrap_or_default();
-                task.outline = outlines.get(&preorder).cloned().unwrap_or_default();
-                task.fold.collapsed = folds.get(&preorder).copied().unwrap_or_default();
-            }
-            self.pages.insert(
-                key,
-                PageCache {
-                    revision: page_revision,
-                    titles,
-                    children,
-                    outlines,
-                    folds,
-                },
-            );
+            };
+            tasks.extend_from_slice(&group.tasks);
+            groups.insert(name, group);
         }
+        self.task_groups = groups;
         Ok(tasks)
+    }
+
+    fn build_task_outlines(page: &FactPage, tasks: &mut [Task]) {
+        let identities: HashMap<_, _> = tasks
+            .iter()
+            .map(|task| (task.block.preorder(), task.id().clone()))
+            .collect();
+        for task in tasks {
+            let preorder = task.block.preorder();
+            task.journal_date = page
+                .metadata
+                .journal_date()
+                .and_then(|day| NaiveDate::from_ymd_opt(day.year() as i32, day.month(), day.day()));
+            task.ancestors = page
+                .ancestors(preorder)
+                .into_iter()
+                .map(|parent| parent_title(parent.block.text()).to_owned())
+                .collect();
+            task.fold.collapsed = page.blocks()[preorder as usize].collapsed;
+            let mut pending: Vec<_> = page.children(preorder).collect();
+            pending.reverse();
+            let (mut children, mut outline) = (Vec::new(), Vec::new());
+            while let Some(child) = pending.pop() {
+                let pos = child.block.preorder();
+                let id = identities.get(&pos).cloned();
+                let text = preview_text(&child.editable_text);
+                if text.is_some() || page.children(pos).next().is_some() {
+                    let bullet = ChildBullet {
+                        text: text.unwrap_or_default(),
+                        level: child.block.depth() - task.block.depth(),
+                    };
+                    if id.is_none() && !bullet.text.is_empty() {
+                        children.push(bullet.clone());
+                    }
+                    outline.push(OutlineEntry {
+                        bullet,
+                        task: id.clone(),
+                        fold: BlockFold::new(child.block.selector().clone(), child.collapsed),
+                    });
+                }
+                if id.is_none() {
+                    let start = pending.len();
+                    pending.extend(page.children(pos));
+                    pending[start..].reverse();
+                }
+            }
+            task.children = children.into();
+            task.outline = outline.into();
+        }
     }
 
     pub fn reload_paths(
@@ -855,13 +742,10 @@ impl TaskStore {
     ///
     /// The block exists by the time this runs, so a failure here must not read as "nothing
     /// happened": a retry would add the task a second time.
-    fn root_reference(&mut self, page: &str) -> Result<String> {
-        let blocks = self
-            .graph
-            .reads(Freshness::LastScan)
-            .page_blocks(page)?
-            .into_value()
-            .unwrap_or_default();
+    fn root_reference(&mut self, page: &str, revision: u64) -> Result<String> {
+        let blocks = self.graph.reads(Freshness::LastScan).page_blocks(page)?;
+        ensure!(blocks.meta().revision() == revision, TaskEditError::Stale);
+        let blocks = blocks.into_value().unwrap_or_default();
         let last = blocks
             .iter()
             .rev()
@@ -878,8 +762,8 @@ impl TaskStore {
 
     /// The caller's answer for a page-root create, including the "already written" failure.
     fn create_at_root(&mut self, page: String, text: &str) -> Result<CreateResult> {
-        self.graph.append_block(&page, text)?;
-        match self.root_reference(&page) {
+        let revision = self.graph.append_block(&page, text)?.meta().revision();
+        match self.root_reference(&page, revision) {
             Ok(id) => Ok(CreateResult {
                 id,
                 page,

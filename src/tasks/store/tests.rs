@@ -532,6 +532,34 @@ fn external_parent_rewrite_refreshes_context_for_unchanged_task_text() {
 }
 
 #[test]
+fn refresh_reuses_only_unchanged_task_outlines() {
+    let (_tmp, mut store, _) = fixture();
+    let one = PathBuf::from("pages/One.md");
+    let two = PathBuf::from("pages/Two.md");
+    fs::write(store.root().join(&one), "- TODO One\n  - Before\n").unwrap();
+    fs::write(store.root().join(&two), "- TODO Two\n  - Untouched\n").unwrap();
+    let before = store.list(date(1), true).unwrap();
+    fs::write(store.root().join(&one), "- TODO One\n  - After\n").unwrap();
+    let after = store.reload_paths(date(1), &[one]).unwrap().unwrap();
+    let find = |tasks: &[Task], title| {
+        tasks
+            .iter()
+            .find(|task| task.title == title)
+            .unwrap()
+            .outline
+            .clone()
+    };
+    assert!(!std::sync::Arc::ptr_eq(
+        &find(&before, "One"),
+        &find(&after, "One")
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &find(&before, "Two"),
+        &find(&after, "Two")
+    ));
+}
+
+#[test]
 fn groups_status_spellings_without_rewriting_existing_markers() {
     let (_tmp, mut store, file) = fixture();
     let before = format!(

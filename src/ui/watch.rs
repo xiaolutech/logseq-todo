@@ -6,6 +6,7 @@ use std::{
 
 use async_channel::Receiver;
 use gpui::{Context, Task};
+use logseq_graph::source::GraphSource;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::TodoApp;
@@ -58,15 +59,7 @@ impl FileChanges {
             {
                 relevant = true;
                 self.full = true;
-            } else if path.components().count() == 2
-                && (path.starts_with("pages") || path.starts_with("journals"))
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-                && path
-                    .file_name()
-                    .is_some_and(|name| !name.as_encoded_bytes().starts_with(b"."))
-            {
+            } else if GraphSource::is_page_path(path) {
                 relevant = true;
                 self.paths.insert(path.to_owned());
             }
