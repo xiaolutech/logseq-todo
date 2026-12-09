@@ -403,3 +403,23 @@ fn two_cards_under_one_parent_name_their_trails_apart(cx: &mut gpui::TestAppCont
         "each card should get its own row"
     );
 }
+
+#[gpui::test]
+fn a_fenced_answer_draws_on_a_code_surface(cx: &mut gpui::TestAppContext) {
+    let (_graph, view, mut window) = open_revealed(
+        cx,
+        concat!(
+            "- Parent\n",
+            "  - Prompt #card\n",
+            "    - Here is the name:\n",
+            "      ```js\n",
+            "      const name = `Ada`;\n",
+            "      ```\n",
+        ),
+    );
+    draw(&view, &mut window);
+    assert!(
+        window.debug_bounds("block-code").is_some(),
+        "the answer draws its fence as code instead of inline Markdown"
+    );
+}

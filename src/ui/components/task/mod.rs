@@ -4,6 +4,7 @@ mod block_text;
 mod bullet;
 mod children;
 mod details;
+mod fence;
 mod fold;
 mod highlight;
 mod marker;
@@ -39,6 +40,8 @@ pub(in crate::ui) fn repeat_target(task: &Task) -> (PlanningKind, Option<Repeat>
 }
 
 pub(in crate::ui) use block_text::BlockText;
+#[cfg(test)]
+pub(in crate::ui) use block_text::{Piece, pieces};
 pub(in crate::ui) use details::{RepeatEditorAction, TaskDetails, TaskDetailsEvent};
 #[cfg(test)]
 pub(in crate::ui) use menu::task_menu_item;

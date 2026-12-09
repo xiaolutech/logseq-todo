@@ -3,7 +3,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use super::highlight::render_inline;
+use super::highlight::{Inline, render_inline};
 use crate::ui::theme::{Palette, Tokens};
 
 /// Logseq block text with its inline Markdown rendered and its external links clickable.
@@ -11,7 +11,11 @@ use crate::ui::theme::{Palette, Tokens};
 /// Text without links stays a plain `StyledText`: `InteractiveText` installs a hover listener
 /// that notifies the view on every pointer move, which a long list should not pay for.
 pub(super) fn rich_text(id: ElementId, source: String, p: Palette) -> AnyElement {
-    let inline = render_inline(&source, p);
+    rich_inline(id, render_inline(&source, p))
+}
+
+/// The element for block text whose inline Markdown is already parsed.
+pub(super) fn rich_inline(id: ElementId, inline: Inline) -> AnyElement {
     let styled = StyledText::new(inline.text)
         .with_highlights(inline.highlights)
         .with_font_family_overrides(inline.monospace);
