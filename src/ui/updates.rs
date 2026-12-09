@@ -44,6 +44,36 @@ impl Status {
     }
 }
 
+/// What the settings row says while a downloaded update waits to be applied.
+///
+/// macOS restarts into the installed build, while Windows has staged an Inno Setup installer and
+/// the button closes the app to let it run. The row used the macOS words on both, so a Windows
+/// user was told the update was installed and offered a restart that would instead quit the app
+/// and open an installer. Take the platform as a value rather than reading `cfg!` here, so a macOS
+/// test run covers the Windows words too.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn restart_copy(windows: bool, failed: bool, can_restart: bool) -> &'static str {
+    match (windows, failed, can_restart) {
+        (true, true, _) => "update-windows-launch-failed-short",
+        (true, false, true) => "update-windows-ready-short",
+        (true, false, false) => "update-windows-finish-editing-short",
+        (false, true, _) => "update-restart-failed-short",
+        // macOS keeps the row's installed wording when editing blocks the restart; the banner
+        // above the list is what says why the button is disabled.
+        (false, false, _) => "update-installed-short",
+    }
+}
+
+/// The label on the row's button: what pressing it actually does on this platform.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn restart_action(windows: bool) -> &'static str {
+    if windows {
+        "update-windows-launch"
+    } else {
+        "update-restart"
+    }
+}
+
 impl Updates {
     pub(super) fn load(config: &Config, show_whats_new: bool) -> Self {
         Self {

@@ -278,3 +278,56 @@ fn the_check_answer_stays_in_the_update_row(cx: &mut gpui::TestAppContext) {
         );
     }
 }
+
+/// The row's sentence and button name the step the platform actually takes. Windows quits the app
+/// and lets the staged Inno Setup installer run, so it must not borrow macOS's "Update installed"
+/// and "Restart"; the row reads these words from the catalogs.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[test]
+fn the_update_row_names_the_install_step_of_each_platform() {
+    use crate::ui::updates::{restart_action, restart_copy};
+
+    // Windows: ready, blocked by an edit in progress, and an installer that would not launch.
+    assert_eq!(
+        restart_copy(true, false, true),
+        "update-windows-ready-short"
+    );
+    assert_eq!(
+        restart_copy(true, false, false),
+        "update-windows-finish-editing-short"
+    );
+    assert_eq!(
+        restart_copy(true, true, true),
+        "update-windows-launch-failed-short"
+    );
+    assert_eq!(
+        restart_copy(true, true, false),
+        "update-windows-launch-failed-short"
+    );
+    assert_eq!(restart_action(true), "update-windows-launch");
+
+    // macOS keeps the wording it had.
+    assert_eq!(restart_copy(false, false, true), "update-installed-short");
+    assert_eq!(restart_copy(false, false, false), "update-installed-short");
+    assert_eq!(
+        restart_copy(false, true, true),
+        "update-restart-failed-short"
+    );
+    assert_eq!(restart_action(false), "update-restart");
+
+    // The keys are messages, not fallbacks to the bare key.
+    let english = Locale::available()
+        .find(|locale| locale.code() == "en")
+        .expect("the English catalog");
+    for key in [
+        "update-windows-ready-short",
+        "update-windows-finish-editing-short",
+        "update-windows-launch-failed-short",
+    ] {
+        assert_ne!(
+            english.text(key),
+            key,
+            "{key} is not in the English catalog"
+        );
+    }
+}

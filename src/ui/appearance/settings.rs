@@ -21,6 +21,8 @@ use crate::locale::Locale;
 use crate::ui::appearance::home_path;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 use crate::ui::updates::Status;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::ui::updates::{restart_action, restart_copy};
 use crate::ui::widgets::glyph;
 use crate::update::VERSION;
 
@@ -413,6 +415,7 @@ impl TodoApp {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::Restart(_, failed) => {
                 let can_restart = self.can_restart_update();
+                let windows = cfg!(target_os = "windows");
                 control = control
                     .child(self.update_status(
                         if *failed {
@@ -421,11 +424,7 @@ impl TodoApp {
                             "settings-update-status-installed"
                         },
                         None,
-                        lang.text(if *failed {
-                            "update-restart-failed-short"
-                        } else {
-                            "update-installed-short"
-                        }),
+                        lang.text(restart_copy(windows, *failed, can_restart)),
                         if *failed { p.red } else { p.muted },
                     ))
                     .child(
@@ -434,7 +433,7 @@ impl TodoApp {
                             .small()
                             .ghost()
                             .disabled(!can_restart)
-                            .label(lang.text("update-restart"))
+                            .label(lang.text(restart_action(windows)))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.restart_after_update(cx);
                             })),
