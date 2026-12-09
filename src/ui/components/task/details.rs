@@ -185,7 +185,7 @@ impl RenderOnce for TaskDetails {
                                     .mt_3()
                                     .debug_selector(|| "zoom-own-preview".into())
                                     .child(BlockText {
-                                        id: "zoom-own-preview".into(),
+                                        name: "zoom-own-preview".into(),
                                         text: body.to_owned(),
                                         clamp_prose: false,
                                         locale: self.locale,

@@ -338,7 +338,7 @@ impl TodoApp {
                                 .child(
                                     div().font_weight(FontWeight::MEDIUM).child(
                                         BlockText::new(
-                                            ElementId::Name(format!("cards-row-{index}").into()),
+                                            format!("cards-row-{index}"),
                                             &card.front,
                                             lang,
                                             p,
@@ -463,12 +463,7 @@ impl TodoApp {
                         .enumerate()
                         .map(|(index, (depth, text))| {
                             div().pl(px(*depth as f32 * 16.)).py_1().min_w_0().child(
-                                BlockText::new(
-                                    ElementId::Name(format!("cards-answer-{index}").into()),
-                                    text,
-                                    lang,
-                                    p,
-                                ),
+                                BlockText::new(format!("cards-answer-{index}"), text, lang, p),
                             )
                         }),
                 );
@@ -585,15 +580,9 @@ fn source(card: &Card, lang: Locale, p: Palette, ink: u32) -> impl IntoElement {
             trail = trail.child(div().text_color(rgb(ink)).child("›"));
         }
         trail = trail.child(
-            div().text_color(rgb(ink)).child(
-                BlockText::new(
-                    ElementId::Name(format!("cards-source-{index}").into()),
-                    block,
-                    lang,
-                    p,
-                )
-                .clamped(),
-            ),
+            div()
+                .text_color(rgb(ink))
+                .child(BlockText::new(format!("cards-source-{index}"), block, lang, p).clamped()),
         );
     }
     trail

@@ -124,10 +124,8 @@ impl RenderOnce for TaskOutline {
                                         ))
                                         .when(!task.directives().is_empty(), |el| {
                                             el.child(BlockText {
-                                                id: ElementId::named_usize(
-                                                    "outline-task-directives",
-                                                    index,
-                                                ),
+                                                name: format!("outline-task-directives-{index}")
+                                                    .into(),
                                                 text: task.directives().to_owned(),
                                                 clamp_prose: false,
                                                 locale,
@@ -150,7 +148,7 @@ impl RenderOnce for TaskOutline {
                                 .text_size(Tokens::TEXT_DETAIL_SMALL)
                                 .line_height(px(22.))
                                 .child(BlockText {
-                                    id: ElementId::named_usize("outline-text", index),
+                                    name: format!("outline-text-{index}").into(),
                                     text: row.text,
                                     clamp_prose: false,
                                     locale,

@@ -68,7 +68,7 @@ impl RenderOnce for ChildPreview {
                 .line_height(px(21.))
                 .text_color(rgb(p.muted))
                 .child(BlockText {
-                    id: ElementId::named_usize("task-child-text", index),
+                    name: format!("task-child-text-{index}").into(),
                     text: child.text().to_owned(),
                     clamp_prose: true,
                     locale,

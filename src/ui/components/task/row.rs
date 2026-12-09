@@ -167,7 +167,7 @@ impl RenderOnce for TaskRow {
             )
             .when(!task.directives().is_empty(), |el| {
                 el.child(div().ml(gutter).child(BlockText {
-                    id: "task-row-directives".into(),
+                    name: "task-row-directives".into(),
                     text: task.directives().to_owned(),
                     clamp_prose: false,
                     locale: self.locale,
