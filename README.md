@@ -3,8 +3,6 @@
 A GPUI desktop task manager for Logseq **Markdown** graphs. (DB graphs are out of scope: this is a
 companion to the Markdown workflow.)
 
-![Logseq Todo](docs/screenshot.png)
-
 ## Features
 
 - Views: Today, Overdue, Upcoming, Anytime, Someday, plus by status
