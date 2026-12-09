@@ -4,6 +4,43 @@ use gpui::{point, size};
 
 use super::*;
 
+/// Draws the app, which is what rebuilds the rows a view shows.
+fn draw(view: &Entity<TodoApp>, window: &mut gpui::VisualTestContext) {
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+}
+
+/// The rows a view shows, the rows under its completed header, and that header's count.
+fn shown(
+    view: &Entity<TodoApp>,
+    window: &mut gpui::VisualTestContext,
+) -> (Vec<String>, Vec<String>, usize) {
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let (mut rows, mut finished, mut count) = (Vec::new(), Vec::new(), 0);
+        let mut in_completed = false;
+        for entry in &app.entries {
+            match *entry {
+                appearance::Entry::Completed(shown) => {
+                    count = shown;
+                    in_completed = true;
+                }
+                appearance::Entry::Task { index } => {
+                    let title = app.tasks[index].title.clone();
+                    if in_completed {
+                        finished.push(title);
+                    } else {
+                        rows.push(title);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (rows, finished, count)
+    })
+}
+
 #[gpui::test]
 fn only_views_that_pin_a_day_list_finished_work(cx: &mut gpui::TestAppContext) {
     let (_graph, view, mut window) = open_graph(
@@ -24,41 +61,10 @@ fn only_views_that_pin_a_day_list_finished_work(cx: &mut gpui::TestAppContext) {
             "  SCHEDULED: <2027-03-01 Mon>\n",
         ),
     );
-    let draw = |window: &mut gpui::VisualTestContext| {
-        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-            view.clone().into_element()
-        });
-    };
-    // The rows a view draws, the rows under its completed header, and that header's count.
-    let shown = |window: &mut gpui::VisualTestContext| {
-        window.update(|_, cx| {
-            let app = view.read(cx);
-            let (mut rows, mut finished, mut count) = (Vec::new(), Vec::new(), 0);
-            let mut in_completed = false;
-            for entry in &app.entries {
-                match *entry {
-                    appearance::Entry::Completed(shown) => {
-                        count = shown;
-                        in_completed = true;
-                    }
-                    appearance::Entry::Task { index } => {
-                        let title = app.tasks[index].title.clone();
-                        if in_completed {
-                            finished.push(title);
-                        } else {
-                            rows.push(title);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            (rows, finished, count)
-        })
-    };
-    draw(&mut window);
+    draw(&view, &mut window);
     // Today logs the day itself, so the task finished today is under its completed header.
     assert_eq!(
-        shown(&mut window),
+        shown(&view, &mut window),
         (Vec::<String>::new(), vec!["finished today".to_owned()], 1)
     );
     let expected = [
@@ -76,10 +82,65 @@ fn only_views_that_pin_a_day_list_finished_work(cx: &mut gpui::TestAppContext) {
     ];
     for (kind, rows, finished, count) in expected {
         window.update(|window, cx| view.update(cx, |app, cx| app.switch_view(kind, window, cx)));
-        draw(&mut window);
-        assert_eq!(shown(&mut window), (rows, finished, count), "{kind:?}");
+        draw(&view, &mut window);
+        assert_eq!(
+            shown(&view, &mut window),
+            (rows, finished, count),
+            "{kind:?}"
+        );
     }
     // The sidebar count and the list agree: the badge counts the work that is left, and nothing
     // in this view is finished.
     window.update(|_, cx| assert_eq!(view.read(cx).view_count(View::Overdue), 1));
+}
+
+#[gpui::test]
+fn finishing_a_task_in_overdue_keeps_its_row_only_while_it_leaves(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+    use logseq_todo::tasks::Change;
+
+    // The undo toast is a deferred layer, so this test runs the rooted window the app runs and
+    // lets it draw itself instead of drawing the task list on its own.
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- TODO still owed\n  SCHEDULED: <2021-10-22 Fri>\n");
+    let executor = cx.executor().clone();
+    window
+        .update(|window, cx| view.update(cx, |app, cx| app.switch_view(View::Overdue, window, cx)));
+    // A keystroke draws the next frame; the row it does not touch is what the view lists.
+    window.simulate_keystrokes("j");
+    assert_eq!(
+        shown(&view, &mut window),
+        (vec!["still owed".to_owned()], Vec::new(), 0)
+    );
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let index = app
+                .tasks
+                .iter()
+                .position(|task| task.title == "still owed")
+                .unwrap();
+            app.update_graph(Some((index, Change::Status(TaskMarker::Done))), cx);
+        })
+    });
+    window.simulate_keystrokes("j");
+    // The row holds its place while it leaves, so the pointer is not left over another task, and
+    // it is not filed as finished work in the view either.
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .motion
+                .as_ref()
+                .is_some_and(|motion| motion.leaving)
+        );
+    });
+    assert_eq!(
+        shown(&view, &mut window),
+        (vec!["still owed".to_owned()], Vec::new(), 0)
+    );
+    executor.advance_clock(std::time::Duration::from_millis(2000));
+    window.simulate_keystrokes("j");
+    assert_eq!(
+        shown(&view, &mut window),
+        (Vec::<String>::new(), Vec::new(), 0)
+    );
 }
