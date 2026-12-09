@@ -2,6 +2,18 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [Unreleased]
+
+### Fixed
+
+- Overdue and Someday list only the work that is left: a finished task no longer piles up there as an ever-growing completed section. Today still logs the day's completions, and Upcoming still keeps work finished ahead of its day.
+
+<!-- lang:zh -->
+
+### 修复
+
+- 「已逾期」和「以后」只列还没做完的事：已完成的任务不再在里面越堆越多、变成一份只增不减的记录。当天完成的仍在「今天」里，提前做完的仍在「即将到期」里。
+
 ## [0.9.4] - 2026-12-09
 
 ### Changed

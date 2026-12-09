@@ -175,7 +175,10 @@ impl TodoApp {
     }
 
     fn completed_in_current_view(&self, task: &Task) -> bool {
+        // A view that lists no finished work shows none, whatever this session remembers: that
+        // memory exists so a row keeps its place while it is being finished and undone.
         task.status == TaskMarker::Done
+            && self.view.lists_completed()
             && (completed_in_view(self.view, task, self.today, self.activity.time(task))
                 || self
                     .completed

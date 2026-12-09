@@ -263,10 +263,26 @@ pub fn work_status(marker: TaskMarker) -> Option<TaskMarker> {
     })
 }
 
+impl View {
+    /// Whether the view keeps finished work at all.
+    ///
+    /// A finished task needs a day to belong to, so only views that pin a bounded set of days can
+    /// list one: Today is a single day, and Upcoming answers one day per group. Overdue and
+    /// Someday span every day before or after today, so a completion listed there by its planned
+    /// date never leaves, and the view fills with everything ever finished instead of the work
+    /// that is left. Today already logs the day's completions, so those open-ended views stay
+    /// active-work only.
+    pub fn lists_completed(self) -> bool {
+        matches!(self, Self::Today | Self::Upcoming)
+    }
+}
+
 /// Whether `task` counts as completed in `view`.
 ///
-/// The Today view only counts a completion recorded today, while other views go by the planned
-/// date. `completed_at` is the completion instant in microseconds since the Unix epoch.
+/// The Today view only counts a completion recorded today, while a view that pins a day goes by
+/// the planned date. Views that span an open range list no finished work at all; see
+/// [`View::lists_completed`]. `completed_at` is the completion instant in microseconds since the
+/// Unix epoch.
 pub fn completed_in_view(
     view: View,
     task: &Task,
@@ -278,7 +294,7 @@ pub fn completed_in_view(
             .and_then(DateTime::from_timestamp_micros)
             .is_some_and(|time| time.with_timezone(&Local).date_naive() == today)
     } else {
-        view.matches_date(task, today)
+        view.lists_completed() && view.matches_date(task, today)
     }
 }
 
@@ -717,7 +733,9 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(visible, ["completed today"]);
         let yesterday = task(&tasks, "completed yesterday");
-        assert!(completed_in_view(View::Overdue, yesterday, today(), None));
+        // Overdue keeps work that is left. A finished task is not waiting there any more, however
+        // long ago it was planned: it stays in the DONE status view's activity log.
+        assert!(!completed_in_view(View::Overdue, yesterday, today(), None));
     }
 
     #[test]
@@ -789,42 +807,54 @@ mod tests {
     }
 
     #[test]
-    fn completed_in_view_elsewhere_follows_the_planned_date() {
+    fn completed_in_view_keeps_only_views_that_pin_a_day() {
         let (_graph, tasks) = load(concat!(
             "- DONE overdue\n",
             "  SCHEDULED: <2021-10-21 Thu>\n",
             "- DONE planned today\n",
             "  SCHEDULED: <2026-12-01 Tue>\n",
-            "- DONE planned later\n",
+            "- DONE planned in two weeks\n",
             "  SCHEDULED: <2026-12-10 Thu>\n",
+            "- DONE planned far out\n",
+            "  SCHEDULED: <2027-03-01 Mon>\n",
         ));
-        let overdue = task(&tasks, "overdue");
-        let planned = task(&tasks, "planned today");
-        let later = task(&tasks, "planned later");
-        // Outside Today, the completion timestamp is irrelevant and the planned date decides.
-        assert!(completed_in_view(View::Overdue, overdue, today(), None));
-        assert!(completed_in_view(
-            View::Overdue,
-            overdue,
-            today(),
-            Some(local_instant(today(), 12))
-        ));
-        // Today ignores the planned date: only a completion recorded today counts.
-        assert!(completed_in_view(
-            View::Today,
-            planned,
-            today(),
-            Some(local_instant(today(), 12))
-        ));
-        assert!(!completed_in_view(View::Today, planned, today(), None));
-        assert!(completed_in_view(View::Upcoming, later, today(), None));
+        let titles = |views: &[View]| {
+            tasks
+                .iter()
+                .filter(|task| {
+                    views
+                        .iter()
+                        .any(|&view| completed_in_view(view, task, today(), None))
+                })
+                .map(|task| task.title.as_str())
+                .collect::<Vec<_>>()
+        };
+        // Today is one day and Upcoming pins a day per group; nothing else pins a day at all.
+        assert_eq!(
+            View::PLANNING
+                .into_iter()
+                .filter(|view| view.lists_completed())
+                .collect::<Vec<_>>(),
+            [View::Today, View::Upcoming]
+        );
+        // Overdue and Someday span every day before or after today, so a completion listed there
+        // by its planned date would never leave and the view would fill with finished work.
+        for view in [View::Overdue, View::Someday, View::Anytime, View::Calendar] {
+            let completed = tasks
+                .iter()
+                .filter(|task| {
+                    completed_in_view(view, task, today(), Some(local_instant(today(), 12)))
+                })
+                .count();
+            assert_eq!(completed, 0, "{view:?} lists finished work");
+        }
+        // Upcoming keeps a task finished ahead of the day it was planned for.
+        assert_eq!(titles(&[View::Upcoming]), ["planned in two weeks"]);
         // A status view matches by status, not by date, so its tasks are never listed by date.
-        assert!(!completed_in_view(
-            View::Status(TaskMarker::Done),
-            planned,
-            today(),
-            None
-        ));
+        assert_eq!(
+            titles(&[View::Status(TaskMarker::Done)]),
+            Vec::<&str>::new()
+        );
     }
 
     #[test]

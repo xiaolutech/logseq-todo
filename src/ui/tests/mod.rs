@@ -3,6 +3,7 @@
 mod block_text;
 mod cards;
 mod chrome;
+mod completed;
 mod editor;
 mod focus;
 mod notices;

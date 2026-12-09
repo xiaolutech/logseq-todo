@@ -21,3 +21,4 @@ decision the README, the code or another ADR already states is not repeated here
 | [0014](0014-serve-mcp-over-stdio.md) | Serve MCP over stdio without the app | Accepted |
 | [0015](0015-machine-state-lives-beside-the-graph.md) | Keep machine-local coordination state beside the graph | Accepted |
 | [0016](0016-no-property-of-its-own.md) | Write no property of the app's own | Accepted |
+| [0017](0017-completed-work-belongs-to-a-day.md) | Keep finished work only in views that pin a day | Accepted |
