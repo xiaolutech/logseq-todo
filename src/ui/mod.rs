@@ -351,7 +351,7 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.surface == Some(Surface::Cards) && self.card_key_down(event, cx) {
+        if self.surface == Some(Surface::Cards) && self.card_key_down(event, window, cx) {
             cx.stop_propagation();
             return;
         }

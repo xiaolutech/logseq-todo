@@ -1,7 +1,10 @@
 use std::collections::VecDeque;
 
 use chrono::NaiveDate;
-use gpui::{Context, ElementId, FontWeight, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui::{
+    Context, ElementId, FocusHandle, FontWeight, KeyDownEvent, Role, Window, div, prelude::*, px,
+    rgb,
+};
 use gpui_component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -52,6 +55,22 @@ struct Review {
     total: usize,
     revealed: bool,
     saving: bool,
+    /// One focus handle per grade, in [`RATINGS`] order. They are made with the review so a tab
+    /// stop keeps its identity across redraws, which is what lets Tab walk F → T → R.
+    grade_focus: [FocusHandle; RATINGS.len()],
+    /// The two controls a graded card leaves behind, kept with the review so a save can hand the
+    /// keyboard to one of them.
+    answer_focus: FocusHandle,
+    back_focus: FocusHandle,
+}
+
+/// Where the keyboard goes once a grade has been saved and its tile is gone from the page.
+#[derive(Clone, Copy)]
+enum Landing {
+    /// The next card's "Show answer", so `s` still reveals it without reaching for the page.
+    Answer,
+    /// "Back to cards", when the save ended the queue.
+    Back,
 }
 
 #[derive(Default)]
@@ -60,6 +79,9 @@ pub(super) struct Cards {
     loaded: bool,
     tab: Tab,
     review: Option<Review>,
+    /// Set by a successful save and taken by the next frame, which is the only place with a
+    /// window to move focus in.
+    landing: Option<Landing>,
     error: Option<String>,
 }
 
@@ -105,9 +127,10 @@ impl TodoApp {
         let did_review = reviewed.is_some();
         let mut reviewed_page = None;
         if let Some(result) = reviewed {
+            let saved = result.is_ok();
             if let Some(review) = self.cards.review.as_mut() {
                 review.saving = false;
-                if result.is_ok() {
+                if saved {
                     reviewed_page = review.queue.pop_front().map(|card| card.page);
                     review.revealed = false;
                 }
@@ -115,6 +138,17 @@ impl TodoApp {
             if let Err(error) = result {
                 self.cards.error = Some(self.locale.error("error-review-card", error));
                 review_failed = true;
+            }
+            // The graded tile is gone from the page, so the keyboard would fall back to the
+            // window root and the surface's own shortcuts would stop answering. Hand focus to a
+            // control that stays: the next answer's button, or Back when the queue is empty. A
+            // save that failed leaves the tile in place, so focus must not move.
+            if saved && let Some(review) = self.cards.review.as_ref() {
+                self.cards.landing = Some(if review.queue.is_empty() {
+                    Landing::Back
+                } else {
+                    Landing::Answer
+                });
             }
         }
         self.cards.loaded = true;
@@ -148,7 +182,7 @@ impl TodoApp {
         }
     }
 
-    fn start_cards(&mut self, cx: &mut Context<Self>) {
+    fn start_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.card_time().timestamp();
         let queue: VecDeque<_> = self
             .cards
@@ -159,21 +193,38 @@ impl TodoApp {
             .cloned()
             .collect();
         if !queue.is_empty() {
+            let answer_focus = cx.focus_handle().tab_stop(true);
             self.cards.review = Some(Review {
                 total: queue.len(),
                 queue,
                 revealed: false,
                 saving: false,
+                grade_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                answer_focus: answer_focus.clone(),
+                back_focus: cx.focus_handle().tab_stop(true),
             });
+            // The button that started the review leaves the page with it. Hand the keyboard to
+            // the review's own first decision, or a reader who got here with Enter would be left
+            // on a control that no longer exists.
+            answer_focus.focus(window, cx);
         }
         cx.notify();
     }
 
-    fn reveal_card(&mut self, cx: &mut Context<Self>) {
-        if let Some(review) = self.cards.review.as_mut() {
-            review.revealed = true;
-            cx.notify();
+    fn reveal_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        if review.revealed {
+            return;
         }
+        review.revealed = true;
+        // The button that revealed the answer is the one the reader was on, and it leaves the page
+        // with the answer. Focus moves to the page's next decision, which also keeps the surface's
+        // own shortcuts answering: a window whose focused element is gone dispatches past them.
+        let first = review.grade_focus[0].clone();
+        first.focus(window, cx);
+        cx.notify();
     }
 
     fn rate_card(&mut self, score: u8, cx: &mut Context<Self>) {
@@ -195,7 +246,12 @@ impl TodoApp {
         }
     }
 
-    pub(super) fn card_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    pub(super) fn card_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(review) = &self.cards.review else {
             return false;
         };
@@ -207,7 +263,7 @@ impl TodoApp {
             return false;
         }
         match event.keystroke.key.as_str() {
-            "s" if !review.revealed => self.reveal_card(cx),
+            "s" if !review.revealed => self.reveal_card(window, cx),
             key if review.revealed => {
                 let Some((score, _, _)) = RATINGS
                     .iter()
@@ -266,7 +322,24 @@ impl TodoApp {
             .child(div().text_color(rgb(p.muted)).child(due.to_string()))
     }
 
-    pub(super) fn cards_page(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn cards_page(
+        &mut self,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // A grade that saved has left the page with the focus it held, and a window whose focus
+        // is gone dispatches to the outer root, past this surface's key listener. This frame is
+        // the first one with a window, so it hands the keyboard to a control that stays.
+        if let Some(landing) = self.cards.landing.take() {
+            let focus = self.cards.review.as_ref().map(|review| match landing {
+                Landing::Answer => review.answer_focus.clone(),
+                Landing::Back => review.back_focus.clone(),
+            });
+            if let Some(focus) = focus {
+                focus.focus(window, cx);
+            }
+        }
         let lang = self.locale;
         let now = self.card_time();
         let mut body = div().flex().flex_col().gap_3();
@@ -274,7 +347,7 @@ impl TodoApp {
             body = body.child(div().text_color(rgb(p.red)).child(error.clone()));
         }
         if let Some(review) = &self.cards.review {
-            body = body.child(self.review_page(review, &now, p, cx));
+            body = body.child(self.review_page(review, &now, p, window, cx));
         } else {
             let deck = &self.cards.deck.cards;
             let due = deck
@@ -301,7 +374,7 @@ impl TodoApp {
                         .primary()
                         .disabled(!due)
                         .label(lang.text("cards-start"))
-                        .on_click(cx.listener(|app, _, _, cx| app.start_cards(cx))),
+                        .on_click(cx.listener(|app, _, window, cx| app.start_cards(window, cx))),
                 ),
             );
             let mut rows = deck
@@ -327,8 +400,15 @@ impl TodoApp {
                         .border_1()
                         .border_color(rgb(p.line))
                         .rounded(Tokens::RADIUS_XL)
-                        .children(rows.enumerate().map(|(index, card)| {
+                        .children(rows.map(|card| {
+                            // Every element a row draws is named after the card, so two rows that
+                            // share a page or a parent still keep their accessibility nodes
+                            // apart, and the row's own id scopes its subtree.
+                            let name = card_name(card);
+                            let row = name.clone();
                             div()
+                                .id(ElementId::Name(row.clone().into()))
+                                .debug_selector(move || row.clone())
                                 .flex()
                                 .flex_col()
                                 .px_3()
@@ -338,7 +418,7 @@ impl TodoApp {
                                 .child(
                                     div().font_weight(FontWeight::MEDIUM).child(
                                         BlockText::new(
-                                            format!("cards-row-{index}"),
+                                            format!("{name}-front"),
                                             &card.front,
                                             lang,
                                             p,
@@ -350,7 +430,7 @@ impl TodoApp {
                                     div()
                                         .text_size(Tokens::TEXT_SMALL)
                                         .text_color(rgb(p.muted))
-                                        .child(source(card, lang, p, p.muted)),
+                                        .child(source(card, &name, lang, p, p.muted)),
                                 )
                         })),
                 );
@@ -388,16 +468,22 @@ impl TodoApp {
         review: &Review,
         now: &ZonedDateTime,
         p: Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let lang = self.locale;
         let back = Button::new("cards-back")
             .small()
             .ghost()
+            .track_focus(&review.back_focus)
             .disabled(review.saving)
             .label(lang.text("cards-back"))
-            .on_click(cx.listener(|app, _, _, cx| {
+            .on_click(cx.listener(|app, _, window, cx| {
                 app.cards.review = None;
+                // The review's controls leave with it, taking the focus with them. The page's own
+                // handle is the neutral place the app already returns to, and it keeps the
+                // surface's shortcuts answering.
+                app.focus.focus(window, cx);
                 cx.notify();
             }));
         let mut page = div().flex().flex_col().items_start().gap_3().child(back);
@@ -432,7 +518,7 @@ impl TodoApp {
                 div()
                     .text_size(Tokens::TEXT_SMALL)
                     .text_color(rgb(p.muted))
-                    .child(source(card, lang, p, p.muted)),
+                    .child(source(card, &card_name(card), lang, p, p.muted)),
             )
             .child(
                 div()
@@ -445,8 +531,9 @@ impl TodoApp {
             return page.child(panel).child(
                 Button::new("cards-show-answer")
                     .primary()
+                    .track_focus(&review.answer_focus)
                     .label(lang.text("cards-show-answer"))
-                    .on_click(cx.listener(|app, _, _, cx| app.reveal_card(cx))),
+                    .on_click(cx.listener(|app, _, window, cx| app.reveal_card(window, cx))),
             );
         }
         let answer =
@@ -472,7 +559,7 @@ impl TodoApp {
         // button. The keycap keeps the F/T/R shortcuts visible without smuggling them into the
         // label.
         let mut ratings = div().flex().w_full().gap(Tokens::SPACE_8);
-        for (score, key, label) in RATINGS {
+        for (index, &(score, key, label)) in RATINGS.iter().enumerate() {
             let next = self.cards.deck.preview(card, score, now).and_then(|next| {
                 let next = next.to_zoned_datetime(now.time_zone().clone());
                 NaiveDate::from_ymd_opt(
@@ -492,10 +579,20 @@ impl TodoApp {
                 },
             );
             let tone = grade_tone(p, score);
+            let focus = review.grade_focus[index].clone();
+            let aria = format!("{}, {preview}", lang.text(label));
             ratings = ratings.child(
                 div()
                     .id(ElementId::Name(format!("cards-rate-{key}").into()))
                     .debug_selector(move || format!("cards-rate-{key}"))
+                    .relative()
+                    // A grade is a button: Tab reaches it, Enter and Space choose it, and
+                    // assistive technology reads it as one. `track_focus` makes it focusable for
+                    // the pointer as well; the ring below is what shows where the keyboard is.
+                    .track_focus(&focus)
+                    .role(Role::Button)
+                    .aria_label(aria)
+                    .aria_keyshortcuts(key)
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -511,6 +608,35 @@ impl TodoApp {
                         el.cursor_pointer()
                             .hover(move |el| el.bg(rgb(p.hover)).border_color(rgb(p.rail_line)))
                             .on_click(cx.listener(move |app, _, _, cx| app.rate_card(score, cx)))
+                    })
+                    // Enter and Space choose the grade the keyboard is on, the way a button
+                    // answers a click. The shortcuts still work through `card_key_down`; this is
+                    // the path a reader without them uses.
+                    .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                        let keystroke = &event.keystroke;
+                        if event.is_held
+                            || keystroke.modifiers.control
+                            || keystroke.modifiers.alt
+                            || keystroke.modifiers.platform
+                            || !matches!(keystroke.key.as_str(), "enter" | "space")
+                        {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        app.rate_card(score, cx);
+                    }))
+                    // The ring sits inside the tile's own border rather than replacing it, so
+                    // the border keeps outlining the tile while the ring adds where focus is.
+                    .when(focus.is_focused(window), |el| {
+                        el.child(
+                            div()
+                                .debug_selector(move || format!("cards-rate-{key}-focus"))
+                                .absolute()
+                                .inset(px(1.))
+                                .rounded(Tokens::RADIUS_LG)
+                                .border_2()
+                                .border_color(rgb(p.blue)),
+                        )
                     })
                     .child(
                         div()
@@ -566,11 +692,28 @@ fn grade_tone(p: Palette, score: u8) -> u32 {
     }
 }
 
+/// The name a card's row is drawn under: its page and block path, which are what identify the
+/// card and stay put across redraws.
+///
+/// The page is length-prefixed because a page name may itself read as another page plus a path,
+/// and two cards must never name the same row.
+pub(in crate::ui) fn card_name(card: &Card) -> String {
+    let path = card
+        .path
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join("-");
+    format!("cards-card-{}:{}-{path}", card.page.len(), card.page)
+}
+
 /// Where the card lives, `<page> › <parent> › …`, each block rendered the way its row is.
 ///
 /// The trail reads the way its ancestors do in the list: their text, their inline Markdown, and
-/// the colour the caller gives every line, including the markers and links inside them.
-fn source(card: &Card, lang: Locale, p: Palette, ink: u32) -> impl IntoElement {
+/// the colour the caller gives every line, including the markers and links inside them. `name` is
+/// the row's element name: every block in the trail is named after it, so two rows sharing an
+/// ancestor cannot derive the same accessibility node ids.
+fn source(card: &Card, name: &str, lang: Locale, p: Palette, ink: u32) -> impl IntoElement {
     let mut trail = div().flex().flex_wrap().items_center().gap(px(4.));
     for (index, block) in std::iter::once(card.page.as_str())
         .chain(card.breadcrumb.iter().map(String::as_str))
@@ -579,10 +722,15 @@ fn source(card: &Card, lang: Locale, p: Palette, ink: u32) -> impl IntoElement {
         if index > 0 {
             trail = trail.child(div().text_color(rgb(ink)).child("›"));
         }
+        let block_name = format!("{name}-source-{index}");
         trail = trail.child(
             div()
+                .debug_selector({
+                    let block_name = block_name.clone();
+                    move || block_name.clone()
+                })
                 .text_color(rgb(ink))
-                .child(BlockText::new(format!("cards-source-{index}"), block, lang, p).clamped()),
+                .child(BlockText::new(block_name, block, lang, p).clamped()),
         );
     }
     trail
