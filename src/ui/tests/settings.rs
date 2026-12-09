@@ -30,8 +30,9 @@ fn the_settings_page_shows_every_persisted_choice(cx: &mut gpui::TestAppContext)
         "settings-density-compact",
         "settings-language-en",
         "settings-mcp-enabled",
-        "settings-graph-actions",
         "settings-update-actions",
+        "settings-graph-startup",
+        "settings-graph-startup-value",
         "settings-rescan-graph",
         "settings-version",
     ] {
@@ -160,11 +161,10 @@ fn a_failed_write_is_said_on_the_page_and_can_be_dismissed(cx: &mut gpui::TestAp
     assert!(window.debug_bounds("settings-error").is_none());
 }
 
-/// The graph section names the graph the window has open, not only the one pinned for startup:
-/// opening a graph never wrote the startup pin, so the page used to say "None chosen" beside an
-/// open graph.
+/// The graph the window is looking at belongs to the section, not to a row: the band names it and
+/// keeps the rescan beside it, so the only row below is the startup choice.
 #[gpui::test]
-fn the_graph_section_names_the_open_graph_and_pins_it(cx: &mut gpui::TestAppContext) {
+fn the_graph_band_names_the_open_graph(cx: &mut gpui::TestAppContext) {
     let (_graph, app, mut window) = open_graph(cx, &durable_page("alpha"));
     window.update(|window, cx| {
         app.update(cx, |app, cx| app.open_settings(window, cx));
@@ -172,17 +172,34 @@ fn the_graph_section_names_the_open_graph_and_pins_it(cx: &mut gpui::TestAppCont
     window.run_until_parked();
 
     assert!(
-        window.debug_bounds("settings-graph-open").is_some(),
-        "the open graph is not named on the page"
+        window.debug_bounds("settings-graph-current").is_some(),
+        "the open graph is not named in the section band"
     );
     assert!(
         window.debug_bounds("settings-graph-none").is_none(),
-        "the page still says no graph is open"
+        "the band still says no graph is open"
     );
     assert!(
-        window.debug_bounds("settings-graph-startup-last").is_some(),
-        "nothing is pinned, so startup opens the last graph"
+        window.debug_bounds("settings-graph-startup").is_some(),
+        "the startup row is gone"
     );
+}
+
+/// The startup row holds one value with its state, and one control: follow the last graph opened
+/// until the open graph is pinned, then stop pinning it.
+#[gpui::test]
+fn the_startup_row_follows_the_last_graph_until_it_is_pinned(cx: &mut gpui::TestAppContext) {
+    let (_graph, app, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| app.open_settings(window, cx));
+    });
+    window.run_until_parked();
+
+    assert!(
+        window.debug_bounds("settings-graph-follow").is_some(),
+        "nothing is pinned, so startup follows the last graph opened"
+    );
+    assert!(window.debug_bounds("settings-graph-pinned").is_none());
 
     let pin = window.debug_bounds("settings-graph-pin").unwrap();
     window.simulate_click(pin.center(), gpui::Modifiers::default());
@@ -198,32 +215,66 @@ fn the_graph_section_names_the_open_graph_and_pins_it(cx: &mut gpui::TestAppCont
     });
     assert!(
         window.debug_bounds("settings-graph-pinned").is_some(),
-        "the pinned graph is not shown after pinning"
+        "the row does not say the graph is pinned"
     );
+    assert!(window.debug_bounds("settings-graph-follow").is_none());
+
+    let unpin = window.debug_bounds("settings-graph-pin").unwrap();
+    window.simulate_click(unpin.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        assert!(
+            app.read(cx).config.default_graph.is_none(),
+            "unpinning leaves the startup graph open to whatever was opened last"
+        );
+    });
+    assert!(window.debug_bounds("settings-graph-follow").is_some());
+    assert!(window.debug_bounds("settings-graph-pinned").is_none());
 }
 
-/// A check started on the settings page is answered on it; the list's banner is behind the page,
-/// so a person who asked there would otherwise see nothing.
+/// A check started on the settings page is answered in the row that asked; the list's banner is
+/// behind the page, and a banner under the row would push the page's height around.
 #[gpui::test]
-fn a_check_started_on_the_settings_page_is_answered_there(cx: &mut gpui::TestAppContext) {
+fn the_check_answer_stays_in_the_update_row(cx: &mut gpui::TestAppContext) {
     use crate::ui::updates::Status;
+    use crate::update::Release;
 
     let (app, mut window) = settings_page(cx);
     assert!(
         window.debug_bounds("settings-update-notice").is_none(),
-        "an idle check has nothing to say"
+        "the page grew an update banner again"
     );
 
-    window.update(|_, cx| {
-        app.update(cx, |app, cx| {
-            app.updates.status = Status::Current;
-            cx.notify();
+    let cases = [
+        (Status::Checking(true), "settings-update-status-checking"),
+        (Status::Current, "settings-update-status-current"),
+        (Status::CheckFailed, "settings-update-status-failed"),
+        (
+            Status::Available(Release::with_notes_for_test(None), true),
+            "settings-update-status-available",
+        ),
+    ];
+    for (status, selector) in cases {
+        window.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.updates.status = status;
+                cx.notify();
+            });
         });
-    });
-    window.run_until_parked();
+        window.run_until_parked();
 
-    assert!(
-        window.debug_bounds("settings-update-notice").is_some(),
-        "the answer to the check is not on the page that asked"
-    );
+        assert!(
+            window.debug_bounds(selector).is_some(),
+            "the row does not say {selector}"
+        );
+        assert!(
+            window.debug_bounds("settings-update-notice").is_none(),
+            "the answer to a check is in a banner instead of the row"
+        );
+        assert!(
+            window.debug_bounds("settings-update-actions").is_some(),
+            "the answer left the row"
+        );
+    }
 }
