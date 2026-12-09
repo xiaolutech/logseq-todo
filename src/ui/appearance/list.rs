@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{InteractiveElementExt as _, calendar::Date};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{
-    presentation::{TaskHierarchy, nest_task_groups, task_hierarchy},
+    presentation::{PreviewLine, TaskHierarchy, nest_task_groups, row_previews, task_hierarchy},
     tasks::View,
 };
 
@@ -50,7 +50,7 @@ impl TodoApp {
         }
     }
 
-    fn prepare_entries(&mut self) -> (Vec<Entry>, usize, usize, HashMap<usize, TaskHierarchy>) {
+    fn prepare_entries(&mut self) -> ListRows {
         let mut entries = Vec::new();
         let groups = self.groups();
         let visible = groups
@@ -141,8 +141,20 @@ impl TodoApp {
             self.list
                 .splice(prefix + 1..old_len - suffix, len - prefix - suffix - 1);
         }
+        // Every row previews its own outline, minus the subtrees that have rows here.
+        let rows = entries
+            .iter()
+            .filter_map(|entry| entry.task_index())
+            .collect::<Vec<_>>();
+        let previews = row_previews(&self.tasks, &rows);
         self.entries.clone_from(&entries);
-        (entries, total, completed_count, hierarchy)
+        ListRows {
+            entries,
+            total,
+            completed: completed_count,
+            hierarchy,
+            previews,
+        }
     }
 
     fn subtask_visible(&self, index: usize, hierarchy: &HashMap<usize, TaskHierarchy>) -> bool {
@@ -164,6 +176,7 @@ impl TodoApp {
         &self,
         entry: Entry,
         hierarchy: TaskHierarchy,
+        preview: &[PreviewLine],
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -177,7 +190,7 @@ impl TodoApp {
             } => div()
                 .child(self.section_header(section, &self.tasks[first], count, p))
                 .into_any_element(),
-            Entry::Task { index } => self.task_row(index, hierarchy, p, cx),
+            Entry::Task { index } => self.task_row(index, hierarchy, preview, p, cx),
             Entry::Completed(count) => div()
                 .child(self.completed_header(count, p))
                 .into_any_element(),
@@ -274,22 +287,26 @@ impl TodoApp {
             .on_double_click(|_, window, _| window.titlebar_double_click())
     }
     fn task_list(&mut self, p: Palette, cx: &Context<Self>) -> Div {
-        let (entries, total, completed_count, hierarchy) = self.prepare_entries();
-        let cards = card_slots(&entries);
+        let rows = self.prepare_entries();
+        let cards = card_slots(&rows.entries);
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
                 let row: AnyElement = if i == 0 {
-                    app.heading_notices(total, completed_count, p, cx)
+                    app.heading_notices(rows.total, rows.completed, p, cx)
                         .into_any_element()
                 } else {
-                    let entry = entries[i - 1];
+                    let entry = rows.entries[i - 1];
                     let layout = entry
                         .task_index()
-                        .and_then(|index| hierarchy.get(&index))
+                        .and_then(|index| rows.hierarchy.get(&index))
                         .copied()
                         .unwrap_or_default();
-                    app.entry_row(entry, layout, p, cx)
+                    let preview = entry
+                        .task_index()
+                        .and_then(|index| rows.previews.get(&index))
+                        .map_or(&[][..], Vec::as_slice);
+                    app.entry_row(entry, layout, preview, p, cx)
                 };
                 // Each page group is one card: the header closes the top with rounded corners,
                 // every task row carries the sides, and the last row closes the bottom.
@@ -300,7 +317,7 @@ impl TodoApp {
                     .unwrap_or_default();
                 let gap = i
                     .checked_sub(1)
-                    .and_then(|index| entries.get(index))
+                    .and_then(|index| rows.entries.get(index))
                     .is_some_and(|entry| {
                         matches!(
                             entry,
@@ -360,7 +377,7 @@ impl TodoApp {
                             .pb_3()
                             .border_b_1()
                             .border_color(rgb(p.line))
-                            .child(self.heading(total, p, cx))
+                            .child(self.heading(rows.total, p, cx))
                             .children(self.whats_new_notice(p, cx))
                             .children(self.update_notice(p, cx)),
                     ),
@@ -466,6 +483,16 @@ struct CardSlot {
     header: bool,
     row: bool,
     last: bool,
+}
+
+/// Everything one list render needs: the rows themselves, the counts its header reports, each
+/// row's place in the hierarchy, and the notes and subtasks it previews under its title.
+struct ListRows {
+    entries: Vec<Entry>,
+    total: usize,
+    completed: usize,
+    hierarchy: HashMap<usize, TaskHierarchy>,
+    previews: HashMap<usize, Vec<PreviewLine>>,
 }
 
 /// One card per section header and the task rows that follow it; everything else (completed,

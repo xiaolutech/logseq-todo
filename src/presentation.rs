@@ -4,12 +4,12 @@
 //! statuses are terminal. They are policy over the task model, not rendering: nothing here needs a
 //! GPUI window, so the rules can be verified with plain unit tests.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
 use logseq_graph::domain::TaskMarker;
 
-use crate::tasks::{DateKind, Task, TaskId, View};
+use crate::tasks::{DateKind, OutlineEntry, Task, TaskId, View};
 
 /// Ambiguous durable IDs must not create hierarchy edges or resolve to an arbitrary task.
 pub fn task_lookup(tasks: &[Task]) -> HashMap<&TaskId, &Task> {
@@ -126,6 +126,73 @@ pub fn nest_task_groups<G>(
                 }
             }
             (!nested.is_empty()).then_some((group, nested))
+        })
+        .collect()
+}
+
+/// One line of a row's nested outline, as the task list previews it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreviewLine {
+    /// A note's own prose, or the title of a nested task that has no row in this list.
+    pub text: String,
+    /// Nesting depth relative to the row's own block: a direct child is `1`.
+    pub level: u32,
+    /// The task this line stands for, when it has no row of its own in this list.
+    pub task: Option<usize>,
+}
+
+/// The nested bullets each row previews, keyed by the row's index in `tasks`.
+///
+/// A row previews its whole outline except the subtrees that have rows of their own in the same
+/// list: those rows carry their own content, and repeating it here would show one task twice. A
+/// nested task without a row is previewed instead, so a view that lists a parent but not the
+/// children under it — a started parent whose subtasks live in another view — still shows what is
+/// written there instead of dropping it.
+pub fn row_previews(tasks: &[Task], rows: &[usize]) -> HashMap<usize, Vec<PreviewLine>> {
+    // A durable id appearing twice names no task, exactly as the hierarchy resolves it.
+    let mut by_id: HashMap<&TaskId, Option<usize>> = HashMap::new();
+    for (index, task) in tasks.iter().enumerate() {
+        by_id
+            .entry(task.id())
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(index));
+    }
+    let listed: HashSet<&TaskId> = rows.iter().map(|&index| tasks[index].id()).collect();
+    rows.iter()
+        .map(|&index| {
+            let mut lines = Vec::new();
+            let mut pending: Vec<(&OutlineEntry, u32)> = tasks[index]
+                .outline()
+                .iter()
+                .rev()
+                .map(|entry| (entry, 0))
+                .collect();
+            while let Some((entry, offset)) = pending.pop() {
+                // The subtree has a row here; that row is the one place to show it.
+                if entry.task().is_some_and(|id| listed.contains(id)) {
+                    continue;
+                }
+                let level = offset + entry.bullet().level();
+                let child = entry.task().and_then(|id| by_id.get(id)).copied().flatten();
+                lines.push(PreviewLine {
+                    text: match child {
+                        Some(child) => tasks[child].title.clone(),
+                        None => entry.bullet().text().to_owned(),
+                    },
+                    level,
+                    task: child,
+                });
+                if let Some(child) = child {
+                    pending.extend(
+                        tasks[child]
+                            .outline()
+                            .iter()
+                            .rev()
+                            .map(|entry| (entry, level)),
+                    );
+                }
+            }
+            (index, lines)
         })
         .collect()
 }
@@ -456,6 +523,78 @@ mod tests {
         assert_eq!(
             filtered[&indices["Grandchild"]].parent,
             Some(indices["Parent"])
+        );
+    }
+
+    #[test]
+    fn a_row_previews_the_subtree_no_other_row_shows() {
+        let (_tmp, tasks) = load(concat!(
+            "- TODO Parent\n",
+            "  - Note one\n",
+            "  - TODO Child\n",
+            "    - Child note\n",
+            "      - TODO Grandchild\n",
+            "  - DONE Finished\n",
+            "    - Finished note\n",
+            "  - Note two\n",
+        ));
+        let index = |title: &str| tasks.iter().position(|task| task.title == title).unwrap();
+        let lines = |rows: &[&str], parent: &str| {
+            let rows = rows.iter().map(|title| index(title)).collect::<Vec<_>>();
+            let previews = row_previews(&tasks, &rows);
+            previews[&index(parent)]
+                .iter()
+                .map(|line| (line.text.clone(), line.level, line.task))
+                .collect::<Vec<_>>()
+        };
+        // Every task has a row of its own: a row previews only the notes beside those rows.
+        assert_eq!(
+            lines(&["Parent", "Child", "Grandchild", "Finished"], "Parent"),
+            [
+                ("Note one".to_owned(), 1, None),
+                ("Note two".to_owned(), 1, None),
+            ]
+        );
+        // Only the parent has a row: the tasks no view lists here, and the notes under them, come
+        // along in source order instead of vanishing.
+        assert_eq!(
+            lines(&["Parent"], "Parent"),
+            [
+                ("Note one".to_owned(), 1, None),
+                ("Child".to_owned(), 1, Some(index("Child"))),
+                ("Child note".to_owned(), 2, None),
+                ("Grandchild".to_owned(), 3, Some(index("Grandchild"))),
+                ("Finished".to_owned(), 1, Some(index("Finished"))),
+                ("Finished note".to_owned(), 2, None),
+                ("Note two".to_owned(), 1, None),
+            ]
+        );
+        // A visible task owns its whole subtree, so the parent does not repeat the notes under it;
+        // a task still listed nowhere keeps its preview line.
+        assert_eq!(
+            lines(&["Parent", "Child"], "Parent"),
+            [
+                ("Note one".to_owned(), 1, None),
+                ("Finished".to_owned(), 1, Some(index("Finished"))),
+                ("Finished note".to_owned(), 2, None),
+                ("Note two".to_owned(), 1, None),
+            ]
+        );
+        let child = index("Child");
+        assert_eq!(
+            row_previews(&tasks, &[index("Parent"), child])[&child],
+            [
+                PreviewLine {
+                    text: "Child note".to_owned(),
+                    level: 1,
+                    task: None,
+                },
+                PreviewLine {
+                    text: "Grandchild".to_owned(),
+                    level: 2,
+                    task: Some(index("Grandchild")),
+                },
+            ]
         );
     }
 

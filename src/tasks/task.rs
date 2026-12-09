@@ -98,7 +98,9 @@ impl BlockFold {
 /// One bullet nested under a task, as the task list previews it.
 ///
 /// `level` is the nesting depth relative to the task's own block: a direct child is `1`, its child
-/// is `2`. Nested task blocks are not included, because each one has a row of its own.
+/// is `2`. Nested task blocks are not included here: which of them the list draws as a row of its
+/// own depends on the view, so the list composes its preview from [`OutlineEntry`] instead
+/// (ADR-0018).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChildBullet {
     pub(super) text: String,

@@ -7,7 +7,8 @@ use logseq_todo::{
 };
 
 use super::super::components::task::{
-    OutlineRow, RowMotion, TaskDetails, TaskDetailsEvent, TaskRow, TaskRowEvent,
+    OutlineRow, PreviewLine, PreviewTask, RowMotion, TaskDetails, TaskDetailsEvent, TaskRow,
+    TaskRowEvent,
 };
 use super::super::events::EventHandler;
 use super::super::view_actions::EditRepeat;
@@ -25,10 +26,32 @@ impl TodoApp {
         &self,
         index: usize,
         hierarchy: TaskHierarchy,
+        preview: &[logseq_todo::presentation::PreviewLine],
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let task = &self.tasks[index];
+        let editable = !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving);
+        // A nested task previewed here has no row of its own, so it borrows the row's controls: its
+        // circle completes it and its title opens it, instead of being text to hunt for elsewhere.
+        let preview = preview
+            .iter()
+            .map(|line| PreviewLine {
+                text: line.text.clone(),
+                level: line.level,
+                task: line.task.map(|child| {
+                    let task = &self.tasks[child];
+                    let events = self.task_row_events(task.id().clone(), cx);
+                    PreviewTask {
+                        status: task.status,
+                        priority: task.priority(),
+                        enabled: editable,
+                        on_complete: events.map(TaskRowEvent::Activate),
+                        on_open: events.map(|()| TaskRowEvent::Select),
+                    }
+                }),
+            })
+            .collect::<Vec<_>>();
         TaskRow {
             index,
             task: task.clone(),
@@ -41,13 +64,14 @@ impl TodoApp {
                     collapsing: motion.collapsing,
                     height: motion.height,
                 }),
-            editable: !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving),
+            editable,
             selected: self.selected.as_ref() == Some(task.id()),
             compact: self.compact,
             depth: hierarchy.depth,
             progress: hierarchy.progress,
-            expanded: (hierarchy.children > 0 || !task.children().is_empty())
+            expanded: (hierarchy.children > 0 || !preview.is_empty())
                 .then(|| self.list_expanded(task.id(), hierarchy.depth)),
+            preview,
             locale: self.locale,
             today: self.today,
             activity_time: self

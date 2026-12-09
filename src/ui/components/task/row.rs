@@ -9,7 +9,7 @@ use logseq_todo::tasks::Task;
 use super::TaskAction;
 use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront, STEP};
-use super::children::ChildPreview;
+use super::children::{ChildPreview, PreviewLine};
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
 use super::meta::TaskMeta;
@@ -54,6 +54,8 @@ pub(in crate::ui) struct TaskRow {
     pub depth: usize,
     pub progress: Option<(usize, usize)>,
     pub expanded: Option<bool>,
+    /// The notes and nested tasks this row previews under its title.
+    pub preview: Vec<PreviewLine>,
     pub locale: Locale,
     pub today: NaiveDate,
     pub activity_time: Option<i64>,
@@ -73,7 +75,8 @@ impl RenderOnce for TaskRow {
         } else {
             task.title.clone()
         };
-        let children = task.children();
+        let preview = self.preview;
+        let has_preview = !preview.is_empty();
         let narrow = window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH;
         let max_indent = if narrow { 3 } else { 8 };
         let priority = task.priority();
@@ -231,10 +234,10 @@ impl RenderOnce for TaskRow {
                 body: body.into_any_element(),
                 on_click: Some(self.on_event.map(|()| TaskRowEvent::Select)),
             })
-            .when(self.expanded != Some(false) && !children.is_empty(), |el| {
+            .when(self.expanded != Some(false) && has_preview, move |el| {
                 el.child(ChildPreview {
                     row: self.index,
-                    children: children.to_vec(),
+                    lines: preview,
                     compact: self.compact,
                     locale: self.locale,
                     palette: p,

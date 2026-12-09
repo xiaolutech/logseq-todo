@@ -9,7 +9,8 @@ companion to the Markdown workflow.)
 
 - Views: Today, Overdue, Upcoming, Anytime, Someday, plus by status
 - A task written in a journal page is dated by that page, and the calendar keeps that day next to the day it is planned or due
-- A task's nested bullets appear indented beneath its title in the list
+- A task's nested bullets appear indented beneath its title in the list, including a sub-task this
+  view has no row of its own for
 - Edit a task's text, status, priority, scheduled date, and deadline in a detail pane
 - A repeating task shows how often it repeats, and the detail pane sets, changes or clears that
   rhythm; completing it moves the date on and leaves the next occurrence where Logseq expects it

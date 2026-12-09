@@ -1282,3 +1282,148 @@ fn a_repeater_that_warns_ahead_owns_the_field_it_is_written_on(cx: &mut gpui::Te
         "clearing takes the deadline's whole token, warning included"
     );
 }
+
+#[gpui::test]
+fn a_started_parent_shows_the_subtasks_only_its_own_row_lists(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    use logseq_graph::domain::TaskMarker;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- TODO Parent\n  - TODO Child\n    - Child note\n  - Parent note\n",
+    );
+    let rows = |app: &TodoApp| {
+        app.entries
+            .iter()
+            .filter_map(|entry| entry.task_index())
+            .map(|index| app.tasks[index].title.clone())
+            .collect::<Vec<_>>()
+    };
+    let previews = |app: &TodoApp, parent: usize| {
+        let rows = app
+            .entries
+            .iter()
+            .filter_map(|entry| entry.task_index())
+            .collect::<Vec<_>>();
+        let mut previews = logseq_todo::presentation::row_previews(&app.tasks, &rows);
+        previews
+            .remove(&parent)
+            .map(|lines| {
+                lines
+                    .into_iter()
+                    .map(|line| (line.text, line.level, line.task))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    // In Anytime the parent and the child have rows of their own, so the parent previews only the
+    // note beside them.
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Anytime, window, cx));
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(rows(app), ["Parent", "Child"]);
+        assert_eq!(
+            previews(app, 0)
+                .into_iter()
+                .map(|(text, level, _)| (text, level))
+                .collect::<Vec<_>>(),
+            [("Parent note".to_owned(), 1)]
+        );
+    });
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.update_graph(Some((0, Change::Status(TaskMarker::Doing))), cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Today, window, cx));
+    });
+    window.run_until_parked();
+
+    // Starting the parent takes its row into Today, where the undated child has no row: its
+    // bullet and the note under it ride along in the parent's preview instead of disappearing.
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(rows(app), ["Parent"]);
+        assert_eq!(
+            previews(app, 0)
+                .into_iter()
+                .map(|(text, level, _)| (text, level))
+                .collect::<Vec<_>>(),
+            [
+                ("Child".to_owned(), 1),
+                ("Child note".to_owned(), 2),
+                ("Parent note".to_owned(), 1),
+            ]
+        );
+    });
+    assert!(window.debug_bounds("task-children").is_some());
+    assert!(window.debug_bounds("task-child-0").is_some());
+    assert!(window.debug_bounds("task-child-1").is_some());
+    assert!(window.debug_bounds("task-child-2").is_some());
+    assert!(window.debug_bounds("task-row-1").is_none());
+
+    // A previewed subtask is the same bullet as a note, one marker richer: both lines share the
+    // row's indent, and the circle stays inside its own bullet instead of overflowing it.
+    let (task_line, nested_note, own_note, circle) = (
+        window.debug_bounds("task-child-0").unwrap(),
+        window.debug_bounds("task-child-1").unwrap(),
+        window.debug_bounds("task-child-2").unwrap(),
+        window.debug_bounds("task-child-complete-0").unwrap(),
+    );
+    assert_eq!(
+        task_line.left(),
+        own_note.left(),
+        "the subtask and the note beside it are the same bullet: {task_line:?} {own_note:?}"
+    );
+    assert_eq!(
+        nested_note.left() - task_line.left(),
+        px(26.),
+        "a note under the subtask steps in one outline level: {task_line:?} {nested_note:?}"
+    );
+    assert!(
+        circle.left() >= task_line.left()
+            && circle.right() <= task_line.right()
+            && circle.top() >= task_line.top()
+            && circle.bottom() <= task_line.bottom(),
+        "the circle sits inside the preview bullet: {circle:?} in {task_line:?}"
+    );
+
+    // The previewed subtask keeps the row's controls: its title opens it ...
+    let child = window.debug_bounds("task-child-0").unwrap();
+    window.simulate_click(child.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let task = &app.editor.as_ref().expect("the subtask opens").task;
+        assert_eq!(app.tasks[app.task_index(task).unwrap()].title, "Child");
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    // ... and its circle completes it without leaving Today.
+    let circle = window.debug_bounds("task-child-complete-0").unwrap();
+    window.simulate_click(circle.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(rows(app), ["Parent"]);
+        assert_eq!(
+            app.tasks
+                .iter()
+                .find(|task| task.title == "Child")
+                .map(|task| task.status),
+            Some(TaskMarker::Done)
+        );
+    });
+    assert!(
+        std::fs::read_to_string(page_path(&graph))
+            .unwrap()
+            .contains("- DONE Child"),
+        "the preview's circle writes the subtask's status back to the graph"
+    );
+}
