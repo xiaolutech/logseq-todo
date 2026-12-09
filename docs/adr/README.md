@@ -23,3 +23,4 @@ decision the README, the code or another ADR already states is not repeated here
 | [0016](0016-no-property-of-its-own.md) | Write no property of the app's own | Accepted |
 | [0017](0017-completed-work-belongs-to-a-day.md) | Keep finished work only in views that pin a day | Accepted |
 | [0018](0018-a-row-previews-the-subtree-no-other-row-shows.md) | Preview the subtree no other row shows | Accepted |
+| [0019](0019-separate-logseq-semantics-from-todo-policy.md) | Separate Logseq semantics from Todo policy | Accepted |
