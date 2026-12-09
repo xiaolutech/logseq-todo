@@ -2,14 +2,17 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
-## [Unreleased]
+## [0.9.4] - 2026-12-09
 
 ### Changed
 
+- Settings answers a check inside the row that asked: the state and the one action it allows sit beside the switch, so the page keeps its height instead of jumping when an answer arrives. The version row's link now reads "Version history", because it opens every release's notes.
 - The review page's three grades are now equal tiles, each carrying the date it schedules; the date no longer floats under a button, and F/T/R appear as keycaps.
 
 ### Fixed
 
+- Settings names the graph this window has open, and the startup row shows the pinned graph or says the last one opens. Pinning is the open graph, so no folder picker opens.
+- A check started in Settings now reports under the row that asked, instead of on the banner behind the page.
 - Cards show their front, answer and source blocks the way the task list does: inline Markdown, tags, links and block quotes are rendered rather than shown as syntax.
 - A block holding more than one quote, note or code directive no longer gives them the same element ids, so the second one keeps its own rendered subtree.
 
@@ -17,10 +20,13 @@ Notable changes to Logseq Todo are listed here, newest version first.
 
 ### 变更
 
+- 设置页的检查结果直接在那一行里作答：状态和它唯一允许的操作就排在开关旁边，页面不用再因为答案到达而抖动。版本那一行的链接改成「版本历史」，因为它打开的是所有版本的说明。
 - 复习页的三档评分改成三张等宽的操作卡，每张卡直接带着它换来的复习日期；日期不再挂在按钮下方飘着，F/T/R 也做成键帽的样子。
 
 ### 修复
 
+- 设置页现在会说出这个窗口打开的是哪个图谱，启动项显示固定的图谱，没固定就说下次打开上一次那个。固定就是当前打开的图谱，不再弹文件夹选择器。
+- 在设置页发起的检查，结果现在显示在发起它的那一行下面，不再落到页面背后列表的横幅上。
 - 卡片的正反面和来源区块现在与任务列表一样渲染：行内 Markdown、标签、链接和引用会正常显示，而不是显示原始语法。
 - 一个块里有多个引用、提示或代码指令时，它们不再共用同一套元素 id，第二个不会再顶掉第一个的渲染。
 
