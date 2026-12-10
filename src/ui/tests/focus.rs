@@ -69,10 +69,12 @@ fn mcp_token_can_be_revealed_and_hidden_by_keyboard(cx: &mut gpui::TestAppContex
     let (_tmp, view, mut window) = open_rooted_graph(cx, "- TODO Keyboard task\n");
     window.simulate_resize(gpui::size(px(1120.), px(1000.)));
     window.update(|window, cx| {
-        view.update(cx, |app, cx| app.open_settings(window, cx));
+        view.update(cx, |app, cx| {
+            app.open_settings(window, cx);
+            app.set_mcp_advanced_open(true, window, cx);
+        });
     });
-    let advanced = window.debug_bounds("settings-mcp-advanced").unwrap();
-    window.simulate_click(advanced.center(), gpui::Modifiers::default());
+    window.run_until_parked();
     tab_to_button(&mut window, "settings-mcp-reveal-token");
 
     for masked in [false, true] {
