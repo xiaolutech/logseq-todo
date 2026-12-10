@@ -4,6 +4,7 @@ use chrono::{Datelike, NaiveDate};
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use include_dir::{Dir, include_dir};
 use logseq_graph::domain::PlanningKind;
+use logseq_graph::{engine::WriteError, source::SourceError};
 use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit, TaskEditError, View};
 
 static CATALOGS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/locales");
@@ -267,6 +268,22 @@ impl Locale {
     }
 
     pub fn edit_error(self, error: &anyhow::Error) -> String {
+        if let Some(WriteError::Source(SourceError::ReplacementConflict {
+            recovery,
+            sync_error,
+            ..
+        })) = error.downcast_ref()
+        {
+            return self.variable(
+                if sync_error.is_some() {
+                    "error-write-recovery-sync"
+                } else {
+                    "error-write-recovery"
+                },
+                "path",
+                recovery.display().to_string(),
+            );
+        }
         match error.downcast_ref::<TaskEditError>() {
             None => self.error("error-edit-task", error),
             Some(TaskEditError::InvalidTitle) => self.text("error-invalid-title"),
@@ -287,6 +304,38 @@ mod tests {
 
     const ENGLISH: Locale = DEFAULT;
     const CHINESE: Locale = Locale("zh-CN");
+
+    #[test]
+    fn write_conflicts_name_the_recovery_file_in_both_languages() {
+        let recovery = "pages/.logseq-graph-tmp-1.recovery";
+        for (sync_error, en, zh) in [
+            (None, "previous version is available", "被替换的版本保存在"),
+            (
+                Some(Box::new(SourceError::Io {
+                    path: "pages".into(),
+                    source: std::io::Error::other("sync failed"),
+                })),
+                "Check the recovery file",
+                "请先检查恢复文件",
+            ),
+        ] {
+            let error = anyhow::Error::new(WriteError::Source(SourceError::ReplacementConflict {
+                path: "pages/Home.md".into(),
+                recovery: recovery.into(),
+                sync_error,
+            }));
+            let english = ENGLISH.edit_error(&error);
+            let chinese = CHINESE.edit_error(&error);
+            assert!(
+                english.contains(en) && english.contains(recovery),
+                "{english}"
+            );
+            assert!(
+                chinese.contains(zh) && chinese.contains(recovery),
+                "{chinese}"
+            );
+        }
+    }
 
     #[test]
     fn catalogs_have_matching_keys_and_missing_language_falls_back() {

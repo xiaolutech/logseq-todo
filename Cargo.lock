@@ -3869,12 +3869,13 @@ dependencies = [
 [[package]]
 name = "logseq-graph"
 version = "0.0.1"
-source = "git+https://github.com/xiaolutech/logseq-graph?rev=0ba658a2502f3c36494d6ca6c57b659654e40c63#0ba658a2502f3c36494d6ca6c57b659654e40c63"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=fc43994de55dc8f22969b29923d300b302553cdb#fc43994de55dc8f22969b29923d300b302553cdb"
 dependencies = [
  "getrandom 0.4.3",
  "interim",
  "jiff 1.1.1",
  "rusqlite",
+ "rustix",
  "ryu-js",
  "serde_json",
 ]
