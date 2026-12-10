@@ -2,27 +2,7 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
-## [Unreleased]
-
-### Fixed
-
-- Overdue and Someday list only the work that is left: a finished task no longer piles up there as an ever-growing completed section. Today still logs the day's completions, and Upcoming still keeps work finished ahead of its day.
-- A row keeps the whole outline its task carries: a sub-task the current view has no row for — an undated step under a task you started today — is listed under its parent, with its circle, its title and the notes beneath it, instead of vanishing. Its circle completes it and its title opens it, like any other row.
-- A block's fenced code is drawn as written — backticks, emphasis markers and template literals intact — on the surface inline code already uses, in the task list and in card answers.
-- The review's grades answer the keyboard again: Tab reaches each tile, Enter and Space rate it, and a ring shows where the keyboard is. Focus moves on as the review advances, so S and Escape keep working.
-- On Windows the update row names the step that platform takes — "Close app and install" — instead of offering the restart only macOS has.
-
-<!-- lang:zh -->
-
-### 修复
-
-- 「已逾期」和「以后」只列还没做完的事：已完成的任务不再在里面越堆越多、变成一份只增不减的记录。当天完成的仍在「今天」里，提前做完的仍在「即将到期」里。
-- 一行现在带着任务下面的整段大纲：当前视图里没有自己那一行的子任务（比如今天开工的父任务下面那个还没排期的步骤）会挂在父任务下面，连同它自己的圆圈、标题和它下面的笔记一起显示，不再消失。点圆圈可以完成它，点标题可以进去，和其他行一样。
-- 区块里的代码围栏按原样显示：反引号、强调符号、模板字符串都不再被当成行内语法吃掉，底色用的就是行内代码那一套；任务列表和卡片答案里都一样。
-- 复习页的三档评分又能用键盘了：Tab 能走到每一张卡片上，回车和空格就是评分，焦点有圈显示出来。复习往后推进时焦点跟着走，S 和 Esc 一直有效。
-- Windows 上设置里那一行说的是它自己那一步——「关闭应用并安装」，而不是只有 macOS 才有的重启。
-
-## [0.9.4] - 2026-12-09
+## [0.9.5] - 2026-12-10
 
 ### Changed
 
@@ -35,6 +15,11 @@ Notable changes to Logseq Todo are listed here, newest version first.
 - A check started in Settings now reports under the row that asked, instead of on the banner behind the page.
 - Cards show their front, answer and source blocks the way the task list does: inline Markdown, tags, links and block quotes are rendered rather than shown as syntax.
 - A block holding more than one quote, note or code directive no longer gives them the same element ids, so the second one keeps its own rendered subtree.
+- Overdue and Someday list only the work that is left: a finished task no longer piles up there as an ever-growing completed section. Today still logs the day's completions, and Upcoming still keeps work finished ahead of its day.
+- A row keeps the whole outline its task carries: a sub-task the current view has no row for — an undated step under a task you started today — is listed under its parent, with its circle, its title and the notes beneath it, instead of vanishing. Its circle completes it and its title opens it, like any other row.
+- A block's fenced code is drawn as written — backticks, emphasis markers and template literals intact — on the surface inline code already uses, in the task list and in card answers.
+- The review's grades answer the keyboard again: Tab reaches each tile, Enter and Space rate it, and a ring shows where the keyboard is. Focus moves on as the review advances, so S and Escape keep working.
+- On Windows the update row names the step that platform takes — "Close app and install" — instead of offering the restart only macOS has.
 
 <!-- lang:zh -->
 
@@ -49,6 +34,11 @@ Notable changes to Logseq Todo are listed here, newest version first.
 - 在设置页发起的检查，结果现在显示在发起它的那一行下面，不再落到页面背后列表的横幅上。
 - 卡片的正反面和来源区块现在与任务列表一样渲染：行内 Markdown、标签、链接和引用会正常显示，而不是显示原始语法。
 - 一个块里有多个引用、提示或代码指令时，它们不再共用同一套元素 id，第二个不会再顶掉第一个的渲染。
+- 「已逾期」和「以后」只列还没做完的事：已完成的任务不再在里面越堆越多、变成一份只增不减的记录。当天完成的仍在「今天」里，提前做完的仍在「即将到期」里。
+- 一行现在带着任务下面的整段大纲：当前视图里没有自己那一行的子任务（比如今天开工的父任务下面那个还没排期的步骤）会挂在父任务下面，连同它自己的圆圈、标题和它下面的笔记一起显示，不再消失。点圆圈可以完成它，点标题可以进去，和其他行一样。
+- 区块里的代码围栏按原样显示：反引号、强调符号、模板字符串都不再被当成行内语法吃掉，底色用的就是行内代码那一套；任务列表和卡片答案里都一样。
+- 复习页的三档评分又能用键盘了：Tab 能走到每一张卡片上，回车和空格就是评分，焦点有圈显示出来。复习往后推进时焦点跟着走，S 和 Esc 一直有效。
+- Windows 上设置里那一行说的是它自己那一步——「关闭应用并安装」，而不是只有 macOS 才有的重启。
 
 ## [0.9.3] - 2026-12-08
 
