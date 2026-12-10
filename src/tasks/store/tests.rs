@@ -199,7 +199,7 @@ fn folds_plain_bullets_and_tasks_through_logseq_graph_and_reloads_them() {
 }
 
 #[test]
-fn searches_titles_and_pages_and_reads_logseq_task_tags() {
+fn searches_titles_pages_and_logseq_task_tags() {
     let (_tmp, mut store, file) = fixture();
     fs::write(
         file,
@@ -214,7 +214,8 @@ fn searches_titles_and_pages_and_reads_logseq_task_tags() {
     assert!(TaskSearch::new("STUDIO CAFÉ review").matches(task));
     assert!(TaskSearch::new(" ").matches(task));
     assert!(!TaskSearch::new("studio missing").matches(task));
-    assert!(!TaskSearch::new("release plan").matches(task));
+    assert!(TaskSearch::new("release plan").matches(task));
+    assert!(TaskSearch::new("studio #OPS").matches(task));
     assert_eq!(
         task.tags()
             .iter()
