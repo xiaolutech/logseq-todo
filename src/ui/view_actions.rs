@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use gpui::{App, Context, Window};
 use logseq_todo::{
     presentation::CalendarMode,
-    tasks::{BlockFold, Change, Repeat, Tag, TaskId, View},
+    tasks::{BlockFold, Change, Repeat, TaskId, View},
 };
 
 use super::TodoApp;
@@ -36,12 +36,10 @@ pub(super) enum ViewAction {
     RepeatEditor(TaskId, RepeatEditorAction),
     CloseDetails,
     OpenSource(TaskId),
-    SetTag(Option<Tag>),
     CalendarDate(NaiveDate),
     CalendarMode(CalendarMode),
     OpenDay(NaiveDate),
     CloseDay(NaiveDate),
-    ToggleTheme,
 }
 
 type Dispatch = dyn Fn(ViewAction, &mut Window, &mut App);
@@ -143,7 +141,6 @@ impl TodoApp {
             }
             ViewAction::CloseDetails => self.close_editor(window, cx),
             ViewAction::OpenSource(id) => self.jump_to_source(id, cx),
-            ViewAction::SetTag(tag) => self.set_tag(tag, cx),
             ViewAction::CalendarDate(date) => self.show_calendar_date(date, cx),
             ViewAction::CalendarMode(mode) => self.switch_calendar_mode(mode, cx),
             ViewAction::OpenDay(day) => {
@@ -151,7 +148,6 @@ impl TodoApp {
                 self.focus.focus(window, cx);
                 cx.notify();
             }
-            ViewAction::ToggleTheme => self.toggle_theme(window, cx),
             ViewAction::CloseDay(day) => {
                 if self.calendar_popup == Some(day) {
                     self.calendar_popup = None;

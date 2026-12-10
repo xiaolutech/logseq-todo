@@ -63,6 +63,12 @@ impl AssetSource for Icons {
             "icons/pencil.svg" => "M12 20h9m-4.5-16.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z",
             "icons/pin.svg" => "M12 17v5m-5-5h10v-2l-2-2V5h2V3H7v2h2v8l-2 2z",
             "icons/search.svg" => "M21 21l-4.35-4.35M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0z",
+            "icons/eye.svg" => {
+                "M2 12c3-5 6-7 10-7s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7zm13 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0z"
+            }
+            "icons/eye-off.svg" => {
+                "m3 3 18 18M9 5.4a9 9 0 0 1 3-.4c4 0 7 2 10 7a17 17 0 0 1-3 4M6 6.8c-1.5 1.2-2.8 2.9-4 5.2 3 5 6 7 10 7 1.5 0 3-.3 4.2-.9"
+            }
             "icons/inbox.svg" => "M3 13l3-8h12l3 8v6H3zm0 0h5l2 3h4l2-3h5",
             "icons/archive.svg" => "M3 4h18v5H3zm2 5v11h14V9m-9 4h4",
             "icons/folder-open.svg" => "M3 18V6h6l2 2h9v3m-17 7h16l3-7H6z",
@@ -73,7 +79,6 @@ impl AssetSource for Icons {
             "icons/sun.svg" => {
                 "M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2m0-16-2 2M6 18l-2 2m8-13a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"
             }
-            "icons/moon.svg" => "M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z",
             "icons/close.svg" => "m6 6 12 12M18 6 6 18",
             "icons/circle-x.svg" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm-3 6 6 6m0-6-6 6",
             _ => return Ok(None),

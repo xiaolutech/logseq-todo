@@ -246,29 +246,7 @@ fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::
 }
 
 #[gpui::test]
-fn calendar_tags_include_visible_days_from_adjoining_months(cx: &mut gpui::TestAppContext) {
-    let (_tmp, view, mut window) = open_graph(
-        cx,
-        concat!(
-            "- TODO Before the grid #before\n  SCHEDULED: <2026-11-29 Sun>\n",
-            "- TODO First visible day #previous\n  SCHEDULED: <2026-11-30 Mon>\n",
-            "- TODO This month #current\n  SCHEDULED: <2026-12-01 Tue>\n",
-            "- TODO Last visible day #next\n  DEADLINE: <2027-01-03 Sun>\n",
-            "- TODO After the grid #after\n  DEADLINE: <2027-01-04 Mon>\n",
-        ),
-    );
-    window.simulate_keystrokes("c");
-    window.update(|_, cx| {
-        let tags = view.read(cx).view_tags();
-        assert_eq!(
-            tags.iter().map(|tag| tag.key.as_str()).collect::<Vec<_>>(),
-            ["current", "next", "previous"],
-        );
-    });
-}
-
-#[gpui::test]
-fn calendar_week_filters_tags_to_its_columns_and_remembers_the_mode(cx: &mut gpui::TestAppContext) {
+fn calendar_week_renders_its_columns_and_remembers_the_mode(cx: &mut gpui::TestAppContext) {
     use gpui::size;
     use logseq_todo::presentation::CalendarMode;
 
@@ -292,11 +270,6 @@ fn calendar_week_filters_tags_to_its_columns_and_remembers_the_mode(cx: &mut gpu
         view.update(cx, |app, cx| {
             app.switch_calendar_mode(CalendarMode::Week, cx)
         });
-        let tags = view.read(cx).view_tags();
-        assert_eq!(
-            tags.iter().map(|tag| tag.key.as_str()).collect::<Vec<_>>(),
-            ["monday", "sunday"],
-        );
     });
     assert!(
         window
@@ -420,31 +393,18 @@ fn calendar_undo_can_be_clicked_over_the_day_popup(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
-fn clearing_the_tag_control_keeps_the_search_query(cx: &mut gpui::TestAppContext) {
-    use gpui::{Modifiers, point, size};
-
-    let (_tmp, view, mut window) = open_graph(cx, "- DOING Journal #Client\n");
-    window.simulate_keystrokes("/ j");
-    window.update(|_, cx| {
-        view.update(cx, |app, cx| {
-            let tag = app.view_tags().into_iter().next().unwrap();
-            app.set_tag(Some(tag), cx);
-        });
-    });
-    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone().into_element()
-    });
-    let bounds = window.debug_bounds("clear-tag-filter").unwrap();
-    window.simulate_click(bounds.center(), Modifiers::default());
-    window.update(|_, cx| {
-        let app = view.read(cx);
-        assert!(app.filters.tag.is_none());
-        assert_eq!(app.filters.input.read(cx).value().as_ref(), "j");
-    });
+fn list_and_calendar_toolbars_show_only_search(cx: &mut gpui::TestAppContext) {
+    let (_tmp, _, mut window) = open_graph_sized(cx, "- DOING Journal #Client\n", 1120., 740.);
+    for keys in ["1", "c"] {
+        window.simulate_keystrokes(keys);
+        assert!(window.debug_bounds("toolbar-search").is_some());
+        assert!(window.debug_bounds("toolbar-tag").is_none());
+        assert!(window.debug_bounds("toolbar-theme").is_none());
+    }
 }
 
 #[gpui::test]
-fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpui::TestAppContext) {
+fn search_matches_inline_tags_across_planning_and_terminal_rows(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
     use logseq_graph::domain::TaskMarker;
 
@@ -476,16 +436,7 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
         })
     };
 
-    window.update(|_, cx| {
-        view.update(cx, |app, cx| {
-            let tags = app.view_tags();
-            assert_eq!(
-                tags.iter().map(|tag| tag.key.as_str()).collect::<Vec<_>>(),
-                ["client", "other"]
-            );
-            app.set_tag(tags.into_iter().next(), cx);
-        });
-    });
+    window.simulate_keystrokes("/ c l i e n t");
     draw(&mut window);
     assert_eq!(
         titles(&mut window),
@@ -495,12 +446,12 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
             "Journal sent #client"
         ]
     );
-    window.simulate_keystrokes("/ j");
+    window.simulate_keystrokes("space j");
     draw(&mut window);
     window.update(|window, cx| {
         let app = view.read(cx);
         assert!(app.search_focused(window, cx));
-        assert_eq!(app.filters.input.read(cx).value().as_ref(), "j");
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "client j");
         assert!(app.selected.is_none());
         assert_eq!(app.view_count(View::Today), 3);
     });
@@ -508,15 +459,11 @@ fn search_and_tag_filters_compose_across_planning_and_terminal_rows(cx: &mut gpu
         titles(&mut window),
         ["Journal draft #Client", "Journal sent #client"]
     );
-
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
             app.switch_view(View::Status(TaskMarker::Done), window, cx)
         });
     });
-    draw(&mut window);
-    assert_eq!(titles(&mut window), ["Journal sent #client"]);
-    window.simulate_keystrokes("escape");
     draw(&mut window);
     assert_eq!(titles(&mut window), ["Journal sent #client"]);
     window.simulate_keystrokes("escape");

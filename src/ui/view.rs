@@ -1,16 +1,15 @@
 //! Which rows the selected view shows: counts, groups and the completed section.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use gpui::{Context, Window};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
     presentation::{
-        CalendarMode, Group, calendar_shows, completed_in_view, populated_statuses, task_group,
-        terminal_view,
+        CalendarMode, Group, completed_in_view, populated_statuses, task_group, terminal_view,
     },
-    tasks::{Tag, Task, View},
+    tasks::{Task, View},
 };
 
 use super::{TodoApp, appearance};
@@ -25,39 +24,6 @@ impl TodoApp {
 
     pub(super) fn status_views(&self) -> Vec<(View, usize)> {
         populated_statuses(|view| self.view_count(view))
-    }
-
-    pub(super) fn view_tags(&self) -> Vec<Tag> {
-        let calendar_range = if self.view == View::Calendar {
-            let mut dates = self
-                .calendar_mode
-                .weeks(self.calendar_anchor)
-                .into_iter()
-                .flatten()
-                .flatten();
-            dates
-                .next()
-                .zip(dates.next_back())
-                .map(|(first, last)| first..=last)
-        } else {
-            None
-        };
-        self.tasks
-            .iter()
-            .filter(|task| {
-                if let Some(range) = &calendar_range {
-                    calendar_shows(task)
-                        && task.calendar_dates().any(|(date, _)| range.contains(&date))
-                } else {
-                    self.view.includes(task, self.today) || self.completed_in_current_view(task)
-                }
-            })
-            .flat_map(Task::tags)
-            .map(|tag| (tag.key.as_str(), tag))
-            .collect::<BTreeMap<_, _>>()
-            .into_values()
-            .cloned()
-            .collect()
     }
 
     pub(super) fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {

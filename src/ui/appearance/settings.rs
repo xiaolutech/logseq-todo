@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::Input,
 };
@@ -585,12 +585,6 @@ impl TodoApp {
                 }
             }));
 
-        let mcp_enabled = config.mcp.enabled;
-        let endpoint = mcp::endpoint_path()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| text.lines().next().map(str::to_owned))
-            .unwrap_or_else(|| lang.text("mcp-not-listening"));
-
         let appearance = self.settings_section(
             "settings-appearance",
             vec![
@@ -670,49 +664,7 @@ impl TodoApp {
             ],
             p,
         );
-        let mcp_rows = vec![
-            self.settings_row(
-                lang.text("settings-mcp-enabled"),
-                Some(lang.text("settings-mcp-hint")),
-                div()
-                    .debug_selector(|| "settings-mcp-enabled".into())
-                    .child(
-                        Button::new("settings-mcp-enabled")
-                            .small()
-                            .when(mcp_enabled, |button| button.primary())
-                            .when(!mcp_enabled, |button| button.ghost())
-                            .label(lang.text(if mcp_enabled {
-                                "settings-on"
-                            } else {
-                                "settings-off"
-                            }))
-                            .on_click(cx.listener(|app, _, _window, cx| app.toggle_mcp(cx))),
-                    ),
-                p,
-            ),
-            self.settings_row(
-                lang.text("settings-mcp-port"),
-                Some(lang.text("settings-mcp-port-hint")),
-                div().w(px(110.)).child(Input::new(&self.mcp_port).small()),
-                p,
-            ),
-            self.settings_row(
-                lang.text("settings-mcp-token"),
-                Some(lang.text("settings-mcp-token-hint")),
-                div().w(px(170.)).child(Input::new(&self.mcp_token).small()),
-                p,
-            ),
-            self.settings_row(
-                lang.text("settings-mcp-current"),
-                None,
-                div()
-                    .text_size(Tokens::TEXT_SMALL)
-                    .text_color(rgb(p.muted))
-                    .child(endpoint),
-                p,
-            ),
-        ];
-        let mcp_section = self.settings_section("settings-mcp", mcp_rows, p);
+        let mcp_section = self.mcp_settings(p, cx);
         let about = self.settings_section(
             "settings-about",
             vec![
@@ -766,6 +718,111 @@ impl TodoApp {
                         ),
                     ),
             )
+    }
+
+    fn mcp_settings(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        let mcp_enabled = self.config.mcp.enabled;
+        let advanced = Button::new("settings-mcp-advanced")
+            .debug_selector(|| "settings-mcp-advanced".into())
+            .small()
+            .ghost()
+            .icon(if self.mcp_advanced_open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .label(lang.text("settings-advanced"))
+            .on_click(cx.listener(|app, _, window, cx| {
+                app.set_mcp_advanced_open(!app.mcp_advanced_open, window, cx);
+                cx.notify();
+            }));
+        let mut rows = vec![
+            self.settings_row(
+                lang.text("settings-mcp-enabled"),
+                Some(lang.text("settings-mcp-hint")),
+                div()
+                    .debug_selector(|| "settings-mcp-enabled".into())
+                    .child(
+                        Button::new("settings-mcp-enabled")
+                            .small()
+                            .when(mcp_enabled, |button| button.primary())
+                            .when(!mcp_enabled, |button| button.ghost())
+                            .label(lang.text(if mcp_enabled {
+                                "settings-on"
+                            } else {
+                                "settings-off"
+                            }))
+                            .on_click(cx.listener(|app, _, _window, cx| app.toggle_mcp(cx))),
+                    ),
+                p,
+            ),
+            div().px(px(12.)).py(px(5.)).child(advanced),
+        ];
+        if self.mcp_advanced_open {
+            rows.extend(self.mcp_advanced_rows(p));
+        }
+        self.settings_section("settings-mcp", rows, p)
+    }
+
+    fn mcp_advanced_rows(&self, p: Palette) -> [Div; 4] {
+        let lang = self.locale;
+        let endpoint = mcp::endpoint_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| text.lines().next().map(str::to_owned))
+            .unwrap_or_else(|| lang.text("mcp-not-listening"));
+        [
+            self.settings_row(
+                lang.text("settings-mcp-port"),
+                Some(lang.text("settings-mcp-port-hint")),
+                div()
+                    .debug_selector(|| "settings-mcp-port".into())
+                    .w(px(110.))
+                    .child(Input::new(&self.mcp_port).small()),
+                p,
+            ),
+            self.settings_row(
+                lang.text("settings-mcp-token"),
+                Some(lang.text("settings-mcp-token-hint")),
+                div()
+                    .debug_selector(|| "settings-mcp-token".into())
+                    .w(px(170.))
+                    .child(Input::new(&self.mcp_token).small().mask_toggle()),
+                p,
+            ),
+            self.settings_row(
+                lang.text("settings-mcp-current"),
+                None,
+                div()
+                    .text_size(Tokens::TEXT_SMALL)
+                    .text_color(rgb(p.muted))
+                    .child(endpoint),
+                p,
+            ),
+            self.settings_row(
+                lang.text("settings-mcp-command"),
+                Some(lang.text("settings-mcp-command-hint")),
+                div()
+                    .debug_selector(|| "settings-mcp-command".into())
+                    .text_size(Tokens::TEXT_SMALL)
+                    .text_color(rgb(p.muted))
+                    .child("logseq-todo --mcp-stdio"),
+                p,
+            ),
+        ]
+    }
+
+    pub(in crate::ui) fn set_mcp_advanced_open(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mcp_advanced_open = open;
+        if !open {
+            self.mcp_token
+                .update(cx, |state, cx| state.set_masked(true, window, cx));
+        }
     }
 
     /// The port field: a keystroke that is not a port leaves the saved setting alone.

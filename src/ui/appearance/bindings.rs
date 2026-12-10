@@ -16,7 +16,7 @@ use super::super::{Editor, TodoApp};
 use super::{list::PreviewGroup, page_label};
 use crate::locale::Locale;
 use crate::ui::components::calendar::{Calendar, CalendarEntry, CalendarEvent};
-use crate::ui::components::navigation::{FilterBar, NavEntry, Shortcut, Sidebar, SidebarEvent};
+use crate::ui::components::navigation::{NavEntry, SearchBar, Shortcut, Sidebar, SidebarEvent};
 use crate::ui::components::task::TaskAction;
 use crate::ui::theme::Palette;
 use crate::ui::view_actions::ViewAction;
@@ -171,22 +171,10 @@ impl TodoApp {
         .into_any_element()
     }
 
-    pub(super) fn filter_controls(
-        &self,
-        compact: bool,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> FilterBar {
-        FilterBar {
+    pub(super) fn search_bar(&self, p: Palette) -> SearchBar {
+        SearchBar {
             input: self.filters.input.clone(),
-            selected: self.filters.tag.clone(),
-            tags: self.view_tags(),
-            compact,
-            dark: self.dark,
-            locale: self.locale,
             palette: p,
-            on_tag: self.view_actions(cx).map(ViewAction::SetTag),
-            on_theme: self.view_actions(cx).map(|()| ViewAction::ToggleTheme),
         }
     }
 
@@ -304,7 +292,7 @@ impl TodoApp {
                 selected: self.editor.as_ref().map(|editor| editor.task.clone()),
                 completable: !self.busy(),
                 days: has_graph.then(|| Arc::new(days)),
-                filter: has_graph.then(|| self.filter_controls(true, p, cx).into_any_element()),
+                filter: has_graph.then(|| self.search_bar(p).into_any_element()),
                 notices,
                 palette: p,
                 events,
@@ -363,8 +351,8 @@ fn shortcuts(lang: Locale) -> Vec<Shortcut> {
         ("1–0", lang.text("shortcut-view")),
         ("c", lang.view(View::Calendar)),
         ("/", lang.text("shortcut-search")),
-        ("Esc", lang.text("shortcut-clear-filters")),
-        ("t / d", lang.text("shortcut-appearance")),
+        ("Esc", lang.text("shortcut-clear-search")),
+        ("d", lang.text("settings-density")),
     ]
     .into_iter()
     .map(|(keys, label)| Shortcut { keys, label })
