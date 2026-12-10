@@ -268,23 +268,28 @@ impl Locale {
     }
 
     fn write_recovery(self, error: &anyhow::Error) -> Option<String> {
-        let Some(WriteError::Source(SourceError::ReplacementConflict {
-            recovery,
-            sync_error,
-            ..
-        })) = error.downcast_ref()
-        else {
+        let Some(WriteError::Source(error)) = error.downcast_ref() else {
             return None;
         };
-        Some(self.variable(
-            if sync_error.is_some() {
-                "error-write-recovery-sync"
-            } else {
-                "error-write-recovery"
-            },
-            "path",
-            recovery.display().to_string(),
-        ))
+        let (key, recovery) = match error {
+            SourceError::ReplacementConflict {
+                recovery,
+                sync_error,
+                ..
+            } => (
+                if sync_error.is_some() {
+                    "error-write-recovery-sync"
+                } else {
+                    "error-write-recovery"
+                },
+                recovery,
+            ),
+            SourceError::ReplacementInterrupted { recovery, .. } => {
+                ("error-write-recovery-interrupted", recovery)
+            }
+            _ => return None,
+        };
+        Some(self.variable(key, "path", recovery.display().to_string()))
     }
 
     pub fn jump_error(self, error: &anyhow::Error) -> String {
@@ -316,6 +321,28 @@ mod tests {
 
     const ENGLISH: Locale = DEFAULT;
     const CHINESE: Locale = Locale("zh-CN");
+
+    #[test]
+    fn interrupted_replacement_names_the_recovery_file_without_claiming_success() {
+        let recovery = "pages/.logseq-graph-tmp-1.saved.recovery";
+        let error = anyhow::Error::new(WriteError::Source(SourceError::ReplacementInterrupted {
+            path: "pages/Home.md".into(),
+            recovery: recovery.into(),
+            source: std::io::Error::other("replacement interrupted"),
+        }));
+        let english = ENGLISH.edit_error(&error);
+        let chinese = CHINESE.edit_error(&error);
+        assert!(
+            english.contains("Could not finish") && english.contains(recovery),
+            "{english}"
+        );
+        assert!(
+            chinese.contains("未能完成替换") && chinese.contains(recovery),
+            "{chinese}"
+        );
+        assert_eq!(ENGLISH.jump_error(&error), english);
+        assert_eq!(CHINESE.jump_error(&error), chinese);
+    }
 
     #[test]
     fn write_conflicts_name_the_recovery_file_in_both_languages() {

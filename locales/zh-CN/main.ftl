@@ -213,6 +213,7 @@ error-startup = 无法打开 Logseq Todo：{ $detail }
 error-edit-task = 无法修改任务：{ $detail }
 error-write-recovery = 任务修改已写入，但页面可能同时被更改。被替换的版本保存在 { $path }。
 error-write-recovery-sync = 任务修改已写入，但页面可能同时被更改，且无法确认恢复文件已持久保存。请先检查恢复文件 { $path }。
+error-write-recovery-interrupted = 未能完成替换页面。之前的版本保存在 { $path }。
 error-invalid-title = 请输入非空的任务内容。
 error-stale-task = 此任务已在 Logseq 中更改，请刷新图谱后重试。
 copy-draft = 复制未保存的草稿
