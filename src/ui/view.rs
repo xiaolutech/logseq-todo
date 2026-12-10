@@ -38,6 +38,7 @@ impl TodoApp {
             self.list_expansion.clear();
         }
         self.view = view;
+        self.sync_search_placeholder(window, cx);
         self.calendar_popup = None;
         self.motion = None;
         self.selected = None;

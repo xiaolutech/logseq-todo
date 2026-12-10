@@ -257,6 +257,12 @@ impl Locale {
         }
     }
 
+    /// What the search box says it filters: the search narrows the view, not the whole graph, so
+    /// the field names the view it is filtering rather than tasks in general.
+    pub fn search_placeholder(self, view: View) -> String {
+        self.variable("search-placeholder", "view", self.view(view))
+    }
+
     pub fn count(self, key: &str, total: usize) -> String {
         let mut args = FluentArgs::new();
         args.set("count", total);
@@ -429,6 +435,25 @@ mod tests {
                 "Installed app has no Developer ID team".into()
             ),
             "无法安装更新（Installed app has no Developer ID team）。可从发布页面下载。"
+        );
+    }
+
+    #[test]
+    fn search_placeholder_names_the_view_in_both_languages() {
+        // Both catalogs name the view in their own language: the message carries the localized
+        // view name instead of embedding the English one.
+        assert_eq!(ENGLISH.search_placeholder(View::Today), "Filter Today…");
+        assert_eq!(CHINESE.search_placeholder(View::Today), "筛选今天…");
+        assert_eq!(
+            ENGLISH.search_placeholder(View::Upcoming),
+            "Filter Upcoming…"
+        );
+        assert_eq!(CHINESE.search_placeholder(View::Upcoming), "筛选即将到期…");
+        assert_eq!(CHINESE.search_placeholder(View::Overdue), "筛选已逾期…");
+        // A status view keeps its Logseq marker, the word its heading and the navigation show.
+        assert_eq!(
+            ENGLISH.search_placeholder(View::Status(TaskMarker::Doing)),
+            "Filter DOING…"
         );
     }
 
