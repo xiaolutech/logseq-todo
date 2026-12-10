@@ -3869,14 +3869,24 @@ dependencies = [
 [[package]]
 name = "logseq-graph"
 version = "0.0.1"
-source = "git+https://github.com/xiaolutech/logseq-graph?rev=0ba658a2502f3c36494d6ca6c57b659654e40c63#0ba658a2502f3c36494d6ca6c57b659654e40c63"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=81988103dbf3d61252c259fef26587e1f70cbfad#81988103dbf3d61252c259fef26587e1f70cbfad"
 dependencies = [
  "getrandom 0.4.3",
  "interim",
  "jiff 1.1.1",
+ "logseq-graph-windows-replace",
  "rusqlite",
+ "rustix",
  "ryu-js",
  "serde_json",
+]
+
+[[package]]
+name = "logseq-graph-windows-replace"
+version = "0.0.1"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=81988103dbf3d61252c259fef26587e1f70cbfad#81988103dbf3d61252c259fef26587e1f70cbfad"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
