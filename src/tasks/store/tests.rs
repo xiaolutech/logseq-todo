@@ -510,7 +510,8 @@ fn classifies_dates_and_keeps_terminal_tasks_in_status_views() {
         [
             "Send the homepage mockups",
             "Review the onboarding copy",
-            "Water the studio plants"
+            "Water the studio plants",
+            "Book a room for the design review",
         ]
     );
     assert_eq!(titles(View::Overdue), ["Book a room for the design review"]);
