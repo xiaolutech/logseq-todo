@@ -207,6 +207,7 @@ error-open-logseq = 无法在 Logseq 中打开任务：{ $detail }
 error-folder-picker = 无法打开文件夹选择器。你可以通过命令行指定图谱文件夹：{ $detail }
 error-record-activity = 已保存任务，但无法记录操作时间：{ $detail }
 error-refresh = 无法刷新任务：{ $detail }
+skipped-pages = 无法读取以下文件，暂不显示其中的任务：{ $files }
 error-watch-graph = 无法监控图谱文件。请手动刷新以加载外部更改：{ $detail }
 error-save-language = 无法保存语言设置：{ $detail }
 error-save-theme = 无法保存主题设置：{ $detail }

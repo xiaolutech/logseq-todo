@@ -8,7 +8,7 @@ use gpui_component::{InteractiveElementExt as _, calendar::Date};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::{
     presentation::{PreviewLine, TaskHierarchy, nest_task_groups, row_previews, task_hierarchy},
-    tasks::View,
+    tasks::{Task, View},
 };
 
 use super::super::day::to_civil;
@@ -146,7 +146,7 @@ impl TodoApp {
             .iter()
             .filter_map(|entry| entry.task_index())
             .collect::<Vec<_>>();
-        let previews = row_previews(&self.tasks, &rows);
+        let previews = interleaved_previews(&self.tasks, &rows, &hierarchy, self.compact);
         self.entries.clone_from(&entries);
         ListRows {
             entries,
@@ -175,8 +175,8 @@ impl TodoApp {
     fn entry_row(
         &self,
         entry: Entry,
-        hierarchy: TaskHierarchy,
-        preview: &[PreviewLine],
+        previews: &[PreviewGroup],
+        hierarchy_by_index: &HashMap<usize, TaskHierarchy>,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -190,7 +190,21 @@ impl TodoApp {
             } => div()
                 .child(self.section_header(section, &self.tasks[first], count, p))
                 .into_any_element(),
-            Entry::Task { index } => self.task_row(index, hierarchy, preview, p, cx),
+            Entry::Task { index } => {
+                let primary = previews.first().filter(|group| group.owner == index);
+                let row = self.task_row(index, hierarchy_by_index[&index], primary, p, cx);
+                let trailers = &previews[usize::from(primary.is_some())..];
+                if trailers.is_empty() {
+                    row
+                } else {
+                    div()
+                        .child(row)
+                        .children(trailers.iter().map(|group| {
+                            self.child_preview(group, hierarchy_by_index[&group.owner].depth, p, cx)
+                        }))
+                        .into_any_element()
+                }
+            }
             Entry::Completed(count) => div()
                 .child(self.completed_header(count, p))
                 .into_any_element(),
@@ -297,16 +311,11 @@ impl TodoApp {
                         .into_any_element()
                 } else {
                     let entry = rows.entries[i - 1];
-                    let layout = entry
-                        .task_index()
-                        .and_then(|index| rows.hierarchy.get(&index))
-                        .copied()
-                        .unwrap_or_default();
                     let preview = entry
                         .task_index()
                         .and_then(|index| rows.previews.get(&index))
                         .map_or(&[][..], Vec::as_slice);
-                    app.entry_row(entry, layout, preview, p, cx)
+                    app.entry_row(entry, preview, &rows.hierarchy, p, cx)
                 };
                 // Each page group is one card: the header closes the top with rounded corners,
                 // every task row carries the sides, and the last row closes the bottom.
@@ -492,7 +501,90 @@ struct ListRows {
     total: usize,
     completed: usize,
     hierarchy: HashMap<usize, TaskHierarchy>,
-    previews: HashMap<usize, Vec<PreviewLine>>,
+    previews: HashMap<usize, Vec<PreviewGroup>>,
+}
+
+pub(super) struct PreviewGroup {
+    pub owner: usize,
+    pub start: usize,
+    pub lines: Vec<PreviewLine>,
+    pub hidden: usize,
+}
+
+fn interleaved_previews(
+    tasks: &[Task],
+    rows: &[usize],
+    hierarchy: &HashMap<usize, TaskHierarchy>,
+    compact: bool,
+) -> HashMap<usize, Vec<PreviewGroup>> {
+    let mut previews = row_previews(tasks, rows);
+    let mut groups: HashMap<usize, Vec<PreviewGroup>> = HashMap::new();
+    let mut subtree_end = vec![rows.len(); rows.len()];
+    let mut ancestors: Vec<usize> = Vec::new();
+    for (i, index) in rows.iter().enumerate() {
+        let depth = hierarchy[index].depth;
+        while ancestors.len() > depth {
+            subtree_end[ancestors.pop().unwrap()] = i;
+        }
+        ancestors.push(i);
+    }
+    for (i, &owner) in rows.iter().enumerate() {
+        let Some(mut lines) = previews.remove(&owner) else {
+            continue;
+        };
+        let total = lines.len();
+        if compact {
+            let mut remaining = 2;
+            lines.retain(|line| {
+                if line.level != 1 || remaining == 0 {
+                    return false;
+                }
+                remaining -= 1;
+                true
+            });
+        }
+        let hidden = total - lines.len();
+        let subtree = &rows[i..subtree_end[i]];
+        let mut lines = lines.into_iter().enumerate().peekable();
+        if lines.peek().is_none() && hidden > 0 {
+            groups.entry(owner).or_default().push(PreviewGroup {
+                owner,
+                start: 0,
+                lines: Vec::new(),
+                hidden,
+            });
+        }
+        while let Some((start, first)) = lines.next() {
+            let next = subtree.partition_point(|&row| tasks[row].block_position() < first.position);
+            let anchors = &subtree[next..];
+            let mut run = vec![first];
+            while lines.peek().is_some_and(|(_, line)| {
+                anchors
+                    .first()
+                    .is_none_or(|&row| line.position < tasks[row].block_position())
+            }) {
+                run.push(lines.next().unwrap().1);
+            }
+            groups
+                .entry(subtree[next - 1])
+                .or_default()
+                .push(PreviewGroup {
+                    owner,
+                    start,
+                    lines: run,
+                    hidden: if lines.peek().is_none() { hidden } else { 0 },
+                });
+        }
+    }
+    for (&row, groups) in &mut groups {
+        groups.sort_by_key(|group| {
+            (
+                group.owner != row,
+                group.lines.first().map(|line| line.position),
+            )
+        });
+    }
+    groups
 }
 
 /// One card per section header and the task rows that follow it; everything else (completed,

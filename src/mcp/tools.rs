@@ -7,7 +7,7 @@ use logseq_graph::{
     document::EditError,
     domain::{PlanningKind, TaskMarker, page_name_key},
     engine::{WriteError, WriteState},
-    source::LockError,
+    source::{LockError, SourceError},
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,7 @@ fn failure_code(error: &anyhow::Error) -> &'static str {
     };
     match error {
         WriteError::StaleVersion { .. }
+        | WriteError::Source(SourceError::ChangedDuringWrite { .. })
         | WriteError::BlockNotFound { .. }
         | WriteError::EphemeralNotFound { .. }
         | WriteError::Edit(EditError::BlockNotFound | EditError::PathOutOfRange) => "stale",

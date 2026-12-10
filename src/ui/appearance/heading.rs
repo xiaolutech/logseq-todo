@@ -76,6 +76,25 @@ impl TodoApp {
                 self.busy() && !self.graph_open() && !calendar_with_graph,
                 |el| el.child(self.opening_graph(p)),
             )
+            .when(!self.skipped_pages.is_empty(), |el| {
+                let files = self
+                    .skipped_pages
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                el.child(
+                    div()
+                        .debug_selector(|| "skipped-pages-notice".into())
+                        .mt_2()
+                        .rounded_md()
+                        .p_3()
+                        .text_sm()
+                        .text_color(rgb(p.muted))
+                        .bg(rgb(p.panel))
+                        .child(lang.variable("skipped-pages", "files", files)),
+                )
+            })
             .when(
                 self.graph_open()
                     && self.view != View::Calendar

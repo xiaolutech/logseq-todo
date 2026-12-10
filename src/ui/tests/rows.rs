@@ -698,6 +698,37 @@ fn completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn today_interleaves_visible_child_rows_and_notes_in_source_order(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let source = "- DOING Parent\n  - Before\n  - DOING Child\n  - Between\n  - DOING Second child\n  - After\n";
+    let (graph, view, mut window) = open_rooted_graph(cx, source);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.tasks[1].title, "Child");
+        assert_eq!(app.tasks[2].title, "Second child");
+    });
+    let first = "task-row-1";
+    let second = "task-row-2";
+    let mut y = |selector| window.debug_bounds(selector).unwrap().origin.y;
+    assert!(y("task-child-0") < y(first));
+    assert!(y(first) < y("task-child-1"));
+    assert!(y("task-child-1") < y(second));
+    assert!(y(second) < y("task-child-2"));
+    assert_eq!(
+        window.debug_bounds("task-child-0").unwrap().origin.x,
+        window.debug_bounds("task-child-2").unwrap().origin.x
+    );
+
+    let toggle = window.debug_bounds("toggle-subtasks").unwrap();
+    window.simulate_click(toggle.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(window.debug_bounds(first).is_none());
+    assert!(window.debug_bounds("task-child-2").is_none());
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+}
+
+#[gpui::test]
 fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 

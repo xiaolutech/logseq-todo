@@ -97,7 +97,7 @@ impl TaskStore {
     }
 
     fn open_index(root: PathBuf, index: &Path) -> Result<Self> {
-        let graph = Graph::open(OpenOptions::new(&root, index))?;
+        let graph = Graph::open(OpenOptions::new(&root, index).with_skip_unreadable_pages(true))?;
         Ok(Self {
             graph,
             root,
@@ -109,6 +109,10 @@ impl TaskStore {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn skipped_pages(&self) -> impl Iterator<Item = &Path> {
+        self.graph.skipped_pages()
     }
 
     /// Resolve a Logseq URL and report the new task identity if this call assigned a block id.
@@ -259,6 +263,7 @@ impl TaskStore {
                         bullet,
                         task: id.clone(),
                         fold: BlockFold::new(child.block.selector().clone(), child.collapsed),
+                        position: u64::from(pos) + 1,
                     });
                 }
                 if id.is_none() {

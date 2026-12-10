@@ -106,6 +106,7 @@ pub struct TodoApp {
     watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
     external_draft: Option<String>,
+    skipped_pages: Vec<PathBuf>,
     sync_title: bool,
     updates: updates::Updates,
 }
@@ -263,6 +264,7 @@ impl TodoApp {
             watcher: None,
             external_anchor: None,
             external_draft: None,
+            skipped_pages: Vec::new(),
             sync_title: false,
             updates,
         }

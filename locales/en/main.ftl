@@ -216,6 +216,7 @@ error-open-logseq = Could not open the task in Logseq: { $detail }
 error-folder-picker = Could not open the folder picker. You can pass the graph folder on the command line: { $detail }
 error-record-activity = Task saved, but activity could not be recorded: { $detail }
 error-refresh = Could not refresh tasks: { $detail }
+skipped-pages = Could not read these files. Their tasks are not shown: { $files }
 error-watch-graph = Could not watch graph files. Use Refresh to load external changes: { $detail }
 error-save-language = Could not save language preference: { $detail }
 error-save-theme = Could not save theme preference: { $detail }

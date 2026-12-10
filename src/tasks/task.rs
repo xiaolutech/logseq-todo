@@ -124,9 +124,14 @@ pub struct OutlineEntry {
     pub(super) bullet: ChildBullet,
     pub(super) task: Option<TaskId>,
     pub(super) fold: BlockFold,
+    pub(super) position: u64,
 }
 
 impl OutlineEntry {
+    pub fn block_position(&self) -> u64 {
+        self.position
+    }
+
     pub fn fold(&self) -> &BlockFold {
         &self.fold
     }

@@ -1,6 +1,10 @@
 //! The graph session: the store, its watcher and the single work queue that edits it.
 
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use async_channel::Sender;
 use chrono::NaiveDate;
@@ -164,6 +168,7 @@ impl TodoApp {
 
     fn restore_store(&mut self, store: TaskStore) {
         self.in_flight = false;
+        self.skipped_pages = store.skipped_pages().map(Path::to_owned).collect();
         self.store = Some(store);
     }
 
@@ -291,6 +296,7 @@ impl TodoApp {
                             app.error = Some(app.locale.error("error-save-last-graph", error));
                         }
                         app.root = Some(store.root().to_owned());
+                        app.skipped_pages = store.skipped_pages().map(Path::to_owned).collect();
                         app.store = Some(store);
                         if app.config.cards_enabled {
                             command::enqueue(&mut app.pending, Command::LoadCards);
@@ -545,11 +551,18 @@ impl TodoApp {
                         |command| !matches!(command, Command::Jump(id) if id == before.id()),
                     );
                 }
-                if saving_title
-                    && edit_error.as_ref().is_some_and(|error| {
-                        matches!(error.downcast_ref(), Some(TaskEditError::Stale))
-                            || matches!(error.downcast_ref(), Some(WriteError::StaleVersion { .. }))
-                    })
+                if saving_title && edit_error.as_ref().is_some_and(|error| {
+                    matches!(error.downcast_ref(), Some(TaskEditError::Stale))
+                        || matches!(
+                            error.downcast_ref(),
+                            Some(
+                                WriteError::StaleVersion { .. }
+                                    | WriteError::Source(
+                                        logseq_graph::source::SourceError::ChangedDuringWrite { .. }
+                                    )
+                            )
+                        )
+                })
                     && let Some(editor) = app
                         .editor
                         .as_ref()

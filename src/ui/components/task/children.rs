@@ -36,11 +36,13 @@ pub(in crate::ui) struct PreviewLine {
 /// row's indent, hover controls and hit boxes. Nested tasks with a list row of their own are drawn
 /// as that row instead.
 #[derive(IntoElement)]
-pub(super) struct ChildPreview {
+pub(in crate::ui) struct ChildPreview {
     /// The task row this preview hangs under; element ids and hover groups are derived from it.
     pub row: usize,
     pub lines: Vec<PreviewLine>,
-    pub compact: bool,
+    pub start: usize,
+    pub hidden: usize,
+    pub base_depth: usize,
     pub locale: Locale,
     pub palette: Palette,
     /// `⋯` on a note enters the task that owns it.
@@ -48,37 +50,21 @@ pub(super) struct ChildPreview {
 }
 
 impl RenderOnce for ChildPreview {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
             row,
             lines,
-            compact,
+            start,
+            hidden,
+            base_depth,
             locale,
             palette: p,
             on_open,
         } = self;
 
-        // Compact keeps the old two-direct-bullet budget; comfortable shows the whole outline.
-        // The summary counts every bullet the preview leaves out, nested ones included.
-        let mut shown_direct = 0usize;
-        let mut hidden = 0usize;
-        let mut visible = Vec::new();
-        for line in lines {
-            if line.level == 1 {
-                if compact && shown_direct >= 2 {
-                    hidden += 1;
-                    continue;
-                }
-                shown_direct += 1;
-            } else if compact {
-                hidden += 1;
-                continue;
-            }
-            visible.push(line);
-        }
-
-        let has_rows = !visible.is_empty();
-        let lines = visible.into_iter().enumerate().map(|(index, line)| {
+        let has_rows = !lines.is_empty();
+        let lines = lines.into_iter().enumerate().map(|(index, line)| {
+            let index = start + index;
             let group: SharedString = format!("bullet-{row}-{index}").into();
             // A note's head is a dot; a nested task keeps its own status circle, so the list reads
             // a finished subtask as finished rather than as one more note.
@@ -175,8 +161,14 @@ impl RenderOnce for ChildPreview {
                 .text_color(rgb(p.faint))
                 .child(locale.count("more-bullets", hidden))
         });
+        let max_indent = if window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH {
+            3
+        } else {
+            8
+        };
         div()
             .debug_selector(|| "task-children".into())
+            .ml(px(base_depth.min(max_indent) as f32 * STEP))
             .flex()
             .flex_col()
             .when(has_rows || hidden > 0, |el| el.pt(Tokens::SPACE_6))

@@ -28,6 +28,48 @@ fn fixture() -> (TempDir, TaskStore, PathBuf) {
 }
 
 #[test]
+fn an_unreadable_page_does_not_block_startup_or_other_page_updates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("graph");
+    let pages = root.join("pages");
+    fs::create_dir_all(&pages).unwrap();
+    fs::write(pages.join("Good.md"), "- TODO Good\n").unwrap();
+    fs::write(pages.join("Bad.md"), [0xff]).unwrap();
+    let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+    let good = PathBuf::from("pages/Good.md");
+    let bad = PathBuf::from("pages/Bad.md");
+    assert_eq!(store.list(date(1), false).unwrap()[0].title, "Good");
+    assert_eq!(store.skipped_pages().collect::<Vec<_>>(), [&bad]);
+
+    fs::write(root.join(&bad), "- TODO Repaired\n").unwrap();
+    assert_eq!(
+        store
+            .reload_paths(date(1), std::slice::from_ref(&bad))
+            .unwrap()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(store.skipped_pages().count(), 0);
+
+    fs::write(root.join(&bad), [0xff]).unwrap();
+    fs::write(root.join(&good), "- TODO Updated\n").unwrap();
+    let tasks = store
+        .reload_paths(date(1), &[bad.clone(), good])
+        .unwrap()
+        .unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "Updated");
+    assert_eq!(store.skipped_pages().collect::<Vec<_>>(), [&bad]);
+
+    assert_eq!(store.list(date(1), true).unwrap().len(), 1);
+    assert_eq!(store.skipped_pages().collect::<Vec<_>>(), [&bad]);
+    fs::remove_file(root.join(&bad)).unwrap();
+    assert!(store.reload_paths(date(1), &[bad]).unwrap().is_none());
+    assert_eq!(store.skipped_pages().count(), 0);
+}
+
+#[test]
 fn a_planning_stamp_keeps_its_start_time() {
     let (_tmp, mut store, file) = fixture();
     fs::write(

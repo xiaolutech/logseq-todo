@@ -7,13 +7,13 @@ use logseq_todo::{
 };
 
 use super::super::components::task::{
-    OutlineRow, PreviewLine, PreviewTask, RowMotion, TaskDetails, TaskDetailsEvent, TaskRow,
-    TaskRowEvent,
+    ChildPreview, OutlineRow, PreviewLine, PreviewTask, RowMotion, TaskDetails, TaskDetailsEvent,
+    TaskRow, TaskRowEvent,
 };
 use super::super::events::EventHandler;
 use super::super::view_actions::EditRepeat;
 use super::super::{Editor, TodoApp};
-use super::page_label;
+use super::{list::PreviewGroup, page_label};
 use crate::locale::Locale;
 use crate::ui::components::calendar::{Calendar, CalendarEntry, CalendarEvent};
 use crate::ui::components::navigation::{FilterBar, NavEntry, Shortcut, Sidebar, SidebarEvent};
@@ -26,15 +26,60 @@ impl TodoApp {
         &self,
         index: usize,
         hierarchy: TaskHierarchy,
-        preview: &[logseq_todo::presentation::PreviewLine],
+        preview: Option<&PreviewGroup>,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let task = &self.tasks[index];
-        let editable = !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving);
+        let preview = preview.map(|group| self.child_preview(group, 0, p, cx));
+        TaskRow {
+            index,
+            task: task.clone(),
+            motion: self
+                .motion
+                .as_ref()
+                .filter(|motion| motion.before.same_position(task))
+                .map(|motion| RowMotion {
+                    before: motion.before.status,
+                    collapsing: motion.collapsing,
+                    height: motion.height,
+                }),
+            editable: self.rows_editable(),
+            selected: self.selected.as_ref() == Some(task.id()),
+            compact: self.compact,
+            depth: hierarchy.depth,
+            progress: hierarchy.progress,
+            expanded: (hierarchy.children > 0 || preview.is_some())
+                .then(|| self.list_expanded(task.id(), hierarchy.depth)),
+            preview,
+            locale: self.locale,
+            today: self.today,
+            activity_time: self
+                .terminal_view()
+                .then(|| self.activity.time(task))
+                .flatten(),
+            palette: p,
+            on_event: self.task_row_events(task.id().clone(), cx),
+        }
+        .into_any_element()
+    }
+
+    fn rows_editable(&self) -> bool {
+        !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving)
+    }
+
+    pub(super) fn child_preview(
+        &self,
+        group: &PreviewGroup,
+        base_depth: usize,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> ChildPreview {
+        let editable = self.rows_editable();
         // A nested task previewed here has no row of its own, so it borrows the row's controls: its
         // circle completes it and its title opens it, instead of being text to hunt for elsewhere.
-        let preview = preview
+        let lines = group
+            .lines
             .iter()
             .map(|line| PreviewLine {
                 text: line.text.clone(),
@@ -52,36 +97,18 @@ impl TodoApp {
                 }),
             })
             .collect::<Vec<_>>();
-        TaskRow {
-            index,
-            task: task.clone(),
-            motion: self
-                .motion
-                .as_ref()
-                .filter(|motion| motion.before.same_position(task))
-                .map(|motion| RowMotion {
-                    before: motion.before.status,
-                    collapsing: motion.collapsing,
-                    height: motion.height,
-                }),
-            editable,
-            selected: self.selected.as_ref() == Some(task.id()),
-            compact: self.compact,
-            depth: hierarchy.depth,
-            progress: hierarchy.progress,
-            expanded: (hierarchy.children > 0 || !preview.is_empty())
-                .then(|| self.list_expanded(task.id(), hierarchy.depth)),
-            preview,
+        ChildPreview {
+            row: group.owner,
+            lines,
+            start: group.start,
+            hidden: group.hidden,
+            base_depth,
             locale: self.locale,
-            today: self.today,
-            activity_time: self
-                .terminal_view()
-                .then(|| self.activity.time(task))
-                .flatten(),
             palette: p,
-            on_event: self.task_row_events(task.id().clone(), cx),
+            on_open: self
+                .task_row_events(self.tasks[group.owner].id().clone(), cx)
+                .map(|()| TaskRowEvent::Select),
         }
-        .into_any_element()
     }
 
     pub(in crate::ui) fn task_row_events(

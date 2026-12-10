@@ -139,6 +139,8 @@ pub struct PreviewLine {
     pub level: u32,
     /// The task this line stands for, when it has no row of its own in this list.
     pub task: Option<usize>,
+    /// Position in the page's source outline, in the same units as a task's block position.
+    pub position: u64,
 }
 
 /// The nested bullets each row previews, keyed by the row's index in `tasks`.
@@ -181,6 +183,7 @@ pub fn row_previews(tasks: &[Task], rows: &[usize]) -> HashMap<usize, Vec<Previe
                     },
                     level,
                     task: child,
+                    position: entry.block_position(),
                 });
                 if let Some(child) = child {
                     pending.extend(
@@ -588,11 +591,13 @@ mod tests {
                     text: "Child note".to_owned(),
                     level: 1,
                     task: None,
+                    position: tasks[child].outline()[0].block_position(),
                 },
                 PreviewLine {
                     text: "Grandchild".to_owned(),
                     level: 2,
                     task: Some(index("Grandchild")),
+                    position: tasks[index("Grandchild")].block_position(),
                 },
             ]
         );
