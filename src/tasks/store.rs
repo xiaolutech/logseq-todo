@@ -7,11 +7,12 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use chrono::{Datelike, NaiveDate};
 use logseq_graph::domain::{
-    Backlink, BlockId, BlockSelector, FactPage, JournalDate, PageCommit, PageOperation,
-    PageVersion, QueryContext, QueryExpr, RootedSnapshot, TaskEdit, TaskMarker, TaskTime,
+    Backlink, BlockId, BlockSelector, BlockView, FactPage, JournalDate, PageCommit, PageOperation,
+    PageVersion, QueryContext, QueryExpr, Read, RootedSnapshot, TaskEdit, TaskMarker, TaskTime,
     page_name_key,
 };
-use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions};
+use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions, WriteError};
+use logseq_graph::source::SourceError;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -117,6 +118,16 @@ impl TaskStore {
 
     /// Resolve a Logseq URL and report the new task identity if this call assigned a block id.
     pub fn source_link(&mut self, task: &Task) -> Result<(String, Option<SourceAssignment>)> {
+        self.source_link_with_id_write(task, |graph, selector, id| {
+            graph.upsert_block_property(selector, "id", id)
+        })
+    }
+
+    fn source_link_with_id_write(
+        &mut self,
+        task: &Task,
+        write_id: impl FnOnce(&mut Graph, &BlockSelector, &str) -> Result<Read<BlockView>, WriteError>,
+    ) -> Result<(String, Option<SourceAssignment>)> {
         let name = self
             .root
             .file_name()
@@ -152,8 +163,12 @@ impl TaskStore {
             return Ok(page());
         }
         let uuid = Uuid::new_v4().to_string();
-        let Ok(edited) = self.graph.upsert_block_property(selector, "id", &uuid) else {
-            return Ok(page());
+        let edited = match write_id(&mut self.graph, selector, &uuid) {
+            Ok(edited) => edited,
+            Err(error @ WriteError::Source(SourceError::ReplacementConflict { .. })) => {
+                return Err(error.into());
+            }
+            Err(_) => return Ok(page()),
         };
         let revision = edited.meta().revision();
         let edited = edited.into_value();
