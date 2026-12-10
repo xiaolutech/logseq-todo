@@ -267,22 +267,34 @@ impl Locale {
         self.variable(key, "detail", format!("{detail:#}"))
     }
 
-    pub fn edit_error(self, error: &anyhow::Error) -> String {
-        if let Some(WriteError::Source(SourceError::ReplacementConflict {
+    fn write_recovery(self, error: &anyhow::Error) -> Option<String> {
+        let Some(WriteError::Source(SourceError::ReplacementConflict {
             recovery,
             sync_error,
             ..
         })) = error.downcast_ref()
-        {
-            return self.variable(
-                if sync_error.is_some() {
-                    "error-write-recovery-sync"
-                } else {
-                    "error-write-recovery"
-                },
-                "path",
-                recovery.display().to_string(),
-            );
+        else {
+            return None;
+        };
+        Some(self.variable(
+            if sync_error.is_some() {
+                "error-write-recovery-sync"
+            } else {
+                "error-write-recovery"
+            },
+            "path",
+            recovery.display().to_string(),
+        ))
+    }
+
+    pub fn jump_error(self, error: &anyhow::Error) -> String {
+        self.write_recovery(error)
+            .unwrap_or_else(|| self.error("error-open-logseq", error))
+    }
+
+    pub fn edit_error(self, error: &anyhow::Error) -> String {
+        if let Some(message) = self.write_recovery(error) {
+            return message;
         }
         match error.downcast_ref::<TaskEditError>() {
             None => self.error("error-edit-task", error),
@@ -326,6 +338,8 @@ mod tests {
             }));
             let english = ENGLISH.edit_error(&error);
             let chinese = CHINESE.edit_error(&error);
+            assert_eq!(ENGLISH.jump_error(&error), english);
+            assert_eq!(CHINESE.jump_error(&error), chinese);
             assert!(
                 english.contains(en) && english.contains(recovery),
                 "{english}"

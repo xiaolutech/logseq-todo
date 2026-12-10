@@ -300,6 +300,29 @@ fn source_link_uses_an_encoded_page_when_the_write_would_conflict() {
 }
 
 #[test]
+fn source_link_surfaces_a_replacement_conflict_instead_of_opening_the_page() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(&file, "- TODO Original\n").unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let recovery = file.with_file_name(".logseq-graph-tmp-1.recovery");
+    let error = store
+        .source_link_with_id_write(&tasks[0], |_, _, _| {
+            Err(WriteError::Source(SourceError::ReplacementConflict {
+                path: file.clone(),
+                recovery: recovery.clone(),
+                sync_error: None,
+            }))
+        })
+        .expect_err("the recovery path must reach the caller");
+    assert!(matches!(
+        error.downcast_ref::<WriteError>(),
+        Some(WriteError::Source(SourceError::ReplacementConflict {
+            recovery: path, ..
+        })) if path == &recovery
+    ));
+}
+
+#[test]
 fn source_link_leaves_a_malformed_existing_property_untouched() {
     let (_tmp, mut store, file) = fixture();
     let source = "- TODO Original\n  ID:: not-a-uuid\n";

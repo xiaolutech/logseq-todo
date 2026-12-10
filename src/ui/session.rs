@@ -406,7 +406,7 @@ impl TodoApp {
                             }
                         }
                     }
-                    Err(error) => app.error = Some(app.locale.error("error-open-logseq", error)),
+                    Err(error) => app.error = Some(app.locale.jump_error(&error)),
                 }
             },
             cx,
