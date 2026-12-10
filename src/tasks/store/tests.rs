@@ -311,7 +311,8 @@ fn source_link_surfaces_a_replacement_conflict_instead_of_opening_the_page() {
                 path: file.clone(),
                 recovery: recovery.clone(),
                 sync_error: None,
-            }))
+            })
+            .into())
         })
         .expect_err("the recovery path must reach the caller");
     assert!(matches!(
