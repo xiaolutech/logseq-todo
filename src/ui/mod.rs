@@ -243,6 +243,7 @@ impl TodoApp {
                 app.set_upcoming_days(&value, cx);
             }
         });
+        let view = View::Today;
         Self {
             locale,
             store: None,
@@ -250,10 +251,10 @@ impl TodoApp {
             opening: None,
             graph_generation: 0,
             tasks: Vec::new(),
-            view: View::Today,
+            view,
             surface: None,
             cards: cards::Cards::default(),
-            filters: Filters::new(locale, window, cx),
+            filters: Filters::new(locale, view, window, cx),
             today,
             calendar_mode: CalendarMode::Month,
             calendar_anchor: today,
@@ -305,7 +306,7 @@ impl TodoApp {
         }
     }
 
-    pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.graph_generation += 1;
         self.error = None;
         self.editor = None;
@@ -317,6 +318,7 @@ impl TodoApp {
         self.cards = cards::Cards::default();
         self.surface = None;
         self.view = View::Today;
+        self.sync_search_placeholder(window, cx);
         self.calendar_popup = None;
         self.list.reset(0);
         self.enqueue(Command::Open(path), cx);
@@ -421,7 +423,7 @@ impl TodoApp {
         }
     }
 
-    pub(super) fn choose_graph(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn choose_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
@@ -431,12 +433,12 @@ impl TodoApp {
             multiple: false,
             prompt: Some(self.locale.text("open-graph").into()),
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let picked = picker.await;
-            this.update(cx, |app, cx| match picked {
+            this.update_in(cx, |app, window, cx| match picked {
                 Ok(Ok(Some(paths))) => {
                     if let Some(path) = paths.into_iter().next() {
-                        app.open(path, cx);
+                        app.open(path, window, cx);
                     }
                 }
                 Ok(Err(error)) => {
@@ -458,9 +460,7 @@ impl TodoApp {
     ) {
         self.locale = locale;
         gpui_component::set_locale(self.locale.code());
-        self.filters.input.update(cx, |input, cx| {
-            input.set_placeholder(locale.text("search-tasks"), window, cx);
-        });
+        self.sync_search_placeholder(window, cx);
         let code = locale.code().to_owned();
         self.save_config(
             |config| config.language = Some(code.clone()),

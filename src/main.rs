@@ -236,7 +236,7 @@ fn main() {
                         let mut app = ui::TodoApp::new(locale, config.clone(), window, cx);
                         app.updates_on_startup(cx);
                         if let Some(path) = initial {
-                            app.open(path, cx);
+                            app.open(path, window, cx);
                         }
                         app
                     });

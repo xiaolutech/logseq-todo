@@ -196,7 +196,23 @@ fn open_graph(
     cx: &mut gpui::TestAppContext,
     source: &str,
 ) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
-    open_graph_fixture(cx, source, None)
+    open_graph_fixture(cx, source, None, Locale::resolve(None))
+}
+
+/// Opens a graph in one language, so copy can be read without asking the machine what it speaks.
+fn open_graph_in(
+    cx: &mut gpui::TestAppContext,
+    locale: Locale,
+    source: &str,
+) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
+    open_graph_fixture(cx, source, None, locale)
+}
+
+/// The catalog for `code`, so a copy assertion does not depend on the machine's own language.
+fn locale(code: &str) -> Locale {
+    Locale::available()
+        .find(|locale| locale.code() == code)
+        .expect("the catalog exists")
 }
 
 /// Opens the graph under [`gpui_component::Root`], the way `main.rs` opens the real window.
@@ -272,20 +288,26 @@ fn open_graph_sized(
     width: f32,
     height: f32,
 ) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
-    open_graph_fixture(cx, source, Some(gpui::size(px(width), px(height))))
+    open_graph_fixture(
+        cx,
+        source,
+        Some(gpui::size(px(width), px(height))),
+        Locale::resolve(None),
+    )
 }
 
 fn open_graph_fixture(
     cx: &mut gpui::TestAppContext,
     source: &str,
     window_size: Option<gpui::Size<gpui::Pixels>>,
+    locale: Locale,
 ) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
     use gpui::{point, size};
 
     let (tmp, store, tasks, root) = fixture(source);
     cx.update(gpui_component::init);
     let (view, mut window) = window_view_sized(cx, window_size, |window, cx| {
-        let mut app = TodoApp::with_clock(Locale::resolve(None), fixture_clock, window, cx);
+        let mut app = TodoApp::with_clock(locale, fixture_clock, window, cx);
         app.store = Some(store);
         app.root = Some(root);
         app.tasks = tasks;

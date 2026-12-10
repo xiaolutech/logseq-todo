@@ -96,7 +96,7 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ViewAction::ChooseGraph => self.choose_graph(cx),
+            ViewAction::ChooseGraph => self.choose_graph(window, cx),
             ViewAction::Navigate(view) => self.switch_view(view, window, cx),
             ViewAction::ToggleShortcuts => {
                 self.show_shortcuts = !self.show_shortcuts;

@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
-use gpui::{AnyElement, Context, Div, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
 use logseq_todo::{
     presentation::{TaskHierarchy, calendar_buckets, task_hierarchy, task_lookup},
     tasks::{Task, TaskId, View},
@@ -175,6 +175,10 @@ impl TodoApp {
         SearchBar {
             input: self.filters.input.clone(),
             palette: p,
+            scope: self
+                .filters
+                .is_active()
+                .then(|| SharedString::from(self.locale.view(self.view))),
         }
     }
 

@@ -268,7 +268,7 @@ impl TodoApp {
                     Button::new("open-empty")
                         .primary()
                         .label(lang.text("open-graph-action"))
-                        .on_click(cx.listener(|app, _, _, cx| app.choose_graph(cx))),
+                        .on_click(cx.listener(|app, _, window, cx| app.choose_graph(window, cx))),
                 ),
             )
     }

@@ -1,6 +1,6 @@
 use gpui::{App, AppContext, Context, Entity, Focusable, KeyDownEvent, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
-use logseq_todo::tasks::{Task, TaskSearch};
+use logseq_todo::tasks::{Task, TaskSearch, View};
 
 use super::TodoApp;
 use crate::locale::Locale;
@@ -12,9 +12,14 @@ pub(super) struct Filters {
 }
 
 impl Filters {
-    pub(super) fn new(locale: Locale, window: &mut Window, cx: &mut Context<TodoApp>) -> Self {
+    pub(super) fn new(
+        locale: Locale,
+        view: View,
+        window: &mut Window,
+        cx: &mut Context<TodoApp>,
+    ) -> Self {
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(locale.text("search-tasks")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(locale.search_placeholder(view)));
         let subscription = cx.subscribe(&input, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 app.set_search(&input.read(cx).value(), cx);
@@ -37,6 +42,15 @@ impl Filters {
 }
 
 impl TodoApp {
+    /// Keep the search box naming the view it filters. The box outlives both the view and the
+    /// language, so every path that changes either one has to say the new scope.
+    pub(super) fn sync_search_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = self.locale.search_placeholder(self.view);
+        self.filters.input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
+    }
+
     pub(super) fn set_search(&mut self, query: &str, cx: &mut Context<Self>) {
         self.filters.search = TaskSearch::new(query);
         self.selected = None;

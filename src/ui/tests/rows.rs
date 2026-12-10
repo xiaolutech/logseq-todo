@@ -508,6 +508,98 @@ fn search_stays_keyboard_accessible_when_task_rows_scroll(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn search_placeholder_names_the_view_it_filters(cx: &mut gpui::TestAppContext) {
+    let chinese = locale("zh-CN");
+    let english = locale("en");
+    let (_tmp, view, mut window) = open_graph_in(cx, chinese, "- DOING Renew passport\n");
+    let placeholder = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            view.read(cx)
+                .filters
+                .input
+                .read(cx)
+                .presentation()
+                .placeholder()
+                .to_string()
+        })
+    };
+    assert_eq!(placeholder(&mut window), "筛选今天…");
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Upcoming, window, cx))
+    });
+    assert_eq!(placeholder(&mut window), "筛选即将到期…");
+
+    // The language change re-reads the message for the view selected now, not for Today.
+    window.update(|window, cx| view.update(cx, |app, cx| app.switch_language(english, window, cx)));
+    assert_eq!(placeholder(&mut window), "Filter Upcoming…");
+
+    window.update(|window, cx| view.update(cx, |app, cx| app.switch_view(View::Today, window, cx)));
+    assert_eq!(placeholder(&mut window), "Filter Today…");
+}
+
+#[gpui::test]
+fn an_active_filter_keeps_naming_the_view_it_filters(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (_tmp, view, mut window) = open_graph_in(
+        cx,
+        locale("zh-CN"),
+        "- DOING Renew passport\n- DOING Book a table\n",
+    );
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone().into_element()
+        });
+    };
+
+    draw(&mut window);
+    // An empty field names its view in the placeholder, so nothing sits beside the glyph yet.
+    assert!(window.debug_bounds("search-scope-今天").is_none());
+
+    window.simulate_keystrokes("/ r e n e w");
+    draw(&mut window);
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.filters.is_active());
+        assert!(app.search_focused(window, cx));
+    });
+    let scope = window
+        .debug_bounds("search-scope-今天")
+        .expect("the query names the view it filters");
+    let field = window
+        .debug_bounds("toolbar-search")
+        .expect("the search field");
+    // The whole label, not just its middle: a name that straddled the field's edge would be
+    // clipped to nothing while this test still passed.
+    assert!(
+        scope.left() >= field.left()
+            && scope.right() <= field.right()
+            && scope.top() >= field.top()
+            && scope.bottom() <= field.bottom(),
+        "the view name stays inside the field: {scope:?} in {field:?}"
+    );
+
+    // The name follows the view while the same query keeps filtering whatever is on screen.
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Upcoming, window, cx))
+    });
+    draw(&mut window);
+    window.update(|_, cx| assert!(view.read(cx).filters.is_active()));
+    assert!(window.debug_bounds("search-scope-即将到期").is_some());
+    assert!(window.debug_bounds("search-scope-今天").is_none());
+
+    // Clearing gives the scope back to the placeholder alone.
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.clear_filter(window, cx);
+        })
+    });
+    draw(&mut window);
+    assert!(window.debug_bounds("search-scope-即将到期").is_none());
+}
+
+#[gpui::test]
 fn completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{ListOffset, point, px, size};
 
