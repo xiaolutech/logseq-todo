@@ -315,6 +315,7 @@ settings-mcp-hide-token = Hide token
 settings-mcp-current = Currently listening on
 settings-mcp-command = Client command
 settings-mcp-command-hint = Relays stdio to the running app.
+settings-mcp-arguments = Client arguments
 mcp-port-placeholder = Default port
 mcp-token-placeholder = Generated each launch
 mcp-not-listening = Not listening

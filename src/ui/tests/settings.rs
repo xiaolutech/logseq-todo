@@ -93,6 +93,7 @@ fn mcp_connection_details_are_collapsed_and_the_token_is_masked(cx: &mut gpui::T
         "settings-mcp-port",
         "settings-mcp-token",
         "settings-mcp-command",
+        "settings-mcp-arguments",
     ];
     for id in fields {
         assert!(window.debug_bounds(id).is_none());

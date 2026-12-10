@@ -277,6 +277,7 @@ settings-mcp-hide-token = 隐藏令牌
 settings-mcp-current = 当前监听
 settings-mcp-command = 客户端命令
 settings-mcp-command-hint = 通过标准输入输出连接到正在运行的应用。
+settings-mcp-arguments = 客户端参数
 mcp-port-placeholder = 默认端口
 mcp-token-placeholder = 每次启动生成
 mcp-not-listening = 未监听
