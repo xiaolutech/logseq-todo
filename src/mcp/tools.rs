@@ -15,8 +15,8 @@ use crate::{
     presentation::task_hierarchy,
     sidecar::{DEFAULT_TTL_SECS, Sidecar, SidecarError, now_secs},
     tasks::{
-        Change, NewTaskParent, PartialCreate, StaleReference, Task, TaskEditError, TaskStore, View,
-        status_group,
+        Change, Horizon, NewTaskParent, PartialCreate, StaleReference, Task, TaskEditError,
+        TaskStore, View, status_group,
     },
 };
 
@@ -387,10 +387,10 @@ fn matches(haystack: &str, keywords: &[String]) -> bool {
         .all(|word| haystack.contains(&normalize(word)))
 }
 
-fn task_fields(task: &Task, today: NaiveDate) -> Value {
+fn task_fields(task: &Task, today: NaiveDate, horizon: Horizon) -> Value {
     let views: Vec<_> = [View::Today, View::Overdue]
         .into_iter()
-        .filter(|view| view.includes(task, today))
+        .filter(|view| view.includes(task, today, horizon))
         .map(|view| view.label())
         .collect();
     json!({
@@ -407,11 +407,11 @@ fn task_fields(task: &Task, today: NaiveDate) -> Value {
     })
 }
 
-fn current(tasks: &[Task], today: NaiveDate, keywords: &[String]) -> Vec<usize> {
+fn current(tasks: &[Task], today: NaiveDate, horizon: Horizon, keywords: &[String]) -> Vec<usize> {
     (0..tasks.len())
         .filter(|&index| {
             let task = &tasks[index];
-            View::Today.includes(task, today)
+            View::Today.includes(task, today, horizon)
                 && (keywords.is_empty()
                     || matches(&format!("{} {}", task.title_text(), task.page()), keywords))
         })
@@ -562,10 +562,11 @@ pub fn execute(
     store: &mut TaskStore,
     tasks: &[Task],
     today: NaiveDate,
+    horizon: Horizon,
     name: &str,
     args: &Value,
 ) -> String {
-    execute_result(store, tasks, today, name, args).to_string()
+    execute_result(store, tasks, today, horizon, name, args).to_string()
 }
 
 /// Execute one tool call and return its structured `tools/call` result.
@@ -573,6 +574,7 @@ pub fn execute_result(
     store: &mut TaskStore,
     tasks: &[Task],
     today: NaiveDate,
+    horizon: Horizon,
     name: &str,
     args: &Value,
 ) -> Value {
@@ -580,9 +582,9 @@ pub fn execute_result(
         "list_current_tasks" => match strings(args, "keywords") {
             Err(error) => tool_error("invalid_arguments", error),
             Ok(keywords) => ok(json!(
-                current(tasks, today, &keywords)
+                current(tasks, today, horizon, &keywords)
                     .into_iter()
-                    .map(|index| task_fields(&tasks[index], today))
+                    .map(|index| task_fields(&tasks[index], today, horizon))
                     .collect::<Vec<_>>()
             )),
         },
@@ -602,7 +604,7 @@ pub fn execute_result(
             let rows: Vec<Value> = indices
                 .into_iter()
                 .map(|index| {
-                    let mut row = task_fields(&tasks[index], today);
+                    let mut row = task_fields(&tasks[index], today, horizon);
                     row["depth"] =
                         json!(hierarchy.get(&index).map(|entry| entry.depth).unwrap_or(0));
                     row
@@ -623,7 +625,7 @@ pub fn execute_result(
                     .filter_map(|task| {
                         let text = haystack(task);
                         matches(&text, &keywords).then(|| {
-                            let mut row = task_fields(task, today);
+                            let mut row = task_fields(task, today, horizon);
                             row["snippet"] = json!(snippet(&text));
                             row
                         })
@@ -695,7 +697,7 @@ pub fn execute_result(
             let Some((_, task)) = find_task(tasks, &resolved) else {
                 return tool_error("not_found", format!("No task with id {id}"));
             };
-            let mut row = task_fields(task, today);
+            let mut row = task_fields(task, today, horizon);
             row["ancestors"] = json!(task.ancestors());
             row["outline"] = json!(
                 task.outline()
@@ -1173,7 +1175,7 @@ mod tests {
         name: &str,
         args: Value,
     ) -> Value {
-        let out = execute(store, tasks, today, name, &args);
+        let out = execute(store, tasks, today, Horizon::default(), name, &args);
         serde_json::from_str(&out).unwrap()
     }
 
@@ -1521,6 +1523,7 @@ mod tests {
             &mut store,
             &tasks,
             today,
+            Horizon::default(),
             "search_tasks",
             &json!({ "keywords": ["mcp"] }),
         ))
@@ -1535,6 +1538,7 @@ mod tests {
             &mut store,
             &tasks,
             today,
+            Horizon::default(),
             "get_task_context",
             &json!({ "task_id": id }),
         ))
@@ -1555,6 +1559,7 @@ mod tests {
             &mut store,
             &tasks,
             today,
+            Horizon::default(),
             "append_progress",
             &args,
         ))
@@ -1564,6 +1569,7 @@ mod tests {
             &mut store,
             &tasks,
             today,
+            Horizon::default(),
             "append_progress",
             &args,
         ))
@@ -1584,6 +1590,7 @@ mod tests {
             &mut store,
             &tasks,
             today,
+            Horizon::default(),
             "append_progress",
             &args,
         ))
@@ -1621,8 +1628,15 @@ mod tests {
                 json!({ "title": "Prepare release", "page": "Studio", "op_id": "release-prep" }),
             ),
         ] {
-            let out: Value =
-                serde_json::from_str(&execute(&mut store, &tasks, today, name, &args)).unwrap();
+            let out: Value = serde_json::from_str(&execute(
+                &mut store,
+                &tasks,
+                today,
+                Horizon::default(),
+                name,
+                &args,
+            ))
+            .unwrap();
             assert_eq!(out["isError"], true, "{name}");
             assert_eq!(
                 out["structuredContent"]["error"]["code"], "invalid_arguments",
@@ -1635,7 +1649,14 @@ mod tests {
     #[test]
     fn create_writes_to_a_page_a_journal_day_and_under_a_task() {
         fn call(store: &mut TaskStore, tasks: &[Task], today: NaiveDate, args: Value) -> Value {
-            let out = execute(store, tasks, today, "create_task", &args);
+            let out = execute(
+                store,
+                tasks,
+                today,
+                Horizon::default(),
+                "create_task",
+                &args,
+            );
             serde_json::from_str(&out).unwrap()
         }
 
@@ -1733,7 +1754,14 @@ mod tests {
 
     /// One `create_task` call with the caller's arguments.
     fn create_call(store: &mut TaskStore, tasks: &[Task], today: NaiveDate, args: Value) -> Value {
-        let out = execute(store, tasks, today, "create_task", &args);
+        let out = execute(
+            store,
+            tasks,
+            today,
+            Horizon::default(),
+            "create_task",
+            &args,
+        );
         serde_json::from_str(&out).unwrap()
     }
 
@@ -1977,6 +2005,7 @@ mod tests {
                 store,
                 &tasks,
                 today,
+                Horizon::default(),
                 name,
                 &json!({ "task_id": id, "expected_status": expected }),
             );
@@ -2058,7 +2087,7 @@ mod tests {
             name: &str,
             args: Value,
         ) -> Value {
-            let out = execute(store, tasks, today, name, &args);
+            let out = execute(store, tasks, today, Horizon::default(), name, &args);
             serde_json::from_str(&out).unwrap()
         }
 
@@ -2126,7 +2155,7 @@ mod tests {
             name: &str,
             args: Value,
         ) -> Value {
-            let out = execute(store, tasks, today, name, &args);
+            let out = execute(store, tasks, today, Horizon::default(), name, &args);
             serde_json::from_str(&out).unwrap()
         }
 
@@ -2181,7 +2210,7 @@ mod tests {
             name: &str,
             args: Value,
         ) -> Value {
-            let out = execute(store, tasks, today, name, &args);
+            let out = execute(store, tasks, today, Horizon::default(), name, &args);
             serde_json::from_str(&out).unwrap()
         }
 
@@ -2245,7 +2274,7 @@ mod tests {
             name: &str,
             args: Value,
         ) -> Value {
-            let out = execute(store, tasks, today, name, &args);
+            let out = execute(store, tasks, today, Horizon::default(), name, &args);
             serde_json::from_str(&out).unwrap()
         }
 
@@ -2293,7 +2322,7 @@ mod tests {
             name: &str,
             args: Value,
         ) -> Value {
-            let out = execute(store, tasks, today, name, &args);
+            let out = execute(store, tasks, today, Horizon::default(), name, &args);
             serde_json::from_str(&out).unwrap()
         }
 
@@ -2340,7 +2369,7 @@ mod tests {
             name: &str,
             args: Value,
         ) -> Value {
-            let out = execute(store, tasks, today, name, &args);
+            let out = execute(store, tasks, today, Horizon::default(), name, &args);
             serde_json::from_str(&out).unwrap()
         }
 
@@ -2395,6 +2424,7 @@ mod tests {
                 store,
                 &tasks,
                 today,
+                Horizon::default(),
                 "list_page_tasks",
                 &json!({ "page": page }),
             ))

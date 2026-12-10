@@ -81,7 +81,7 @@ fn only_views_that_pin_a_day_list_finished_work(cx: &mut gpui::TestAppContext) {
             vec!["finished ahead".to_owned()],
             1,
         ),
-        // Someday spans every day past the next two weeks, so it keeps no finished work either.
+        // Someday spans every day past the Upcoming window, so it keeps no finished work either.
         (View::Someday, Vec::new(), Vec::new(), 0),
     ];
     for (kind, rows, finished, count) in expected {

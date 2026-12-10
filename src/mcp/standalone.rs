@@ -19,7 +19,8 @@ use anyhow::{Context as _, Result};
 use serde_json::Value;
 
 use super::{dev, protocol, transport};
-use crate::tasks::TaskStore;
+use crate::config::Config;
+use crate::tasks::{Horizon, TaskStore};
 
 /// Bytes one request line may occupy before it is refused as malformed.
 const FRAME: u64 = 1 << 20;
@@ -65,20 +66,31 @@ pub fn run(graph: &Path, prefer_app: bool) -> Result<()> {
         TaskStore::open(graph).with_context(|| format!("Cannot open {}", graph.display()))?;
     let build_sha = std::env::var("LOGSEQ_TODO_BUILD_SHA").ok();
     eprintln!("{}", banner(graph, build_sha.as_deref()));
-    serve(store, std::io::stdin().lock(), std::io::stdout().lock())
+    let horizon = Config::load().horizon();
+    serve(
+        store,
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+        horizon,
+    )
 }
 
 /// Answer requests from `input` until it ends, one JSON-RPC line per request.
 ///
 /// Every list is taken fresh: nothing watches the graph here, so a tool call that reused a cached
 /// list would answer with what Logseq wrote before the last call.
-pub fn serve(mut store: TaskStore, input: impl BufRead, mut output: impl Write) -> Result<()> {
+pub fn serve(
+    mut store: TaskStore,
+    input: impl BufRead,
+    mut output: impl Write,
+    horizon: Horizon,
+) -> Result<()> {
     let mut reader = BufReader::new(input);
     while let Some(line) = protocol::read_frame(&mut reader, FRAME)? {
         if line.trim().is_empty() {
             continue;
         }
-        let Some(response) = respond(&mut store, line.trim()) else {
+        let Some(response) = respond(&mut store, line.trim(), horizon) else {
             continue;
         };
         writeln!(output, "{response}")?;
@@ -88,7 +100,7 @@ pub fn serve(mut store: TaskStore, input: impl BufRead, mut output: impl Write) 
 }
 
 /// The answer to one line, or `None` for a notification, which takes no answer.
-fn respond(store: &mut TaskStore, line: &str) -> Option<String> {
+fn respond(store: &mut TaskStore, line: &str, horizon: Horizon) -> Option<String> {
     let value: Value = match serde_json::from_str(line) {
         Ok(value) => value,
         Err(error) => {
@@ -101,7 +113,7 @@ fn respond(store: &mut TaskStore, line: &str) -> Option<String> {
     value.get("id")?;
     let id = value.get("id").cloned().unwrap_or(Value::Null);
     Some(match protocol::parse(&value) {
-        Ok(request) => dev::answer(store, &request),
+        Ok(request) => dev::answer(store, &request, horizon),
         Err(error) => protocol::failure(&id, -32600, &error.to_string()).to_string(),
     })
 }
@@ -139,7 +151,7 @@ mod tests {
             .map(|request| format!("{request}\n"))
             .collect();
         let mut output = Vec::new();
-        serve(store, input.as_bytes(), &mut output).unwrap();
+        serve(store, input.as_bytes(), &mut output, Horizon::default()).unwrap();
         String::from_utf8(output)
             .unwrap()
             .lines()
@@ -205,7 +217,7 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}\n",
         );
         let mut output = Vec::new();
-        serve(store, input.as_bytes(), &mut output).unwrap();
+        serve(store, input.as_bytes(), &mut output, Horizon::default()).unwrap();
         let lines: Vec<&str> = std::str::from_utf8(&output).unwrap().lines().collect();
 
         assert_eq!(lines.len(), 2, "{lines:?}");

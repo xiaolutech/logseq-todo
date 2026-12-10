@@ -502,7 +502,7 @@ fn classifies_dates_and_keeps_terminal_tasks_in_status_views() {
     let titles = |view: View| {
         tasks
             .iter()
-            .filter(|task| view.includes(task, date(1)))
+            .filter(|task| view.includes(task, date(1), crate::tasks::Horizon::default()))
             .map(|task| task.title.as_str())
             .collect::<Vec<_>>()
     };
@@ -628,7 +628,7 @@ fn groups_status_spellings_without_rewriting_existing_markers() {
         assert_eq!(view.label(), label);
         let matched = tasks
             .iter()
-            .filter(|task| view.includes(task, date(1)))
+            .filter(|task| view.includes(task, date(1), crate::tasks::Horizon::default()))
             .collect::<Vec<_>>();
         assert_eq!(matched.len(), 2);
         for spelling in spellings {

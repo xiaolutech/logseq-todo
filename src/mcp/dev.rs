@@ -16,21 +16,21 @@ use anyhow::{Context as _, Result, bail, ensure};
 use chrono::Local;
 
 use super::tools::tool_error;
-use crate::config::{Mcp, McpOverride};
+use crate::config::{Config, Mcp, McpOverride};
 use crate::mcp::{self, Request, RequestKind};
-use crate::tasks::TaskStore;
+use crate::tasks::{Horizon, TaskStore};
 
 /// Answer one request against a store this process owns.
 ///
 /// The list is taken fresh for every call: the GUI keeps it in memory and refreshes on a watcher,
 /// while a headless process has nothing watching, so `Freshness::CheckNow` is the only way a tool
 /// sees what Logseq wrote since the last call.
-pub fn answer(store: &mut TaskStore, request: &Request) -> String {
+pub fn answer(store: &mut TaskStore, request: &Request, horizon: Horizon) -> String {
     match &request.kind {
         RequestKind::Call { name, arguments } => {
             let today = Local::now().date_naive();
             let result = match store.list(today, true) {
-                Ok(tasks) => mcp::execute_result(store, &tasks, today, name, arguments),
+                Ok(tasks) => mcp::execute_result(store, &tasks, today, horizon, name, arguments),
                 // An empty list would read as a graph with no tasks.
                 Err(error) => tool_error("graph", format!("{error:#}")),
             };
@@ -90,12 +90,13 @@ pub fn run(graph: &Path, settings: &Mcp) -> Result<()> {
     refuse_when_the_app_is_running(settings)?;
     let mut store =
         TaskStore::open(graph).with_context(|| format!("Cannot open {}", graph.display()))?;
+    let horizon = Config::load().horizon();
     let (queue, incoming) = async_channel::unbounded::<mcp::Envelope>();
     std::thread::Builder::new()
         .name("mcp-dev-tools".to_owned())
         .spawn(move || {
             while let Ok(envelope) = incoming.recv_blocking() {
-                let response = answer(&mut store, &envelope.request);
+                let response = answer(&mut store, &envelope.request, horizon);
                 let _ = envelope.reply.try_send(response);
             }
         })
@@ -151,7 +152,8 @@ mod tests {
                 arguments,
             },
         };
-        let response: Value = serde_json::from_str(&answer(store, &request)).unwrap();
+        let response: Value =
+            serde_json::from_str(&answer(store, &request, Horizon::default())).unwrap();
         response["result"].clone()
     }
 
@@ -204,7 +206,8 @@ mod tests {
             id: json!(2),
             kind: RequestKind::ListTools,
         };
-        let response: Value = serde_json::from_str(&answer(&mut store, &request)).unwrap();
+        let response: Value =
+            serde_json::from_str(&answer(&mut store, &request, Horizon::default())).unwrap();
 
         assert_eq!(response["result"]["resultType"], "complete");
         let tools = response["result"]["tools"].as_array().unwrap();

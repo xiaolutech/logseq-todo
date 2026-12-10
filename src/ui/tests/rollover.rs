@@ -2,9 +2,9 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use chrono::{DateTime, Local, TimeZone};
 use gpui::AppContext as _;
-use logseq_graph::domain::{PlanningKind, TaskMarker};
+use logseq_graph::domain::TaskMarker;
 use logseq_todo::presentation::Group;
-use logseq_todo::tasks::{Change, deadline_soon};
+use logseq_todo::tasks::Change;
 
 use super::*;
 
@@ -58,14 +58,6 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
                 (Group::Today, "becomes today"),
             ]
         );
-        let due = app
-            .tasks
-            .iter()
-            .find(|task| task.title == "becomes urgent")
-            .unwrap();
-        let deadline = due.date(PlanningKind::Deadline).unwrap();
-        assert!(!deadline_soon(deadline, before.date_naive()));
-        assert!(deadline_soon(deadline, app.today));
     });
 }
 

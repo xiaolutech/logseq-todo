@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::paths;
+use crate::{paths, tasks::Horizon};
 
 /// How the window picks light or dark.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -130,10 +130,15 @@ pub struct Config {
     /// The graph to open at startup, ahead of the one opened last.
     pub default_graph: Option<PathBuf>,
     pub mcp: Mcp,
+    /// Days after today that Today also shows; held to [`Horizon`] whenever it is read.
+    pub due_soon_days: i64,
+    /// Days after today that Upcoming covers before Someday begins.
+    pub upcoming_days: i64,
 }
 
 impl Default for Config {
     fn default() -> Self {
+        let horizon = Horizon::default();
         Self {
             theme: Theme::default(),
             density: Density::default(),
@@ -143,11 +148,18 @@ impl Default for Config {
             last_seen_release_notes: None,
             default_graph: None,
             mcp: Mcp::default(),
+            due_soon_days: horizon.due_soon(),
+            upcoming_days: horizon.upcoming(),
         }
     }
 }
 
 impl Config {
+    /// The windows the planning views read, with the settings held to what they can mean.
+    pub fn horizon(&self) -> Horizon {
+        Horizon::new(self.due_soon_days, self.upcoming_days)
+    }
+
     /// The settings as this computer last saved them.
     ///
     /// A first run has no file yet, so the older one-value-per-file settings are read and folded in
@@ -311,6 +323,8 @@ mod tests {
                 port: Some(41234),
                 token: Some("secret".to_owned()),
             },
+            due_soon_days: 5,
+            upcoming_days: 30,
         };
 
         config.save_to(&file).unwrap();
@@ -318,6 +332,39 @@ mod tests {
         assert!(
             !file.with_extension("json.tmp").exists(),
             "the staging file must not survive"
+        );
+    }
+
+    #[test]
+    fn the_view_windows_default_to_what_the_app_always_showed() {
+        let config = Config::default();
+        assert_eq!(config.horizon(), Horizon::default());
+        assert_eq!(config.horizon().due_soon(), 2);
+        assert_eq!(config.horizon().upcoming(), 14);
+
+        // Settings written before the windows existed read as those defaults.
+        let older = serde_json::from_str::<Config>(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(older.horizon(), Horizon::default());
+    }
+
+    #[test]
+    fn a_saved_window_reads_back_and_is_held_to_its_limits() {
+        let config = Config {
+            due_soon_days: 5,
+            upcoming_days: 30,
+            ..Config::default()
+        };
+        assert_eq!(config.horizon(), Horizon::new(5, 30));
+
+        let wider = Config {
+            due_soon_days: 30,
+            upcoming_days: 7,
+            ..Config::default()
+        };
+        assert_eq!(
+            wider.horizon(),
+            Horizon::new(7, 7),
+            "due soon never reaches past Upcoming"
         );
     }
 

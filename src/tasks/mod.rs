@@ -18,4 +18,4 @@ pub use task::{
     BlockFold, ChildBullet, DateKind, OutlineEntry, Planned, Repeat, RepeatEvery, Tag, Task,
     TaskId, TaskSearch,
 };
-pub use view::{View, deadline_soon, due_soon, status_group};
+pub use view::{Horizon, View, status_group};

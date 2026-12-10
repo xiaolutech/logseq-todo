@@ -33,7 +33,7 @@ use gpui_component::input::{InputEvent, InputState};
 use logseq_todo::config::{Config, Density, Theme};
 use logseq_todo::mcp;
 use logseq_todo::presentation::{CalendarMode, Group, work_status};
-use logseq_todo::tasks::{Change, Task, TaskId, TaskStore, View};
+use logseq_todo::tasks::{Change, Horizon, Task, TaskId, TaskStore, View};
 
 use crate::locale::Locale;
 use activity::Activity;
@@ -93,8 +93,13 @@ pub struct TodoApp {
     mcp_port: Entity<InputState>,
     mcp_token: Entity<InputState>,
     mcp_advanced_open: bool,
+    /// The two day-count fields of the view section, kept alive with the view like the MCP fields.
+    due_soon_days: Entity<InputState>,
+    upcoming_days: Entity<InputState>,
     _mcp_port: gpui::Subscription,
     _mcp_token: gpui::Subscription,
+    _due_soon_days: gpui::Subscription,
+    _upcoming_days: gpui::Subscription,
     _appearance: gpui::Subscription,
     show_shortcuts: bool,
     activity: Activity,
@@ -217,6 +222,27 @@ impl TodoApp {
                 app.set_mcp_token(&value, cx);
             }
         });
+        let due_soon_days = cx.new(|cx| InputState::new(window, cx));
+        let upcoming_days = cx.new(|cx| InputState::new(window, cx));
+        let horizon = config.horizon();
+        due_soon_days.update(cx, |state, cx| {
+            state.set_value(horizon.due_soon().to_string(), window, cx)
+        });
+        upcoming_days.update(cx, |state, cx| {
+            state.set_value(horizon.upcoming().to_string(), window, cx)
+        });
+        let _due_soon_days = cx.subscribe(&due_soon_days, |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().to_string();
+                app.set_due_soon_days(&value, cx);
+            }
+        });
+        let _upcoming_days = cx.subscribe(&upcoming_days, |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().to_string();
+                app.set_upcoming_days(&value, cx);
+            }
+        });
         Self {
             locale,
             store: None,
@@ -255,8 +281,12 @@ impl TodoApp {
             mcp_port,
             mcp_token,
             mcp_advanced_open: false,
+            due_soon_days,
+            upcoming_days,
             _mcp_port,
             _mcp_token,
+            _due_soon_days,
+            _upcoming_days,
             _appearance,
             show_shortcuts: false,
             activity: Activity::default(),
@@ -345,10 +375,22 @@ impl TodoApp {
             .map(|port| port.to_string())
             .unwrap_or_default();
         let token = self.config.mcp.token.clone().unwrap_or_default();
+        let horizon = self.horizon();
         self.mcp_port
             .update(cx, |state, cx| state.set_value(port, window, cx));
         self.mcp_token
             .update(cx, |state, cx| state.set_value(token, window, cx));
+        self.due_soon_days.update(cx, |state, cx| {
+            state.set_value(horizon.due_soon().to_string(), window, cx)
+        });
+        self.upcoming_days.update(cx, |state, cx| {
+            state.set_value(horizon.upcoming().to_string(), window, cx)
+        });
+    }
+
+    /// The windows the planning views read, kept in one place so every reader agrees.
+    pub(super) fn horizon(&self) -> Horizon {
+        self.config.horizon()
     }
 
     /// Escape leaves a page, even while one of its text fields has the keyboard: the release notes

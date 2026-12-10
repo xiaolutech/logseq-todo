@@ -6,6 +6,8 @@ companion to the Markdown workflow.)
 ## Features
 
 - Views: Today, Overdue, Upcoming, Anytime, Someday, plus by status
+- How far each view looks ahead is a setting: Today takes its own day plus a few ahead, Upcoming
+  takes the next stretch, and later work belongs to Someday
 - A task written in a journal page is dated by that page, and the calendar keeps that day next to the day it is planned or due
 - A task's nested bullets appear indented beneath its title in the list, including a sub-task this
   view has no row of its own for

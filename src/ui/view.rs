@@ -18,7 +18,7 @@ impl TodoApp {
     pub(super) fn view_count(&self, view: View) -> usize {
         self.tasks
             .iter()
-            .filter(|task| view.includes(task, self.today))
+            .filter(|task| view.includes(task, self.today, self.horizon()))
             .count()
     }
 
@@ -65,8 +65,9 @@ impl TodoApp {
             let mut groups = self.activity.groups(
                 &self.tasks,
                 self.tasks.iter().enumerate().filter_map(|(index, task)| {
-                    (self.view.includes(task, self.today) && self.filters.matches(task))
-                        .then_some(index)
+                    (self.view.includes(task, self.today, self.horizon())
+                        && self.filters.matches(task))
+                    .then_some(index)
                 }),
             );
             if let Some(motion) = self.motion.as_ref().filter(|motion| motion.leaving)
@@ -106,15 +107,22 @@ impl TodoApp {
                 .as_ref()
                 .filter(|motion| {
                     motion.before.same_position(task)
-                        && self.view.includes(&motion.before, self.today)
+                        && self
+                            .view
+                            .includes(&motion.before, self.today, self.horizon())
                 })
                 .map(|motion| &motion.before);
-            if (before.is_none() && !self.view.includes(task, self.today))
+            if (before.is_none() && !self.view.includes(task, self.today, self.horizon()))
                 || !self.filters.matches(task)
             {
                 continue;
             }
-            let key = task_group(self.view, before.unwrap_or(task), self.today);
+            let key = task_group(
+                self.view,
+                before.unwrap_or(task),
+                self.today,
+                self.horizon(),
+            );
             let page = (key == Group::Page).then(|| task.page());
             let group = positions.entry((key, page)).or_insert_with(|| {
                 groups.push((key, Vec::new()));
@@ -145,11 +153,16 @@ impl TodoApp {
         // memory exists so a row keeps its place while it is being finished and undone.
         task.status == TaskMarker::Done
             && self.view.lists_completed()
-            && (completed_in_view(self.view, task, self.today, self.activity.time(task))
-                || self
-                    .completed
-                    .iter()
-                    .any(|(view, before)| *view == self.view && before.same_position(task)))
+            && (completed_in_view(
+                self.view,
+                task,
+                self.today,
+                self.activity.time(task),
+                self.horizon(),
+            ) || self
+                .completed
+                .iter()
+                .any(|(view, before)| *view == self.view && before.same_position(task)))
     }
 
     pub(super) fn terminal_view(&self) -> bool {

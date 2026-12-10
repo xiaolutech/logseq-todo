@@ -7,11 +7,11 @@ Date: 2026-12-09
 
 A view's completed section answers "where did this task go after it was finished". Today anchors a
 completion in the day it happened; the planning views anchored it in the day the task was planned
-for. For Today and Upcoming that day is bounded — one day, and one day per group across the next two
-weeks — so the section empties itself as those days pass.
+for. For Today and Upcoming that day is bounded — one day, and one day per group across the Upcoming
+window — so the section empties itself as those days pass.
 
-Overdue and Someday are not a day. They are everything before today and everything beyond the next
-two weeks, so a completion anchored by its planned date never ages out: it stays for as long as the
+Overdue and Someday are not a day. They are everything before today and everything past the Upcoming
+window, so a completion anchored by its planned date never ages out: it stays for as long as the
 graph exists. Overdue therefore listed every task ever finished, under a queue whose whole point is
 "what is left", and the sidebar count — which counts active tasks — disagreed with the list below
 it.

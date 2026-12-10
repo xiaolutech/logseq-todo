@@ -6,13 +6,13 @@ use std::{
     time::Duration,
 };
 
-use async_channel::Sender;
 use chrono::NaiveDate;
 use gpui::Context;
 use logseq_graph::engine::WriteError;
-use logseq_todo::mcp::{self, Request};
+use logseq_todo::mcp;
 use logseq_todo::tasks::{
-    Card, Change, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore, View,
+    Card, Change, Horizon, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore,
+    View,
 };
 
 use super::{TodoApp, activity::Activity, command, command::Command, watch};
@@ -107,8 +107,10 @@ impl TodoApp {
                         };
                         let tasks = self.tasks.clone();
                         let today = (self.clock)().date_naive();
+                        let horizon = self.horizon();
                         self.in_flight = true;
-                        self.spawn_mcp(store, tasks, today, request, reply, cx);
+                        let envelope = mcp::Envelope { request, reply };
+                        self.spawn_mcp(store, tasks, today, horizon, envelope, cx);
                     }
                     _ => {
                         let _ = reply.try_send(mcp::direct_response(&request));
@@ -123,16 +125,18 @@ impl TodoApp {
         mut store: TaskStore,
         tasks: Vec<Task>,
         today: NaiveDate,
-        request: Request,
-        reply: Sender<String>,
+        horizon: Horizon,
+        envelope: mcp::Envelope,
         cx: &mut Context<Self>,
     ) {
+        let mcp::Envelope { request, reply } = envelope;
         let id = request.id.clone();
         let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let operation = cx.background_executor().spawn(async move {
             let response = match request.kind {
                 mcp::RequestKind::Call { name, arguments } => {
-                    let result = mcp::execute_result(&mut store, &tasks, today, &name, &arguments);
+                    let result =
+                        mcp::execute_result(&mut store, &tasks, today, horizon, &name, &arguments);
                     mcp::success(&id, result).to_string()
                 }
                 _ => mcp::direct_response(&request),

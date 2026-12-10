@@ -32,7 +32,11 @@ impl TodoApp {
                     .text_size(Tokens::TEXT_BODY_MEDIUM)
                     .text_color(rgb(p.muted))
                     .child(if self.view == View::Upcoming {
-                        lang.text("upcoming-range")
+                        lang.variable(
+                            "upcoming-range",
+                            "days",
+                            self.horizon().upcoming().to_string(),
+                        )
                     } else {
                         lang.heading_date(self.today)
                     }),

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
 use logseq_graph::domain::TaskMarker;
 
-use crate::tasks::{DateKind, OutlineEntry, Task, TaskId, View, due_soon};
+use crate::tasks::{DateKind, Horizon, OutlineEntry, Task, TaskId, View};
 
 /// Ambiguous durable IDs must not create hierarchy edges or resolve to an arbitrary task.
 pub fn task_lookup(tasks: &[Task]) -> HashMap<&TaskId, &Task> {
@@ -311,13 +311,13 @@ pub enum Group {
 }
 
 /// The group `task` is shown in while `view` is selected.
-pub fn task_group(view: View, task: &Task, today: NaiveDate) -> Group {
+pub fn task_group(view: View, task: &Task, today: NaiveDate, horizon: Horizon) -> Group {
     match view {
-        View::Today if View::Overdue.matches_date(task, today) => Group::Overdue,
+        View::Today if View::Overdue.matches_date(task, today, horizon) => Group::Overdue,
         View::Today
             if task
                 .effective_date()
-                .is_some_and(|date| due_soon(date, today)) =>
+                .is_some_and(|date| horizon.is_due_soon(date, today)) =>
         {
             Group::DueSoon
         }
@@ -368,13 +368,14 @@ pub fn completed_in_view(
     task: &Task,
     today: NaiveDate,
     completed_at: Option<i64>,
+    horizon: Horizon,
 ) -> bool {
     if view == View::Today {
         completed_at
             .and_then(DateTime::from_timestamp_micros)
             .is_some_and(|time| time.with_timezone(&Local).date_naive() == today)
     } else {
-        view.lists_completed() && view.matches_date(task, today)
+        view.lists_completed() && view.matches_date(task, today, horizon)
     }
 }
 
@@ -410,6 +411,25 @@ mod tests {
 
     fn today() -> NaiveDate {
         day(2026, 12, 1)
+    }
+
+    /// The windows most tests read with: the app's own. Window-specific tests call the real
+    /// functions with their own horizon.
+    fn horizon() -> Horizon {
+        Horizon::default()
+    }
+
+    fn task_group(view: View, task: &Task, today: NaiveDate) -> Group {
+        super::task_group(view, task, today, horizon())
+    }
+
+    fn completed_in_view(
+        view: View,
+        task: &Task,
+        today: NaiveDate,
+        completed_at: Option<i64>,
+    ) -> bool {
+        super::completed_in_view(view, task, today, completed_at, horizon())
     }
 
     /// Loads one synthetic page and returns the tasks in it. The returned directory keeps the graph
@@ -726,7 +746,7 @@ mod tests {
         let (_graph, tasks) = load(include_str!("../fixtures/demo/pages/Studio.md"));
         let mut grouped = tasks
             .into_iter()
-            .filter(|task| View::Today.includes(task, today()))
+            .filter(|task| View::Today.includes(task, today(), horizon()))
             .map(|task| (task_group(View::Today, &task, today()), task.title))
             .collect::<Vec<_>>();
         grouped.sort_by_key(|(group, _)| *group);
@@ -766,7 +786,7 @@ mod tests {
         let views = |title| {
             View::PLANNING
                 .into_iter()
-                .filter(|view| view.includes(task(&tasks, title), today()))
+                .filter(|view| view.includes(task(&tasks, title), today(), horizon()))
                 .collect::<Vec<_>>()
         };
 
@@ -807,8 +827,8 @@ mod tests {
             "- TODO pay the invoice\n  DEADLINE: <2026-12-10 Thu>\n",
         )]);
         let invoice = task(&tasks, "pay the invoice");
-        assert!(View::Today.includes(invoice, today()));
-        assert!(!View::Upcoming.includes(invoice, today()));
+        assert!(View::Today.includes(invoice, today(), horizon()));
+        assert!(!View::Upcoming.includes(invoice, today(), horizon()));
 
         let buckets = calendar_buckets(tasks.iter().enumerate());
         assert_eq!(buckets[&today()], [(0, DateKind::Written)]);
@@ -822,7 +842,7 @@ mod tests {
             "- TODO rescheduled\n  SCHEDULED: <2026-12-05 Sat>\n",
         )]);
         let rescheduled = task(&tasks, "rescheduled");
-        assert!(!View::Today.includes(rescheduled, today()));
+        assert!(!View::Today.includes(rescheduled, today(), horizon()));
 
         let buckets = calendar_buckets(tasks.iter().enumerate());
         assert_eq!(buckets[&day(2026, 11, 30)], [(0, DateKind::Written)]);
@@ -1025,7 +1045,7 @@ mod tests {
         ));
         let mut grouped = tasks
             .iter()
-            .filter(|task| View::Upcoming.includes(task, today()))
+            .filter(|task| View::Upcoming.includes(task, today(), horizon()))
             .map(|task| {
                 (
                     task_group(View::Upcoming, task, today()),
@@ -1054,7 +1074,7 @@ mod tests {
         ));
         let mut grouped = tasks
             .iter()
-            .filter(|task| View::Someday.includes(task, today()))
+            .filter(|task| View::Someday.includes(task, today(), horizon()))
             .map(|task| {
                 (
                     task_group(View::Someday, task, today()),
@@ -1109,8 +1129,8 @@ mod tests {
         );
         for title in ["overdue", "overdue and working"] {
             let task = task(&tasks, title);
-            assert!(View::Today.includes(task, today()));
-            assert!(View::Overdue.includes(task, today()));
+            assert!(View::Today.includes(task, today(), horizon()));
+            assert!(View::Overdue.includes(task, today(), horizon()));
             assert_eq!(task_group(View::Today, task, today()), Group::Overdue);
         }
         assert_eq!(
@@ -1163,9 +1183,9 @@ mod tests {
         assert_eq!(blocked.status, TaskMarker::Wait);
         assert_eq!(dropped.status, TaskMarker::Cancelled);
         // The alternate spellings belong to their canonical status view.
-        assert!(View::Status(TaskMarker::Waiting).includes(blocked, today()));
-        assert!(View::Status(TaskMarker::Wait).includes(blocked, today()));
-        assert!(View::Status(TaskMarker::Canceled).includes(dropped, today()));
+        assert!(View::Status(TaskMarker::Waiting).includes(blocked, today(), horizon()));
+        assert!(View::Status(TaskMarker::Wait).includes(blocked, today(), horizon()));
+        assert!(View::Status(TaskMarker::Canceled).includes(dropped, today(), horizon()));
         assert!(terminal_view(View::Status(dropped.status)));
         assert!(!terminal_view(View::Status(building.status)));
         assert_eq!(work_status(blocked.status), None);

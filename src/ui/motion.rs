@@ -43,9 +43,11 @@ impl TodoApp {
             self.completed
                 .retain(|(_, task)| !task.same_position(after));
         }
-        let leaving =
-            self.view.includes(&before, self.today) && !self.view.includes(after, self.today);
-        if leaving && after.status == TaskMarker::Done && !self.view.matches_date(after, self.today)
+        let leaving = self.view.includes(&before, self.today, self.horizon())
+            && !self.view.includes(after, self.today, self.horizon());
+        if leaving
+            && after.status == TaskMarker::Done
+            && !self.view.matches_date(after, self.today, self.horizon())
         {
             self.completed.push((self.view, after.clone()));
         }

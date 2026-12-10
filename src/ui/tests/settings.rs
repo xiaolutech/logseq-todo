@@ -29,6 +29,8 @@ fn the_settings_page_shows_every_persisted_choice(cx: &mut gpui::TestAppContext)
         "settings-density-comfortable",
         "settings-density-compact",
         "settings-language-en",
+        "settings-due-soon",
+        "settings-upcoming",
         "settings-mcp-enabled",
         "settings-update-actions",
         "settings-graph-startup",
@@ -367,4 +369,55 @@ fn the_update_row_names_the_install_step_of_each_platform() {
             "{key} is not in the English catalog"
         );
     }
+}
+
+#[gpui::test]
+fn the_view_windows_come_from_the_settings(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (_graph, mut store) = graph(concat!(
+        "- TODO four days out\n  SCHEDULED: <2026-12-05 Sat>\n",
+        "- TODO six days out\n  SCHEDULED: <2026-12-07 Mon>\n",
+    ));
+    let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
+    let config = Config {
+        due_soon_days: 5,
+        upcoming_days: 30,
+        ..Config::default()
+    };
+    let (app, mut window) = window_view(cx, |window, cx| {
+        let mut app = TodoApp::with_config(
+            Locale::resolve(None),
+            fixture_clock,
+            config,
+            None,
+            window,
+            cx,
+        );
+        app.store = Some(store);
+        app.tasks = tasks;
+        app
+    });
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert_eq!(app.horizon(), Horizon::new(5, 30));
+        assert_eq!(
+            app.view_count(View::Today),
+            1,
+            "today looks five days ahead, so the sixth is not in it"
+        );
+        assert_eq!(
+            app.view_count(View::Upcoming),
+            2,
+            "upcoming covers the month both tasks fall in"
+        );
+        assert_eq!(
+            app.groups()
+                .into_iter()
+                .map(|(group, tasks)| (group, app.tasks[tasks[0]].title.as_str()))
+                .collect::<Vec<_>>(),
+            [(Group::DueSoon, "four days out")]
+        );
+    });
 }

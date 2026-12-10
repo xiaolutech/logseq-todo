@@ -8,15 +8,17 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, App, Context, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px,
+    rgb,
 };
 use gpui_component::{
     Disableable as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
-    input::Input,
+    input::{Input, InputState},
 };
 use logseq_todo::config::{Density, Theme};
 use logseq_todo::mcp;
+use logseq_todo::tasks::Horizon;
 
 use super::super::TodoApp;
 use crate::locale::Locale;
@@ -157,6 +159,22 @@ impl TodoApp {
             .py(px(5.))
             .child(left)
             .child(control)
+    }
+
+    /// A day count's field, with the unit the row's hint spells out.
+    fn days_field(&self, id: &'static str, input: &Entity<InputState>, p: Palette) -> Div {
+        div()
+            .debug_selector(move || id.into())
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().w(px(64.)).child(Input::new(input).small()))
+            .child(
+                div()
+                    .text_size(Tokens::TEXT_SMALL)
+                    .text_color(rgb(p.muted))
+                    .child(self.locale.text("settings-days-unit")),
+            )
     }
 
     /// A failed write, said on the page that caused it: the choice keeps its in-memory value (the
@@ -611,6 +629,35 @@ impl TodoApp {
             ],
             p,
         );
+        // The two windows the planning views look through, stated as the days they are: the hint
+        // repeats the count the views actually use, so a value held to its limit says so.
+        let horizon = self.horizon();
+        let views = self.settings_section(
+            "settings-views",
+            vec![
+                self.settings_row(
+                    lang.text("settings-due-soon"),
+                    Some(lang.variable(
+                        "settings-due-soon-hint",
+                        "days",
+                        horizon.due_soon().to_string(),
+                    )),
+                    self.days_field("settings-due-soon", &self.due_soon_days, p),
+                    p,
+                ),
+                self.settings_row(
+                    lang.text("settings-upcoming"),
+                    Some(lang.variable(
+                        "settings-upcoming-hint",
+                        "days",
+                        horizon.upcoming().to_string(),
+                    )),
+                    self.days_field("settings-upcoming", &self.upcoming_days, p),
+                    p,
+                ),
+            ],
+            p,
+        );
         let release_notes = Button::new("settings-release-notes")
             .debug_selector(|| "settings-release-notes".into())
             .small()
@@ -712,6 +759,7 @@ impl TodoApp {
                                 .gap(px(10.))
                                 .when_some(error, |el, error| el.child(error))
                                 .child(appearance)
+                                .child(views)
                                 .child(behaviour)
                                 .child(cards)
                                 .child(graph)
@@ -873,6 +921,30 @@ impl TodoApp {
         }
     }
 
+    /// The today window: a keystroke that is not a day count leaves the saved window alone.
+    pub(in crate::ui) fn set_due_soon_days(&mut self, value: &str, cx: &mut Context<Self>) {
+        let Some(days) = days_from(value) else {
+            return;
+        };
+        if self.config.due_soon_days == days {
+            return;
+        }
+        self.save_config(|config| config.due_soon_days = days, "error-save-settings");
+        cx.notify();
+    }
+
+    /// The upcoming window, saved the same way and read by every view that looks days ahead.
+    pub(in crate::ui) fn set_upcoming_days(&mut self, value: &str, cx: &mut Context<Self>) {
+        let Some(days) = days_from(value) else {
+            return;
+        };
+        if self.config.upcoming_days == days {
+            return;
+        }
+        self.save_config(|config| config.upcoming_days = days, "error-save-settings");
+        cx.notify();
+    }
+
     /// The port field: a keystroke that is not a port leaves the saved setting alone.
     pub(in crate::ui) fn set_mcp_port(&mut self, value: &str, cx: &mut Context<Self>) {
         let Some(port) = port_from(value) else {
@@ -948,9 +1020,31 @@ fn port_from(value: &str) -> Option<Option<u16>> {
     }
 }
 
+/// The day count a keystroke means.
+///
+/// `None` means "leave the saved window alone": a field mid-edit, or a number no window could be,
+/// must not narrow a working setting. The views hold a saved value to the same range, so what
+/// reaches the config here is already what they read.
+fn days_from(value: &str) -> Option<i64> {
+    let days = value.trim().parse::<i64>().ok()?;
+    (0..=Horizon::MAX).contains(&days).then_some(days)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Path, mcp_client_executable, port_from};
+    use super::{Path, days_from, mcp_client_executable, port_from};
+
+    #[test]
+    fn a_day_count_that_is_not_a_window_leaves_the_saved_one_alone() {
+        assert_eq!(days_from("5"), Some(5));
+        assert_eq!(days_from(" 30 "), Some(30));
+        assert_eq!(days_from("0"), Some(0), "a window of no days is a choice");
+        assert_eq!(days_from("365"), Some(365));
+        assert_eq!(days_from("366"), None);
+        assert_eq!(days_from("-1"), None);
+        assert_eq!(days_from("5d"), None);
+        assert_eq!(days_from(""), None, "a half-typed field is not a window");
+    }
 
     #[test]
     fn mcp_client_executable_keeps_spaces_without_quotes_and_falls_back_to_the_program_name() {
