@@ -17,6 +17,7 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
     let (_graph, mut store) = graph(concat!(
         "- TODO overdue\n  SCHEDULED: <2026-07-14 Tue>\n",
         "- TODO becomes today\n  SCHEDULED: <2026-07-15 Wed>\n",
+        "- TODO becomes due soon\n  DEADLINE: <2026-07-17 Fri>\n",
         "- TODO becomes urgent\n  DEADLINE: <2026-07-18 Sat>\n",
         "- TODO enters upcoming\n  SCHEDULED: <2026-07-29 Wed>\n",
     ));
@@ -37,7 +38,7 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
     });
     let counts = || [View::Today, View::Overdue, View::Upcoming, View::Someday];
     let before_counts = window.update(|_, cx| counts().map(|kind| view.read(cx).view_count(kind)));
-    assert_eq!(before_counts, [1, 0, 2, 1]);
+    assert_eq!(before_counts, [2, 0, 3, 1]);
     window.run_until_parked();
     now.set(after);
     executor.advance_clock(Duration::from_secs(1));
@@ -45,13 +46,17 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
     window.update(|_, cx| {
         let app = view.read(cx);
         assert_eq!(app.today, after.date_naive());
-        assert_eq!(counts().map(|kind| app.view_count(kind)), [2, 1, 2, 0]);
+        assert_eq!(counts().map(|kind| app.view_count(kind)), [3, 1, 3, 0]);
         assert_eq!(
             app.groups()
                 .into_iter()
                 .map(|(group, tasks)| (group, app.tasks[tasks[0]].title.as_str()))
                 .collect::<Vec<_>>(),
-            [(Group::Overdue, "overdue"), (Group::Today, "becomes today")]
+            [
+                (Group::Overdue, "overdue"),
+                (Group::DueSoon, "becomes due soon"),
+                (Group::Today, "becomes today"),
+            ]
         );
         let due = app
             .tasks
