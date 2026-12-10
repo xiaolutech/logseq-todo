@@ -65,11 +65,7 @@ impl View {
         }
         active(status)
             && match self {
-                Self::Today => {
-                    working(status)
-                        || Self::Overdue.matches_dates(effective_date, deadline, today)
-                        || self.matches_dates(effective_date, deadline, today)
-                }
+                Self::Today if working(status) => true,
                 Self::Anytime => {
                     matches!(status, TaskMarker::Todo | TaskMarker::Later)
                         && effective_date.is_none()
@@ -94,7 +90,7 @@ impl View {
     ) -> bool {
         let days = effective_date.map(|date| (date - today).num_days());
         match self {
-            Self::Today => days == Some(0) || deadline == Some(today),
+            Self::Today => days.is_some_and(|days| days <= 0) || deadline == Some(today),
             Self::Overdue => days.is_some_and(|days| days < 0),
             Self::Upcoming => days.is_some_and(|days| (1..=14).contains(&days)),
             Self::Someday => days.is_some_and(|days| days > 14),
