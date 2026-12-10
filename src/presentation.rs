@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate};
 use logseq_graph::domain::TaskMarker;
 
-use crate::tasks::{DateKind, OutlineEntry, Task, TaskId, View};
+use crate::tasks::{DateKind, OutlineEntry, Task, TaskId, View, due_soon};
 
 /// Ambiguous durable IDs must not create hierarchy edges or resolve to an arbitrary task.
 pub fn task_lookup(tasks: &[Task]) -> HashMap<&TaskId, &Task> {
@@ -301,6 +301,7 @@ pub const STATUS_ORDER: [TaskMarker; 8] = [
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Group {
     Overdue,
+    DueSoon,
     Working,
     Today,
     Date(NaiveDate),
@@ -313,6 +314,13 @@ pub enum Group {
 pub fn task_group(view: View, task: &Task, today: NaiveDate) -> Group {
     match view {
         View::Today if View::Overdue.matches_date(task, today) => Group::Overdue,
+        View::Today
+            if task
+                .effective_date()
+                .is_some_and(|date| due_soon(date, today)) =>
+        {
+            Group::DueSoon
+        }
         View::Today if task.is_working() => Group::Working,
         View::Today => Group::Today,
         View::Upcoming => task.effective_date().map_or(Group::Page, Group::Date),
@@ -765,7 +773,7 @@ mod tests {
         assert_eq!(views("undated page task"), [View::Anytime]);
         assert_eq!(views("yesterday"), [View::Today, View::Overdue]);
         assert_eq!(views("today"), [View::Today]);
-        assert_eq!(views("upcoming"), [View::Upcoming]);
+        assert_eq!(views("upcoming"), [View::Today, View::Upcoming]);
         assert_eq!(views("working ahead"), [View::Today, View::Upcoming]);
         assert_eq!(views("someday"), [View::Someday]);
         assert_eq!(views("rescheduled"), [View::Upcoming]);
@@ -783,7 +791,7 @@ mod tests {
         for (view, title, group) in [
             (View::Today, "yesterday", Group::Overdue),
             (View::Today, "today", Group::Today),
-            (View::Today, "working ahead", Group::Working),
+            (View::Today, "working ahead", Group::DueSoon),
             (View::Upcoming, "upcoming", Group::Date(day(2026, 12, 3))),
             (View::Upcoming, "rescheduled", Group::Date(day(2026, 12, 5))),
             (View::Someday, "someday", Group::Month(day(2026, 12, 1))),
@@ -1079,7 +1087,7 @@ mod tests {
     }
 
     #[test]
-    fn today_puts_overdue_before_working_and_the_days_tasks() {
+    fn today_puts_overdue_and_due_soon_before_working_and_the_days_tasks() {
         let (_graph, tasks) = load(concat!(
             "- TODO dated today\n",
             "  SCHEDULED: <2026-12-01 Tue>\n",
@@ -1088,6 +1096,8 @@ mod tests {
             "  DEADLINE: <2026-11-30 Mon>\n",
             "- DOING overdue and working\n",
             "  SCHEDULED: <2026-11-30 Mon> DEADLINE: <2026-12-01 Tue>\n",
+            "- TODO due soon\n",
+            "  SCHEDULED: <2026-12-06 Sun> DEADLINE: <2026-12-03 Thu>\n",
         ));
         assert_eq!(
             task_group(View::Today, task(&tasks, "working"), today()),
@@ -1103,7 +1113,12 @@ mod tests {
             assert!(View::Overdue.includes(task, today()));
             assert_eq!(task_group(View::Today, task, today()), Group::Overdue);
         }
-        assert!(Group::Overdue < Group::Working);
+        assert_eq!(
+            task_group(View::Today, task(&tasks, "due soon"), today()),
+            Group::DueSoon
+        );
+        assert!(Group::Overdue < Group::DueSoon);
+        assert!(Group::DueSoon < Group::Working);
         assert!(Group::Working < Group::Today);
     }
 

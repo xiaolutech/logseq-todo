@@ -183,6 +183,7 @@ impl TodoApp {
     ) -> Div {
         let (label, icon) = match section {
             Group::Overdue => (self.locale.text("overdue"), "icons/circle-alert.svg"),
+            Group::DueSoon => (self.locale.text("due-soon-group"), "icons/calendar.svg"),
             Group::Working => (self.locale.text("working-group"), "icons/pin.svg"),
             Group::Today => (self.locale.text("today-group"), "icons/file-text.svg"),
             Group::Date(date) => (self.locale.full_date(date), "icons/calendar.svg"),

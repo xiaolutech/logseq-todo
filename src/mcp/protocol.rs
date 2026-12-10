@@ -125,7 +125,7 @@ fn tool_definitions() -> Value {
         "tools": [
             {
                 "name": "list_current_tasks",
-                "description": "Tasks needing attention now: today, overdue and work in progress.",
+                "description": "Tasks needing attention now: overdue, dated today or within the next two days, or in progress.",
                 "inputSchema": { "type": "object", "properties": {
                     "keywords": { "type": "array", "items": { "type": "string" }, "description": "Optional title/page filters, ANDed." }
                 } },

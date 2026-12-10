@@ -3,6 +3,8 @@ use logseq_graph::domain::{PlanningKind, TaskMarker};
 
 use super::task::Task;
 
+const DUE_SOON_DAYS: i64 = 2;
+
 /// Collapse the marker spellings that Logseq treats as one status.
 pub fn status_group(marker: TaskMarker) -> TaskMarker {
     match marker {
@@ -90,13 +92,19 @@ impl View {
     ) -> bool {
         let days = effective_date.map(|date| (date - today).num_days());
         match self {
-            Self::Today => days.is_some_and(|days| days <= 0) || deadline == Some(today),
+            Self::Today => {
+                days.is_some_and(|days| days <= DUE_SOON_DAYS) || deadline == Some(today)
+            }
             Self::Overdue => days.is_some_and(|days| days < 0),
             Self::Upcoming => days.is_some_and(|days| (1..=14).contains(&days)),
             Self::Someday => days.is_some_and(|days| days > 14),
             Self::Anytime | Self::Calendar | Self::Status(_) => false,
         }
     }
+}
+
+pub fn due_soon(date: NaiveDate, today: NaiveDate) -> bool {
+    (1..=DUE_SOON_DAYS).contains(&(date - today).num_days())
 }
 
 pub fn deadline_soon(deadline: NaiveDate, today: NaiveDate) -> bool {
@@ -149,6 +157,11 @@ mod tests {
         );
         assert_eq!(views(Some(date(10)), None), [View::Today]);
         assert_eq!(views(None, Some(date(10))), [View::Today]);
+        assert_eq!(views(Some(date(11)), None), [View::Today, View::Upcoming]);
+        assert_eq!(
+            views(Some(date(25)), Some(date(12))),
+            [View::Today, View::Upcoming]
+        );
         assert_eq!(views(Some(date(13)), None), [View::Upcoming]);
         // A deadline three days out is upcoming, not today.
         assert_eq!(views(Some(date(25)), Some(date(13))), [View::Upcoming]);
