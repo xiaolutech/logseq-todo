@@ -83,6 +83,42 @@ fn switching_mcp_off_reaches_the_app_config(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn mcp_connection_details_are_collapsed_and_the_token_is_masked(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, size};
+
+    let (app, mut window) = settings_page(cx);
+    window.simulate_resize(size(px(1120.), px(1000.)));
+    let advanced = window.debug_bounds("settings-mcp-advanced").unwrap();
+    let fields = [
+        "settings-mcp-port",
+        "settings-mcp-token",
+        "settings-mcp-command",
+    ];
+    for id in fields {
+        assert!(window.debug_bounds(id).is_none());
+    }
+
+    window.simulate_click(advanced.center(), Modifiers::default());
+    for id in fields {
+        assert!(window.debug_bounds(id).is_some());
+    }
+    window.update(|window, cx| {
+        let token = app.read(cx).mcp_token.clone();
+        assert!(token.read(cx).presentation().is_masked());
+        token.update(cx, |state, cx| state.set_masked(false, window, cx));
+    });
+
+    window.simulate_click(advanced.center(), Modifiers::default());
+    for id in fields {
+        assert!(window.debug_bounds(id).is_none());
+    }
+    window.simulate_click(advanced.center(), Modifiers::default());
+    window.update(|_, cx| {
+        assert!(app.read(cx).mcp_token.read(cx).presentation().is_masked());
+    });
+}
+
+#[gpui::test]
 fn the_gear_opens_the_page_without_opening_a_window(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let locale = Locale::resolve(None);

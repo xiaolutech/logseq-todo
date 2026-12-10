@@ -92,6 +92,7 @@ pub struct TodoApp {
     /// leaving the page.
     mcp_port: Entity<InputState>,
     mcp_token: Entity<InputState>,
+    mcp_advanced_open: bool,
     _mcp_port: gpui::Subscription,
     _mcp_token: gpui::Subscription,
     _appearance: gpui::Subscription,
@@ -200,7 +201,10 @@ impl TodoApp {
             .unwrap_or_default();
         let token_value = config.mcp.token.clone().unwrap_or_default();
         mcp_port.update(cx, |state, cx| state.set_value(port_value, window, cx));
-        mcp_token.update(cx, |state, cx| state.set_value(token_value, window, cx));
+        mcp_token.update(cx, |state, cx| {
+            state.set_masked(true, window, cx);
+            state.set_value(token_value, window, cx);
+        });
         let _mcp_port = cx.subscribe(&mcp_port, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let value = input.read(cx).value().to_string();
@@ -250,6 +254,7 @@ impl TodoApp {
             config_file,
             mcp_port,
             mcp_token,
+            mcp_advanced_open: false,
             _mcp_port,
             _mcp_token,
             _appearance,
@@ -304,6 +309,7 @@ impl TodoApp {
             self.close_editor(window, cx);
         }
         if surface == Surface::Settings {
+            self.set_mcp_advanced_open(false, window, cx);
             self.sync_settings_fields(window, cx);
         }
         self.surface = Some(surface);
@@ -419,14 +425,6 @@ impl TodoApp {
             "error-save-language",
         );
         cx.notify();
-    }
-
-    pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_theme(
-            if self.dark { Theme::Light } else { Theme::Dark },
-            window,
-            cx,
-        );
     }
 
     /// Set the theme the window paints, following the system when the setting asks for it.
@@ -548,7 +546,6 @@ impl TodoApp {
         match key.key.as_str() {
             "/" if self.graph_open() => self.focus_search(window, cx),
             "escape" if self.clear_filter(window, cx) => {}
-            "t" => self.toggle_theme(window, cx),
             "d" => self.toggle_density(cx),
             "c" => self.switch_view(View::Calendar, window, cx),
             key @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0") => {

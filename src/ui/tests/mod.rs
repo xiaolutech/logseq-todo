@@ -89,7 +89,11 @@ fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
     let file = tmp.path().join("config.json");
     cx.update(gpui_component::init);
 
-    for (dark, toggle) in [(false, true), (true, true), (false, false)] {
+    for (dark, next_theme) in [
+        (false, Some(Theme::Dark)),
+        (true, Some(Theme::Light)),
+        (false, None),
+    ] {
         let config = Config::load_from(&file);
         let saved = file.clone();
         let (view, mut window) = window_view(cx, |window, cx| {
@@ -105,8 +109,8 @@ fn restores_theme_when_reopening_the_app(cx: &mut gpui::TestAppContext) {
         window.update(|window, cx| {
             assert_eq!(view.read(cx).dark, dark);
             assert_eq!(gpui_component::Theme::global(cx).is_dark(), dark);
-            if toggle {
-                view.update(cx, |app, cx| app.toggle_theme(window, cx));
+            if let Some(theme) = next_theme {
+                view.update(cx, |app, cx| app.set_theme(theme, window, cx));
             }
         });
     }

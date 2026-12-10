@@ -1,6 +1,6 @@
 use gpui::{App, AppContext, Context, Entity, Focusable, KeyDownEvent, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
-use logseq_todo::tasks::{Tag, Task, TaskSearch};
+use logseq_todo::tasks::{Task, TaskSearch};
 
 use super::TodoApp;
 use crate::locale::Locale;
@@ -8,7 +8,6 @@ use crate::locale::Locale;
 pub(super) struct Filters {
     pub(super) input: Entity<InputState>,
     pub(super) search: TaskSearch,
-    pub(super) tag: Option<Tag>,
     _subscription: Subscription,
 }
 
@@ -24,36 +23,22 @@ impl Filters {
         Self {
             input,
             search: TaskSearch::default(),
-            tag: None,
             _subscription: subscription,
         }
     }
 
     pub(super) fn is_active(&self) -> bool {
-        !self.search.is_empty() || self.tag.is_some()
+        !self.search.is_empty()
     }
 
     pub(super) fn matches(&self, task: &Task) -> bool {
         self.search.matches(task)
-            && self
-                .tag
-                .as_ref()
-                .is_none_or(|selected| task.tags().iter().any(|tag| tag.key == selected.key))
     }
 }
 
 impl TodoApp {
     pub(super) fn set_search(&mut self, query: &str, cx: &mut Context<Self>) {
         self.filters.search = TaskSearch::new(query);
-        self.filters_changed(cx);
-    }
-
-    pub(super) fn set_tag(&mut self, tag: Option<Tag>, cx: &mut Context<Self>) {
-        self.filters.tag = tag;
-        self.filters_changed(cx);
-    }
-
-    fn filters_changed(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
         self.list_expansion.clear();
         self.motion = None;
@@ -85,8 +70,6 @@ impl TodoApp {
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
             self.set_search("", cx);
-        } else if self.filters.tag.is_some() {
-            self.set_tag(None, cx);
         } else {
             return false;
         }
