@@ -169,9 +169,13 @@ impl TaskSearch {
         }
         let title = task.title_text().to_lowercase();
         let page = task.page().to_lowercase();
-        self.0
-            .iter()
-            .all(|term| title.contains(term) || page.contains(term))
+        self.0.iter().all(|term| {
+            let tag_term = term.strip_prefix('#').unwrap_or(term);
+            title.contains(term)
+                || page.contains(term)
+                || (!tag_term.is_empty()
+                    && task.tags().iter().any(|tag| tag.key.contains(tag_term)))
+        })
     }
 }
 
