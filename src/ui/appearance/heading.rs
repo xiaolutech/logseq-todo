@@ -52,11 +52,11 @@ impl TodoApp {
     ) -> Div {
         let lang = self.locale;
         let calendar_with_graph = self.view == View::Calendar && self.graph_open();
-        let error = self
-            .external_draft
-            .as_ref()
-            .map(|_| lang.text("error-stale-task"))
-            .or_else(|| self.error.clone());
+        let error = self.error.clone().or_else(|| {
+            self.external_draft
+                .as_ref()
+                .map(|_| lang.text("error-stale-task"))
+        });
         div()
             .when(!calendar_with_graph, |el| el.pb_5())
             .flex()
