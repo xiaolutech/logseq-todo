@@ -19,6 +19,39 @@ use gpui::{
 /// The sidebar's brand icon: the packaging artwork, so the app and its bundle show one logo.
 pub(crate) const BRAND_ICON: &str = "icons/app-icon.svg";
 
+/// The application menu's commands. They belong to the process, not to a view: macOS draws one
+/// menu bar for the app, and the window it acts on is whichever one is in front.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) mod app_menu {
+    gpui::actions!(app_menu, [Quit, OpenSettings, OpenAbout]);
+}
+
+/// Install the menu bar: the app menu only. Edit and Window menus are deliberately absent until
+/// their actions exist — a menu item whose action no view handles is a dead key.
+#[cfg(target_os = "macos")]
+fn install_menu(cx: &mut App, locale: locale::Locale) {
+    use gpui::{KeyBinding, Menu, MenuItem, SystemMenuType};
+
+    // A menu item's shortcut is looked up in the keymap, so an unbound command shows no ⌘ key.
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", app_menu::Quit, None),
+        KeyBinding::new("cmd-,", app_menu::OpenSettings, None),
+    ]);
+    // The commands themselves are handled in `ui::init`: a menu click arrives while the menu, not
+    // the window, holds the keyboard, so they resolve the window themselves.
+
+    let name = locale.text("app-name");
+    cx.set_menus([Menu::new(name.clone()).items([
+        MenuItem::action(locale.text("about-title"), app_menu::OpenAbout),
+        MenuItem::separator(),
+        MenuItem::action(locale.text("settings-open"), app_menu::OpenSettings),
+        MenuItem::separator(),
+        MenuItem::os_submenu(locale.text("services"), SystemMenuType::Services),
+        MenuItem::separator(),
+        MenuItem::action(locale.variable("quit-app", "name", name), app_menu::Quit),
+    ])]);
+}
+
 struct Icons;
 
 impl AssetSource for Icons {
@@ -216,6 +249,8 @@ fn main() {
             gpui_component::init(cx);
             ui::init(cx);
             gpui_component::set_locale(locale.code());
+            #[cfg(target_os = "macos")]
+            install_menu(cx, locale);
             let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

@@ -23,8 +23,11 @@ impl TodoApp {
             .editor
             .as_ref()
             .and_then(|editor| self.task_index(&editor.task));
-        if std::mem::take(&mut self.sync_title)
+        if let Some(sync) = self.sync_title.take()
             && let Some((editor, index)) = self.editor.as_ref().zip(index)
+            && editor.task == sync.task
+            && editor.input.read(cx).value().as_ref() == sync.field
+            && self.tasks[index].editable_text() == sync.persisted
         {
             let title = self.tasks[index].editable_text();
             editor
@@ -406,11 +409,17 @@ impl TodoApp {
 
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, target_os = "macos"))]
+        if let Some(surface) = self.pending_surface.take() {
+            self.show_surface(surface, window, cx);
+        }
         self.sync_editor(window, cx);
         let p = Palette::new(self.dark);
         let content = if let Some(surface) = self.surface {
             match surface {
                 Surface::Cards => self.cards_page(p, window, cx).into_any_element(),
+                #[cfg(any(test, target_os = "macos"))]
+                Surface::About => self.about_page(p, cx).into_any_element(),
                 Surface::Settings => self.settings_page(p, cx).into_any_element(),
                 Surface::ReleaseNotes => self.release_notes_page(p, cx).into_any_element(),
             }

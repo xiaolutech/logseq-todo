@@ -46,6 +46,8 @@ use motion::{StatusMotion, UndoStatus};
 /// A page of the window that is not one of the task views.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Surface {
+    #[cfg(any(test, target_os = "macos"))]
+    About,
     Cards,
     Settings,
     ReleaseNotes,
@@ -62,6 +64,9 @@ pub struct TodoApp {
     view: View,
     /// The page standing in for the task views, if any: pages replace the content, not the window.
     surface: Option<Surface>,
+    /// A menu-initiated page navigation waiting for the next frame's window context.
+    #[cfg(any(test, target_os = "macos"))]
+    pending_surface: Option<Surface>,
     cards: cards::Cards,
     filters: Filters,
     today: NaiveDate,
@@ -78,6 +83,9 @@ pub struct TodoApp {
     mcp_server: Option<mcp::Server>,
     pending: VecDeque<Command>,
     in_flight: bool,
+    quit_after_save: bool,
+    #[cfg(test)]
+    quit_completed: bool,
     error: Option<String>,
     editor: Option<Editor>,
     focus: FocusHandle,
@@ -113,8 +121,14 @@ pub struct TodoApp {
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
     external_draft: Option<String>,
     skipped_pages: Vec<PathBuf>,
-    sync_title: bool,
+    sync_title: Option<PendingTitleSync>,
     updates: updates::Updates,
+}
+
+struct PendingTitleSync {
+    task: TaskId,
+    field: String,
+    persisted: String,
 }
 
 impl TodoApp {
@@ -153,6 +167,10 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) -> Self {
         use gpui::AppContext as _;
+        #[cfg(any(test, target_os = "macos"))]
+        let menu_target = cx.entity().downgrade();
+        #[cfg(any(test, target_os = "macos"))]
+        cx.set_global(app_menu::MenuTarget(menu_target));
         let dark = config.theme.is_dark(system_dark(window));
         appearance::apply_theme(dark, window, cx);
         let focus = cx.focus_handle();
@@ -253,6 +271,8 @@ impl TodoApp {
             tasks: Vec::new(),
             view,
             surface: None,
+            #[cfg(any(test, target_os = "macos"))]
+            pending_surface: None,
             cards: cards::Cards::default(),
             filters: Filters::new(locale, view, window, cx),
             today,
@@ -269,6 +289,9 @@ impl TodoApp {
             mcp_server,
             pending: VecDeque::new(),
             in_flight: false,
+            quit_after_save: false,
+            #[cfg(test)]
+            quit_completed: false,
             error: None,
             editor: None,
             focus,
@@ -301,7 +324,7 @@ impl TodoApp {
             external_anchor: None,
             external_draft: None,
             skipped_pages: Vec::new(),
-            sync_title: false,
+            sync_title: None,
             updates,
         }
     }
@@ -317,6 +340,10 @@ impl TodoApp {
         self.opening = Some(path.clone());
         self.cards = cards::Cards::default();
         self.surface = None;
+        #[cfg(any(test, target_os = "macos"))]
+        {
+            self.pending_surface = None;
+        }
         self.view = View::Today;
         self.sync_search_placeholder(window, cx);
         self.calendar_popup = None;
@@ -328,6 +355,33 @@ impl TodoApp {
         self.show_surface(Surface::Settings, window, cx);
     }
 
+    /// A menu command arrives while the menu — not the window — holds the keyboard, so there is no
+    /// window to hand. Queue the navigation so the next frame runs `show_surface` with a window.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn open_page_from_menu(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        self.pending_surface = Some(surface);
+        cx.notify();
+    }
+
+    /// Commit any open editor draft and wait for in-flight graph work before quitting.
+    ///
+    /// If saving fails or a conflicting draft is still waiting to be copied, the quit is cancelled
+    /// so the draft remains on screen.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if self.external_draft.is_some() {
+            if self.surface.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        if self.quit_after_save {
+            return;
+        }
+        self.quit_after_save = true;
+        self.pump(cx);
+    }
+
     pub(super) fn open_release_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_surface(Surface::ReleaseNotes, window, cx);
     }
@@ -336,7 +390,12 @@ impl TodoApp {
     ///
     /// It is a surface of the view, not a second window: the rail, the titlebar and the theme stay
     /// the ones the person is already looking at, and leaving is one key or one click away.
-    fn show_surface(&mut self, surface: Surface, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_surface(
+        &mut self,
+        surface: Surface,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.editor.is_some() {
             self.close_editor(window, cx);
         }
@@ -416,6 +475,11 @@ impl TodoApp {
                 cx.stop_propagation();
             }
             Some(Surface::Settings | Surface::Cards) => {
+                self.close_surface(window, cx);
+                cx.stop_propagation();
+            }
+            #[cfg(any(test, target_os = "macos"))]
+            Some(Surface::About) => {
                 self.close_surface(window, cx);
                 cx.stop_propagation();
             }
@@ -656,6 +720,54 @@ impl TodoApp {
 /// widgets; this adds the task controls layered on top.
 pub(crate) fn init(cx: &mut App) {
     components::task::init(cx);
+    #[cfg(any(test, target_os = "macos"))]
+    app_menu::init(cx);
+}
+
+/// The application menu: its commands belong to the process (macOS draws one menu bar), but each
+/// one opens a page of the window, so the handlers live here rather than in `main`.
+#[cfg(any(test, target_os = "macos"))]
+mod app_menu {
+    use super::{App, TodoApp};
+
+    /// The view the commands act on. A menu click arrives while the menu — not the window — holds
+    /// the keyboard, so the platform reports no active window and this is how the command still
+    /// finds the one window the app has.
+    pub(super) struct MenuTarget(pub(super) gpui::WeakEntity<TodoApp>);
+
+    impl gpui::Global for MenuTarget {}
+
+    pub(super) fn init(cx: &mut App) {
+        cx.on_action(|_: &crate::app_menu::Quit, cx: &mut App| {
+            if !dispatch(cx, |app, cx| app.request_quit(cx)) {
+                cx.quit();
+            }
+        });
+        cx.on_action(|_: &crate::app_menu::OpenSettings, cx: &mut App| {
+            dispatch(cx, |app, cx| {
+                app.open_page_from_menu(super::Surface::Settings, cx)
+            });
+        });
+        cx.on_action(|_: &crate::app_menu::OpenAbout, cx: &mut App| {
+            dispatch(cx, |app, cx| {
+                app.open_page_from_menu(super::Surface::About, cx)
+            });
+        });
+    }
+
+    fn dispatch(
+        cx: &mut App,
+        command: impl FnOnce(&mut TodoApp, &mut gpui::Context<TodoApp>),
+    ) -> bool {
+        let Some(view) = cx
+            .try_global::<MenuTarget>()
+            .and_then(|target| target.0.upgrade())
+        else {
+            return false;
+        };
+        view.update(cx, |app, cx| command(app, cx));
+        true
+    }
 }
 
 /// Whether the operating system asks this window for dark colours.

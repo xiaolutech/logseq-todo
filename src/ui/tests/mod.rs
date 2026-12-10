@@ -1,5 +1,6 @@
 //! App-level tests: the work queue, the editor lifecycle and the rows a view shows.
 
+mod about;
 mod block_text;
 mod cards;
 mod chrome;

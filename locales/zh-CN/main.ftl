@@ -293,6 +293,12 @@ mcp-port-placeholder = 默认端口
 mcp-token-placeholder = 每次启动生成
 mcp-not-listening = 未监听
 settings-about = 关于
+
+about-title = 关于 Logseq Todo
+about-version = 版本 { $version }
+about-graph = 当前图谱
+services = 服务
+quit-app = 退出 { $name }
 settings-on = 开
 settings-off = 关
 error-save-settings = 无法保存设置：{ $detail }

@@ -331,6 +331,12 @@ mcp-port-placeholder = Default port
 mcp-token-placeholder = Generated each launch
 mcp-not-listening = Not listening
 settings-about = About
+
+about-title = About Logseq Todo
+about-version = Version { $version }
+about-graph = Graph
+services = Services
+quit-app = Quit { $name }
 settings-on = On
 settings-off = Off
 error-save-settings = Could not save settings: { $detail }

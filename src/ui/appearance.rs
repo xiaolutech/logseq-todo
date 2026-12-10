@@ -1,3 +1,5 @@
+#[cfg(any(test, target_os = "macos"))]
+mod about;
 mod bindings;
 mod chrome;
 mod heading;

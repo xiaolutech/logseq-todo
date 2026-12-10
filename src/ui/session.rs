@@ -44,9 +44,24 @@ impl TodoApp {
     ///
     /// Each command takes the store and its completion pumps the next, so two commands can never
     /// touch the store at once and queued work is never dropped.
-    fn pump(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
         while !self.in_flight {
             let Some(command) = self.pending.pop_front() else {
+                if self.quit_after_save {
+                    if self.external_draft.is_some() {
+                        self.quit_after_save = false;
+                        return;
+                    }
+                    if !self.editor_has_pending_title_sync(cx) && self.save_editor(cx) {
+                        return;
+                    }
+                    self.quit_after_save = false;
+                    #[cfg(test)]
+                    {
+                        self.quit_completed = true;
+                    }
+                    cx.quit();
+                }
                 return;
             };
             match command {
@@ -302,7 +317,7 @@ impl TodoApp {
                         app.root = Some(store.root().to_owned());
                         app.skipped_pages = store.skipped_pages().map(Path::to_owned).collect();
                         app.store = Some(store);
-                        if app.config.cards_enabled {
+                        if app.config.cards_enabled && !app.quit_after_save {
                             command::enqueue(&mut app.pending, Command::LoadCards);
                         }
                         app.tasks = tasks;
@@ -485,7 +500,7 @@ impl TodoApp {
                     Ok(None) => {}
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
                 }
-                if app.config.cards_enabled {
+                if app.config.cards_enabled && !app.quit_after_save {
                     command::enqueue(&mut app.pending, Command::LoadCards);
                 }
             },
@@ -527,7 +542,10 @@ impl TodoApp {
     ) {
         let today = (self.clock)().date_naive();
         let before = target.clone();
-        let saving_title = matches!(change, Change::Title(_));
+        let saving_title = match &change {
+            Change::Title(title) => Some(title.clone()),
+            _ => None,
+        };
         let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let operation = cx.background_executor().spawn(async move {
             let (edited, error) = match store.edit(&target, change) {
@@ -554,7 +572,7 @@ impl TodoApp {
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
-                if saving_title
+                if saving_title.is_some()
                     && !written
                     && let Some(error) = &edit_error
                 {
@@ -585,12 +603,42 @@ impl TodoApp {
                         }
                     }
                 }
+                if edit_error.is_some() || tasks.is_err() {
+                    app.quit_after_save = false;
+                }
                 match tasks {
                     Ok(tasks) => {
                         // A file-changed failure re-read the tasks the file now holds; applying
                         // them like a completed edit is what keeps the row, the editor binding and
                         // the draft in step with the text that is already on disk.
-                        app.apply_edit(tasks, &before, edited, edit_error.is_none() || written, cx);
+                        app.apply_edit(
+                            tasks,
+                            &before,
+                            edited,
+                            edit_error.is_none() || written,
+                            saving_title.is_some(),
+                            cx,
+                        );
+                        let title_queued = app.editor.as_ref().is_some_and(|editor| {
+                            app.pending.iter().any(|command| {
+                                matches!(
+                                    command,
+                                    Command::Edit { id, change: Change::Title(_) }
+                                        if id == &editor.task
+                                )
+                            })
+                        });
+                        if edit_error.is_none()
+                            && app.quit_after_save
+                            && !title_queued
+                            && let Some(saved_title) = saving_title
+                            && app
+                                .editor
+                                .as_ref()
+                                .is_some_and(|editor| editor.input.read(cx).value() == saved_title)
+                        {
+                            app.editor = None;
+                        }
                     }
                     Err(error) if edit_error.is_none() => {
                         app.error = Some(app.locale.error("error-refresh", error));
@@ -609,6 +657,7 @@ impl TodoApp {
         target: &Task,
         edited: Option<(Task, Option<StatusUndo>)>,
         edit_ok: bool,
+        title_edit: bool,
         cx: &mut Context<Self>,
     ) {
         self.sync_dates = true;
@@ -649,6 +698,19 @@ impl TodoApp {
                 self.show_undo(after, undo, cx);
             }
         }
+        if edit_ok
+            && let Some(sync) = &mut self.sync_title
+            && sync.task == *target.id()
+        {
+            if !title_edit
+                && let Some(after) = after
+                && after.editable_text() == sync.persisted
+            {
+                sync.task = after.id().clone();
+            } else {
+                self.sync_title = None;
+            }
+        }
         self.tasks = tasks;
         // A title edit rewrites an idless task's text, so it gets a new id.
         if let Some(editor) = &mut self.editor
@@ -678,6 +740,7 @@ impl TodoApp {
     fn hold_conflicting_draft(&mut self, id: &TaskId, draft: String) {
         self.external_draft = Some(draft);
         self.editor = None;
+        self.quit_after_save = false;
         self.pending.retain(|command| {
             !matches!(command, Command::Edit { id: target, change: Change::Title(_) } if target == id)
         });
@@ -704,14 +767,37 @@ impl TodoApp {
                 // An external rewrite must not swallow the user's unsaved text.
                 let id = previous.id().clone();
                 self.hold_conflicting_draft(&id, draft);
+                self.sync_title = None;
             } else if found.is_none() {
                 self.editor = None;
-            } else {
-                self.sync_title = changed;
+                self.sync_title = None;
+            } else if let Some(task) = found {
+                let persisted = task.editable_text();
+                self.sync_title =
+                    (persisted != previous.editable_text()).then(|| super::PendingTitleSync {
+                        task: task.id().clone(),
+                        field: draft,
+                        persisted: persisted.to_string(),
+                    });
             }
         }
         self.tasks = tasks;
         self.sync_dates = true;
         self.external_anchor = Some((offset, anchor));
+    }
+
+    fn editor_has_pending_title_sync(&self, cx: &Context<Self>) -> bool {
+        let Some(sync) = &self.sync_title else {
+            return false;
+        };
+        let Some(editor) = &self.editor else {
+            return false;
+        };
+        let Some(index) = self.task_index(&editor.task) else {
+            return false;
+        };
+        editor.task == sync.task
+            && editor.input.read(cx).value().as_ref() == sync.field
+            && self.tasks[index].editable_text() == sync.persisted
     }
 }
