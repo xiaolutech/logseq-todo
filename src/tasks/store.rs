@@ -168,7 +168,10 @@ impl TaskStore {
             Err(error)
                 if matches!(
                     error.downcast_ref::<WriteError>(),
-                    Some(WriteError::Source(SourceError::ReplacementConflict { .. }))
+                    Some(WriteError::Source(
+                        SourceError::ReplacementConflict { .. }
+                            | SourceError::ReplacementInterrupted { .. }
+                    ))
                 ) =>
             {
                 return Err(error);

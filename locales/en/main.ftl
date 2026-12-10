@@ -222,6 +222,7 @@ error-startup = Cannot open Logseq Todo: { $detail }
 error-edit-task = Could not edit task: { $detail }
 error-write-recovery = The task edit reached disk, but the page may have changed at the same time. The previous version is available at { $path }.
 error-write-recovery-sync = The task edit reached disk, but the page may have changed at the same time and the recovery file could not be confirmed durable. Check the recovery file at { $path }.
+error-write-recovery-interrupted = Could not finish replacing the page. The previous version is available at { $path }.
 error-invalid-title = Enter non-empty task text.
 error-stale-task = This task changed in Logseq. Refresh the graph before editing it again.
 copy-draft = Copy unsaved draft
