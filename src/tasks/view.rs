@@ -65,7 +65,11 @@ impl View {
         }
         active(status)
             && match self {
-                Self::Today if working(status) => true,
+                Self::Today => {
+                    working(status)
+                        || Self::Overdue.matches_dates(effective_date, deadline, today)
+                        || self.matches_dates(effective_date, deadline, today)
+                }
                 Self::Anytime => {
                     matches!(status, TaskMarker::Todo | TaskMarker::Later)
                         && effective_date.is_none()
@@ -90,8 +94,6 @@ impl View {
     ) -> bool {
         let days = effective_date.map(|date| (date - today).num_days());
         match self {
-            // Today holds the day's own work: something due today still counts, while anything
-            // older is overdue and belongs to that view instead.
             Self::Today => days == Some(0) || deadline == Some(today),
             Self::Overdue => days.is_some_and(|days| days < 0),
             Self::Upcoming => days.is_some_and(|days| (1..=14).contains(&days)),
@@ -140,7 +142,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         // Anything older than today is overdue, even with a deadline still ahead.
-        assert_eq!(views(Some(date(9)), Some(date(24))), [View::Overdue]);
+        assert_eq!(
+            views(Some(date(9)), Some(date(24))),
+            [View::Today, View::Overdue]
+        );
         // A task due today stays in Today however long it has been in the list.
         assert_eq!(
             views(Some(date(9)), Some(date(10))),

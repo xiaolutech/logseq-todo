@@ -65,7 +65,11 @@ fn only_views_that_pin_a_day_list_finished_work(cx: &mut gpui::TestAppContext) {
     // Today logs the day itself, so the task finished today is under its completed header.
     assert_eq!(
         shown(&view, &mut window),
-        (Vec::<String>::new(), vec!["finished today".to_owned()], 1)
+        (
+            vec!["still owed".to_owned()],
+            vec!["finished today".to_owned()],
+            1
+        )
     );
     let expected = [
         // Overdue keeps the work that is left: finished work is not waiting there any more.

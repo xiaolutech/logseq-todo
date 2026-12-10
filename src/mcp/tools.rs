@@ -411,7 +411,7 @@ fn current(tasks: &[Task], today: NaiveDate, keywords: &[String]) -> Vec<usize> 
     (0..tasks.len())
         .filter(|&index| {
             let task = &tasks[index];
-            (View::Today.includes(task, today) || View::Overdue.includes(task, today))
+            View::Today.includes(task, today)
                 && (keywords.is_empty()
                     || matches(&format!("{} {}", task.title_text(), task.page()), keywords))
         })

@@ -3,6 +3,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use chrono::{Local, TimeZone};
 use gpui::AppContext as _;
 use logseq_graph::domain::PlanningKind;
+use logseq_todo::presentation::Group;
 use logseq_todo::tasks::deadline_soon;
 
 use super::*;
@@ -44,7 +45,14 @@ fn local_midnight_moves_tasks_between_views_without_reopening_graph(cx: &mut gpu
     window.update(|_, cx| {
         let app = view.read(cx);
         assert_eq!(app.today, after.date_naive());
-        assert_eq!(counts().map(|kind| app.view_count(kind)), [1, 1, 2, 0]);
+        assert_eq!(counts().map(|kind| app.view_count(kind)), [2, 1, 2, 0]);
+        assert_eq!(
+            app.groups()
+                .into_iter()
+                .map(|(group, tasks)| (group, app.tasks[tasks[0]].title.as_str()))
+                .collect::<Vec<_>>(),
+            [(Group::Overdue, "overdue"), (Group::Today, "becomes today")]
+        );
         let due = app
             .tasks
             .iter()
