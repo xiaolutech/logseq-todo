@@ -4,8 +4,13 @@ use chrono::{Datelike, NaiveDate};
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use include_dir::{Dir, include_dir};
 use logseq_graph::domain::PlanningKind;
-use logseq_graph::{engine::WriteError, source::SourceError};
-use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit, TaskEditError, View};
+use logseq_graph::{
+    engine::{WriteError, WriteState},
+    source::SourceError,
+};
+use logseq_todo::tasks::{
+    Cadence, Repeat, RepeatUnit, TaskEditError, View, write_error, write_state,
+};
 
 static CATALOGS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/locales");
 const DEFAULT: Locale = Locale("en");
@@ -274,7 +279,7 @@ impl Locale {
     }
 
     fn write_recovery(self, error: &anyhow::Error) -> Option<String> {
-        let Some(WriteError::Source(error)) = error.downcast_ref() else {
+        let Some(WriteError::Source(error)) = write_error(error) else {
             return None;
         };
         let (key, recovery) = match error {
@@ -307,12 +312,23 @@ impl Locale {
         if let Some(message) = self.write_recovery(error) {
             return message;
         }
-        match error.downcast_ref::<TaskEditError>() {
-            None => self.error("error-edit-task", error),
-            Some(TaskEditError::InvalidTitle) => self.text("error-invalid-title"),
-            Some(TaskEditError::Stale) => self.text("error-stale-task"),
-            Some(TaskEditError::Metadata) => self.text("error-task-metadata"),
-            Some(TaskEditError::RepeatNeedsDate) => self.text("error-repeat-needs-date"),
+        if let Some(error) = error.downcast_ref::<TaskEditError>() {
+            return match error {
+                TaskEditError::InvalidTitle => self.text("error-invalid-title"),
+                TaskEditError::Stale => self.text("error-stale-task"),
+                TaskEditError::Metadata => self.text("error-task-metadata"),
+                TaskEditError::RepeatNeedsDate => self.text("error-repeat-needs-date"),
+            };
+        }
+        // A refused edit and one whose file was already replaced need different advice: the user
+        // can retry the first, and must not retype the second. The graph error's own words name
+        // the page and file that hold the new text, and only that layer is shown: `{:#}` over the
+        // `anyhow` chain would repeat a cause its parent already spells out.
+        match write_error(error) {
+            Some(graph) if write_state(error) == WriteState::FileChanged => {
+                self.error("error-edit-written", graph)
+            }
+            _ => self.error("error-edit-task", error),
         }
     }
 }
@@ -455,6 +471,79 @@ mod tests {
             ENGLISH.search_placeholder(View::Status(TaskMarker::Doing)),
             "Filter DOING…"
         );
+    }
+
+    #[test]
+    fn a_failed_edit_says_whether_the_file_already_changed() {
+        use logseq_graph::domain::BlockId;
+        use logseq_graph::engine::WriteError;
+        use logseq_graph::index::IndexError;
+        use std::path::PathBuf;
+
+        let page = "Tasks";
+        let path = PathBuf::from("/graphs/work/pages/Tasks.md");
+        let changed = [
+            anyhow::Error::new(WriteError::ReReadAfterWrite {
+                page: page.to_owned(),
+                path: path.clone(),
+            }),
+            anyhow::Error::new(WriteError::IndexAfterWrite {
+                page: page.to_owned(),
+                path: path.clone(),
+                cause: IndexError::Entropy {
+                    reason: "no entropy".to_owned(),
+                },
+            }),
+        ];
+        let unwritten = anyhow::Error::new(WriteError::BlockNotFound {
+            id: BlockId::parse("61111111-1111-1111-1111-111111111111").unwrap(),
+        });
+
+        for error in &changed {
+            for locale in [ENGLISH, CHINESE] {
+                let text = locale.edit_error(error);
+                // The two states must not read alike in either language: one asks for a retry, the
+                // other forbids retyping and names where the new text is.
+                assert_ne!(text, locale.edit_error(&unwritten), "{locale:?}: {text}");
+                assert!(text.contains("Tasks.md"), "{locale:?}: {text}");
+            }
+            assert!(
+                ENGLISH.edit_error(error).contains("already on disk"),
+                "{}",
+                ENGLISH.edit_error(error)
+            );
+            assert!(
+                ENGLISH.edit_error(error).contains("Refresh"),
+                "{}",
+                ENGLISH.edit_error(error)
+            );
+            assert!(
+                CHINESE.edit_error(error).contains("已写入磁盘"),
+                "{}",
+                CHINESE.edit_error(error)
+            );
+            assert!(
+                CHINESE.edit_error(error).contains("刷新"),
+                "{}",
+                CHINESE.edit_error(error)
+            );
+        }
+        // A wrapped graph error still says the write landed, because the chain is walked.
+        let wrapped = anyhow::Error::new(WriteError::ReReadAfterWrite {
+            page: page.to_owned(),
+            path,
+        })
+        .context("while editing the task");
+        let text = ENGLISH.edit_error(&wrapped);
+        assert!(text.contains("already on disk"), "{text}");
+        assert!(text.contains("Tasks.md"), "{text}");
+
+        let english = ENGLISH.edit_error(&unwritten);
+        let chinese = CHINESE.edit_error(&unwritten);
+        assert!(english.contains("nothing was changed"), "{english}");
+        assert!(english.contains("retry"), "{english}");
+        assert!(chinese.contains("没有改动"), "{chinese}");
+        assert!(chinese.contains("重试"), "{chinese}");
     }
 
     #[test]

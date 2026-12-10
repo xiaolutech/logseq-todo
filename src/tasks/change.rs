@@ -1,5 +1,7 @@
+use anyhow::Error;
 use chrono::NaiveDate;
 use logseq_graph::domain::{PageVersion, PlanningKind, Priority, RootedSnapshot, TaskMarker};
+use logseq_graph::engine::{WriteError, WriteState};
 
 use super::{BlockFold, Repeat, TaskId};
 
@@ -83,3 +85,60 @@ impl std::fmt::Display for TaskEditError {
 }
 
 impl std::error::Error for TaskEditError {}
+
+/// The graph error behind a failed edit, if the graph reported one.
+///
+/// The graph library answers whether a failed write may have changed the file, but an edit reaches
+/// the interface through `anyhow`, which can carry the graph error under a later context layer.
+/// Walking the chain rather than looking only at the outermost error is what keeps a wrapped graph
+/// error from being read as "nothing was written" — an answer the user cannot recover from by
+/// retrying.
+pub fn write_error(error: &Error) -> Option<&WriteError> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<WriteError>())
+}
+
+/// Whether a failed edit may already have changed the page file.
+///
+/// A failure that names no graph error happened before any file commit, so it is unwritten.
+pub fn write_state(error: &Error) -> WriteState {
+    write_error(error).map_or(WriteState::Unwritten, WriteError::write_state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use logseq_graph::index::IndexError;
+    use std::path::PathBuf;
+
+    fn changed_after_write() -> WriteError {
+        WriteError::IndexAfterWrite {
+            page: "Tasks".to_owned(),
+            path: PathBuf::from("/graphs/work/pages/Tasks.md"),
+            cause: IndexError::Entropy {
+                reason: "no entropy".to_owned(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_failed_write_is_classified_by_whether_the_file_changed() {
+        assert_eq!(
+            write_state(&Error::new(changed_after_write())),
+            WriteState::FileChanged
+        );
+        assert_eq!(
+            write_state(&Error::new(TaskEditError::Stale)),
+            WriteState::Unwritten
+        );
+    }
+
+    #[test]
+    fn a_graph_error_is_found_under_a_context_layer() {
+        // `store.edit` may attach context to the error on any future path; the answer must not
+        // depend on which layer the graph error happens to sit at.
+        let error = Error::new(changed_after_write()).context("while editing the task");
+        assert_eq!(write_state(&error), WriteState::FileChanged);
+    }
+}

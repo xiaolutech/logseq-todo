@@ -12,7 +12,7 @@ use logseq_graph::engine::WriteError;
 use logseq_todo::mcp;
 use logseq_todo::tasks::{
     Card, Change, Horizon, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore,
-    View,
+    View, write_error,
 };
 
 use super::{TodoApp, activity::Activity, command, command::Command, watch};
@@ -547,10 +547,17 @@ impl TodoApp {
                 if !undo_current {
                     app.undo = None;
                 }
+                let written = matches!(
+                    edit_error.as_ref().and_then(write_error),
+                    Some(WriteError::ReReadAfterWrite { .. } | WriteError::IndexAfterWrite { .. })
+                );
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
-                if saving_title && let Some(error) = &edit_error {
+                if saving_title
+                    && !written
+                    && let Some(error) = &edit_error
+                {
                     app.pending.retain(
                         |command| !matches!(command, Command::Jump(id) if id == before.id()),
                     );
@@ -580,7 +587,10 @@ impl TodoApp {
                 }
                 match tasks {
                     Ok(tasks) => {
-                        app.apply_edit(tasks, &before, edited, edit_error.is_none(), cx);
+                        // A file-changed failure re-read the tasks the file now holds; applying
+                        // them like a completed edit is what keeps the row, the editor binding and
+                        // the draft in step with the text that is already on disk.
+                        app.apply_edit(tasks, &before, edited, edit_error.is_none() || written, cx);
                     }
                     Err(error) if edit_error.is_none() => {
                         app.error = Some(app.locale.error("error-refresh", error));
