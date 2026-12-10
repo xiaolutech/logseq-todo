@@ -119,14 +119,14 @@ impl TaskStore {
     /// Resolve a Logseq URL and report the new task identity if this call assigned a block id.
     pub fn source_link(&mut self, task: &Task) -> Result<(String, Option<SourceAssignment>)> {
         self.source_link_with_id_write(task, |graph, selector, id| {
-            graph.upsert_block_property(selector, "id", id)
+            Ok(graph.upsert_block_property(selector, "id", id)?)
         })
     }
 
     fn source_link_with_id_write(
         &mut self,
         task: &Task,
-        write_id: impl FnOnce(&mut Graph, &BlockSelector, &str) -> Result<Read<BlockView>, WriteError>,
+        write_id: impl FnOnce(&mut Graph, &BlockSelector, &str) -> Result<Read<BlockView>>,
     ) -> Result<(String, Option<SourceAssignment>)> {
         let name = self
             .root
@@ -165,8 +165,13 @@ impl TaskStore {
         let uuid = Uuid::new_v4().to_string();
         let edited = match write_id(&mut self.graph, selector, &uuid) {
             Ok(edited) => edited,
-            Err(error @ WriteError::Source(SourceError::ReplacementConflict { .. })) => {
-                return Err(error.into());
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<WriteError>(),
+                    Some(WriteError::Source(SourceError::ReplacementConflict { .. }))
+                ) =>
+            {
+                return Err(error);
             }
             Err(_) => return Ok(page()),
         };
