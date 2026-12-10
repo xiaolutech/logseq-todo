@@ -65,6 +65,34 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
 }
 
 #[gpui::test]
+fn mcp_token_can_be_revealed_and_hidden_by_keyboard(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- TODO Keyboard task\n");
+    window.simulate_resize(gpui::size(px(1120.), px(1000.)));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.open_settings(window, cx));
+    });
+    let advanced = window.debug_bounds("settings-mcp-advanced").unwrap();
+    window.simulate_click(advanced.center(), gpui::Modifiers::default());
+    tab_to_button(&mut window, "settings-mcp-reveal-token");
+
+    for masked in [false, true] {
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(gpui::KeyUpEvent { keystroke });
+        window.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).mcp_token.read(cx).presentation().is_masked(),
+                masked
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn clicking_copy_draft_keeps_the_search_input_focused(cx: &mut gpui::TestAppContext) {
     let (_tmp, view, mut window) = open_graph(cx, "- TODO Keyboard task\n");
     window.update(|window, cx| {

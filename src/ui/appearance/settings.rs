@@ -762,17 +762,35 @@ impl TodoApp {
             div().px(px(12.)).py(px(5.)).child(advanced),
         ];
         if self.mcp_advanced_open {
-            rows.extend(self.mcp_advanced_rows(p));
+            rows.extend(self.mcp_advanced_rows(p, cx));
         }
         self.settings_section("settings-mcp", rows, p)
     }
 
-    fn mcp_advanced_rows(&self, p: Palette) -> [Div; 4] {
+    fn mcp_advanced_rows(&self, p: Palette, cx: &mut Context<Self>) -> [Div; 4] {
         let lang = self.locale;
         let endpoint = mcp::endpoint_path()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| text.lines().next().map(str::to_owned))
             .unwrap_or_else(|| lang.text("mcp-not-listening"));
+        let masked = self.mcp_token.read(cx).presentation().is_masked();
+        let (icon, label) = if masked {
+            (IconName::Eye, lang.text("settings-mcp-show-token"))
+        } else {
+            (IconName::EyeOff, lang.text("settings-mcp-hide-token"))
+        };
+        let reveal = Button::new("settings-mcp-reveal-token")
+            .small()
+            .ghost()
+            .icon(icon)
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .on_click(cx.listener(|app, _, window, cx| {
+                app.mcp_token.update(cx, |state, cx| {
+                    state.set_masked(!state.presentation().is_masked(), window, cx);
+                });
+                cx.notify();
+            }));
         [
             self.settings_row(
                 lang.text("settings-mcp-port"),
@@ -789,7 +807,16 @@ impl TodoApp {
                 div()
                     .debug_selector(|| "settings-mcp-token".into())
                     .w(px(170.))
-                    .child(Input::new(&self.mcp_token).small().mask_toggle()),
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(Input::new(&self.mcp_token).small()),
+                    )
+                    .child(reveal),
                 p,
             ),
             self.settings_row(
