@@ -665,6 +665,39 @@ fn an_external_title_change_keeps_the_unsaved_draft(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn any_failed_title_save_offers_to_copy_the_draft(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j");
+    window.simulate_keystrokes("e");
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.editor
+                .as_ref()
+                .unwrap()
+                .input
+                .update(cx, |input, cx| input.set_value("   ", window, cx));
+            assert!(app.save_editor(cx));
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.external_draft.as_deref(), Some("   "));
+        assert!(app.editor.is_none());
+        assert_eq!(
+            app.error.as_deref(),
+            Some(app.locale.text("error-invalid-title").as_str())
+        );
+        window.draw(cx).clear(cx);
+        assert!(gpui_base::test_support::find(window, &[], &"copy-draft".into()).is_some());
+    });
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha")
+    );
+}
+
+#[gpui::test]
 fn a_rejected_title_save_does_not_retry_against_the_external_title(cx: &mut gpui::TestAppContext) {
     let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
     window.simulate_keystrokes("j");

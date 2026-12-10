@@ -550,39 +550,42 @@ impl TodoApp {
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
-                if saving_title && edit_error.is_some() {
+                if saving_title && let Some(error) = &edit_error {
                     app.pending.retain(
                         |command| !matches!(command, Command::Jump(id) if id == before.id()),
                     );
-                }
-                if saving_title && edit_error.as_ref().is_some_and(|error| {
-                    matches!(error.downcast_ref(), Some(TaskEditError::Stale))
-                        || matches!(
-                            error.downcast_ref(),
-                            Some(
-                                WriteError::StaleVersion { .. }
-                                    | WriteError::Source(
-                                        logseq_graph::source::SourceError::ChangedDuringWrite { .. }
-                                    )
-                            )
-                        )
-                })
-                    && let Some(editor) = app
+                    if let Some(editor) = app
                         .editor
                         .as_ref()
                         .filter(|editor| &editor.task == before.id())
-                {
-                    app.hold_conflicting_draft(
-                        before.id(),
-                        editor.input.read(cx).value().to_string(),
-                    );
-                    app.error = None;
+                    {
+                        app.hold_conflicting_draft(
+                            before.id(),
+                            editor.input.read(cx).value().to_string(),
+                        );
+                        if matches!(error.downcast_ref(), Some(TaskEditError::Stale))
+                            || matches!(
+                                error.downcast_ref(),
+                                Some(
+                                    WriteError::StaleVersion { .. }
+                                        | WriteError::Source(
+                                            logseq_graph::source::SourceError::ChangedDuringWrite { .. }
+                                        )
+                                )
+                            )
+                        {
+                            app.error = None;
+                        }
+                    }
                 }
                 match tasks {
                     Ok(tasks) => {
                         app.apply_edit(tasks, &before, edited, edit_error.is_none(), cx);
                     }
-                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
+                    Err(error) if edit_error.is_none() => {
+                        app.error = Some(app.locale.error("error-refresh", error));
+                    }
+                    Err(_) => {}
                 }
             },
             cx,
