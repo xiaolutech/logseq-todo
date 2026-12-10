@@ -767,7 +767,7 @@ impl TodoApp {
         self.settings_section("settings-mcp", rows, p)
     }
 
-    fn mcp_advanced_rows(&self, p: Palette, cx: &mut Context<Self>) -> [Div; 4] {
+    fn mcp_advanced_rows(&self, p: Palette, cx: &mut Context<Self>) -> [Div; 5] {
         let lang = self.locale;
         let endpoint = mcp::endpoint_path()
             .and_then(|path| std::fs::read_to_string(path).ok())
@@ -844,7 +844,19 @@ impl TodoApp {
                         .child(lang.text("settings-mcp-command")),
                 )
                 .child(lang.text("settings-mcp-command-hint"))
-                .child(mcp_client_command(std::env::current_exe().ok().as_deref())),
+                .child(mcp_client_executable(
+                    std::env::current_exe().ok().as_deref(),
+                )),
+            self.settings_row(
+                lang.text("settings-mcp-arguments"),
+                None,
+                div()
+                    .debug_selector(|| "settings-mcp-arguments".into())
+                    .text_size(Tokens::TEXT_SMALL)
+                    .text_color(rgb(p.muted))
+                    .child("--mcp-stdio"),
+                p,
+            ),
         ]
     }
 
@@ -916,25 +928,11 @@ fn parenthetical(lang: Locale, key: &str) -> String {
     }
 }
 
-fn mcp_client_command(executable: Option<&Path>) -> String {
-    let executable = executable
-        .map(Path::to_string_lossy)
-        .unwrap_or_else(|| "logseq-todo".into());
-    let executable = if cfg!(windows) {
-        if executable.contains(char::is_whitespace) {
-            format!("\"{executable}\"")
-        } else {
-            executable.into_owned()
-        }
-    } else if executable
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || "/._-".contains(ch))
-    {
-        executable.into_owned()
-    } else {
-        format!("'{}'", executable.replace('\'', "'\\''"))
-    };
-    format!("{executable} --mcp-stdio")
+fn mcp_client_executable(executable: Option<&Path>) -> String {
+    executable.map_or_else(
+        || "logseq-todo".to_owned(),
+        |path| path.display().to_string(),
+    )
 }
 
 /// The port a keystroke means.
@@ -952,21 +950,20 @@ fn port_from(value: &str) -> Option<Option<u16>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, mcp_client_command, port_from};
+    use super::{Path, mcp_client_executable, port_from};
 
     #[test]
-    fn mcp_command_quotes_an_installed_path_and_falls_back_to_the_program_name() {
+    fn mcp_client_executable_keeps_spaces_without_quotes_and_falls_back_to_the_program_name() {
         let path = Path::new("/Applications/Logseq Todo/logseq-todo");
-        let quote = if cfg!(windows) { '"' } else { '\'' };
         assert_eq!(
-            mcp_client_command(Some(path)),
-            format!("{quote}{}{quote} --mcp-stdio", path.display())
+            mcp_client_executable(Some(path)),
+            "/Applications/Logseq Todo/logseq-todo"
         );
         assert_eq!(
-            mcp_client_command(Some(Path::new("/bin/logseq-todo"))),
-            "/bin/logseq-todo --mcp-stdio"
+            mcp_client_executable(Some(Path::new("/bin/logseq-todo"))),
+            "/bin/logseq-todo"
         );
-        assert_eq!(mcp_client_command(None), "logseq-todo --mcp-stdio");
+        assert_eq!(mcp_client_executable(None), "logseq-todo");
     }
 
     #[test]
