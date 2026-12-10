@@ -5,6 +5,8 @@
 //! owns a copy of the settings; it reads `Config` on every render and writes each change straight
 //! back through the app, so what the page shows cannot drift from what is saved.
 
+use std::path::Path;
+
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rgb,
 };
@@ -799,16 +801,23 @@ impl TodoApp {
                     .child(endpoint),
                 p,
             ),
-            self.settings_row(
-                lang.text("settings-mcp-command"),
-                Some(lang.text("settings-mcp-command-hint")),
-                div()
-                    .debug_selector(|| "settings-mcp-command".into())
-                    .text_size(Tokens::TEXT_SMALL)
-                    .text_color(rgb(p.muted))
-                    .child("logseq-todo --mcp-stdio"),
-                p,
-            ),
+            div()
+                .debug_selector(|| "settings-mcp-command".into())
+                .px(px(12.))
+                .py(px(5.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_size(Tokens::TEXT_SMALL)
+                .text_color(rgb(p.muted))
+                .child(
+                    div()
+                        .text_size(Tokens::TEXT_BODY_MEDIUM)
+                        .text_color(rgb(p.ink))
+                        .child(lang.text("settings-mcp-command")),
+                )
+                .child(lang.text("settings-mcp-command-hint"))
+                .child(mcp_client_command(std::env::current_exe().ok().as_deref())),
         ]
     }
 
@@ -880,6 +889,27 @@ fn parenthetical(lang: Locale, key: &str) -> String {
     }
 }
 
+fn mcp_client_command(executable: Option<&Path>) -> String {
+    let executable = executable
+        .map(Path::to_string_lossy)
+        .unwrap_or_else(|| "logseq-todo".into());
+    let executable = if cfg!(windows) {
+        if executable.contains(char::is_whitespace) {
+            format!("\"{executable}\"")
+        } else {
+            executable.into_owned()
+        }
+    } else if executable
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || "/._-".contains(ch))
+    {
+        executable.into_owned()
+    } else {
+        format!("'{}'", executable.replace('\'', "'\\''"))
+    };
+    format!("{executable} --mcp-stdio")
+}
+
 /// The port a keystroke means.
 ///
 /// `None` means "leave the saved port alone": dropping a working setting because the field is
@@ -895,7 +925,22 @@ fn port_from(value: &str) -> Option<Option<u16>> {
 
 #[cfg(test)]
 mod tests {
-    use super::port_from;
+    use super::{Path, mcp_client_command, port_from};
+
+    #[test]
+    fn mcp_command_quotes_an_installed_path_and_falls_back_to_the_program_name() {
+        let path = Path::new("/Applications/Logseq Todo/logseq-todo");
+        let quote = if cfg!(windows) { '"' } else { '\'' };
+        assert_eq!(
+            mcp_client_command(Some(path)),
+            format!("{quote}{}{quote} --mcp-stdio", path.display())
+        );
+        assert_eq!(
+            mcp_client_command(Some(Path::new("/bin/logseq-todo"))),
+            "/bin/logseq-todo --mcp-stdio"
+        );
+        assert_eq!(mcp_client_command(None), "logseq-todo --mcp-stdio");
+    }
 
     #[test]
     fn a_port_that_is_not_a_port_leaves_the_saved_one_alone() {
