@@ -2,6 +2,44 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.6] - 2026-12-11
+
+### Added
+
+- On macOS, the app menu opens About and Settings and lets you quit. Quitting saves drafts and waits for queued graph edits to finish.
+- Settings lets you choose how many days ahead Today and Upcoming look. They default to 2 and 14 days, respectively.
+
+### Changed
+
+- Today puts overdue tasks at the top and shows tasks due soon in their own group. Overdue tasks completed from Today stay in its completed section only on the day you finish them.
+- Search names the view it filters and matches Logseq task tags as well as text. The separate tag filter and theme toggle are gone from task views; theme is still in Settings.
+- MCP connection details are under Advanced. The client setup shows the installed executable and its arguments separately, and you can reveal the token with the keyboard.
+
+### Fixed
+
+- A failed edit now says whether nothing was saved and you can retry, or the edit is already on disk and you should refresh instead. Unsaved title drafts are kept.
+- If a concurrent change or an interrupted page replacement leaves a recovery copy, task edits and source-link actions tell you where to find it.
+- Unreadable pages are listed instead of silently disappearing, and subtasks and notes appear in their original order under the parent task.
+
+<!-- lang:zh -->
+
+### 新增
+
+- macOS 的应用菜单可打开「关于」和「设置」，也可退出应用。退出时会保存草稿，并等待排队中的图谱修改完成。
+- 设置中可以调整「今天」和「即将到期」分别往后看多少天，默认分别是 2 天和 14 天。
+
+### 变更
+
+- 「今天」把已逾期任务放在最上面，近期到期的任务单独分组。在「今天」完成的逾期任务，只在完成当天显示在已完成区。
+- 搜索框会标出正在筛选的视图，除了文字也能搜 Logseq 任务标签。任务视图不再单独提供标签筛选和主题切换，主题仍可在设置里调整。
+- MCP 的连接细节移到了「高级」。客户端配置分别显示已安装的可执行文件和参数，也可以用键盘显示令牌。
+
+### 修复
+
+- 修改失败时，现在会说明是尚未写入、可以重试，还是已经写入磁盘、只需刷新。未保存的标题草稿会保留。
+- 编辑任务或获取原文链接时，如果并发修改或页面替换中断留下了恢复副本，应用会提示副本的位置。
+- 无法读取的页面会列出来，不再悄悄跳过；子任务和笔记也会按原文顺序显示在父任务下面。
+
 ## [0.9.5] - 2026-12-10
 
 ### Changed
