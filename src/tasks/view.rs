@@ -117,8 +117,10 @@ impl View {
             && match self {
                 Self::Today if working(status) => true,
                 Self::Anytime => {
-                    matches!(status, TaskMarker::Todo | TaskMarker::Later)
-                        && effective_date.is_none()
+                    matches!(
+                        status_group(status),
+                        TaskMarker::Todo | TaskMarker::Later | TaskMarker::Waiting
+                    ) && effective_date.is_none()
                 }
                 _ => self.matches_dates(effective_date, deadline, today, horizon),
             }
@@ -285,6 +287,22 @@ mod tests {
             [View::Someday]
         );
         assert_eq!(views(narrow, Some(today), None), [View::Today]);
+    }
+
+    #[test]
+    fn undated_waiting_tasks_are_in_anytime_and_dated_ones_stay_in_date_views() {
+        let today = date(10);
+        let horizon = Horizon::default();
+        for marker in [TaskMarker::Waiting, TaskMarker::Wait] {
+            let planning_views = |day| {
+                View::PLANNING
+                    .into_iter()
+                    .filter(|view| view.includes_planning(marker, day, day, today, horizon))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(planning_views(None), [View::Anytime]);
+            assert_eq!(planning_views(Some(date(13))), [View::Upcoming]);
+        }
     }
 
     #[test]
