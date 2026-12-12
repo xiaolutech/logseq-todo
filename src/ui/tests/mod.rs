@@ -5,6 +5,7 @@ mod block_text;
 mod cards;
 mod chrome;
 mod completed;
+mod concurrent;
 mod editor;
 mod focus;
 mod notices;
