@@ -205,7 +205,8 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
             }
             writes_bg.fetch_add(1, Ordering::Relaxed);
             seq += 1;
-            thread::sleep(Duration::from_millis(5));
+            let pause = if seq.is_multiple_of(4) { 60 } else { 15 };
+            thread::sleep(Duration::from_millis(pause));
         }
     });
 
