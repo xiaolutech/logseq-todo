@@ -111,7 +111,7 @@ class ReleaseSecretsTest(unittest.TestCase):
             run,
         )
 
-    def test_ubuntu_is_unconditional_and_platform_checks_filter_branches_not_tags(self):
+    def test_platform_checks_run_on_every_main_push_and_keep_other_triggers(self):
         workflows = Path(__file__).resolve().parents[1] / "workflows"
         ci = yaml.safe_load((workflows / "ci.yml").read_text())
         self.assertEqual(ci[True]["push"], {"branches": ["main"], "tags": ["v*"]})
@@ -121,9 +121,9 @@ class ReleaseSecretsTest(unittest.TestCase):
         self.assertIn("just check", [step.get("run") for step in check["steps"]])
         self.assertNotIn("script/bundle-windows", [step.get("run") for step in check["steps"]])
         platform = yaml.safe_load((workflows / "platform-checks.yml").read_text())
-        self.assertEqual(platform[True]["push"]["tags"], ["v*"])
-        self.assertEqual(platform[True]["push"]["branches"], ["main"])
-        self.assertEqual(platform[True]["push"]["paths"], platform[True]["pull_request"]["paths"])
+        self.assertEqual(platform[True]["push"], {"branches": ["main"], "tags": ["v*"]})
+        self.assertTrue(platform[True]["pull_request"]["paths"])
+        self.assertIn("workflow_dispatch", platform[True])
         check = platform["jobs"]["check"]
         self.assertEqual(check["uses"], "./.github/workflows/ci.yml")
         self.assertEqual(check["strategy"]["matrix"]["os"], ["macos-latest", "windows-latest"])

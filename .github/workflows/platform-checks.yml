@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths: &platform_paths
+  pull_request:
+    paths:
       - '.github/workflows/**'
       - 'packaging/**'
       - 'script/**'
@@ -24,8 +25,6 @@ on:
       - 'src/update.rs'
       - 'tests/macos*'
       - 'tests/windows*'
-  pull_request:
-    paths: *platform_paths
   # A layout fix can sit in files the path list does not watch; run both platforms on demand.
   workflow_dispatch:
 
