@@ -141,3 +141,66 @@ fn large_graph_pipeline(cx: &mut gpui::TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+#[ignore = "requires LOGSEQ_PUBLIC_GRAPH pointing to a large public graph such as logseq/docs"]
+fn public_graph_ui_pipeline(cx: &mut gpui::TestAppContext) {
+    let graph_path = std::env::var("LOGSEQ_PUBLIC_GRAPH").expect(
+        "set LOGSEQ_PUBLIC_GRAPH to a local checkout of a public graph such as logseq/docs",
+    );
+    let root = PathBuf::from(graph_path);
+    let temp = tempfile::tempdir().unwrap();
+    let now = Local.with_ymd_and_hms(2026, 7, 14, 12, 0, 0).unwrap();
+
+    let open_start = Instant::now();
+    let mut store = TaskStore::open_at(&root, &temp.path().join("index.sqlite")).unwrap();
+    let tasks = store.list(now.date_naive(), false).unwrap();
+    let open_elapsed = open_start.elapsed();
+    assert!(
+        open_elapsed <= Duration::from_secs(30),
+        "public graph open+list took {open_elapsed:?}"
+    );
+
+    cx.update(gpui_component::init);
+    let mut window = empty_window(cx);
+    let view = window.update(|window, cx| {
+        cx.new(|cx| {
+            let mut app = TodoApp::with_clock(Locale::resolve(None), move || now, window, cx);
+            app.store = Some(store);
+            app.root = Some(root.clone());
+            app.tasks = tasks;
+            app
+        })
+    });
+    window.run_until_parked();
+
+    for kind in [
+        View::Today,
+        View::Overdue,
+        View::Upcoming,
+        View::Anytime,
+        View::Someday,
+        View::Calendar,
+        View::Status(TaskMarker::Done),
+    ] {
+        let samples: Vec<Duration> = window.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.switch_view(kind, window, cx);
+                black_box(app.render(window, cx));
+                (0..10)
+                    .map(|_| {
+                        let start = Instant::now();
+                        black_box(app.render(window, cx));
+                        start.elapsed()
+                    })
+                    .collect()
+            })
+        });
+        let worst = samples.iter().copied().max().unwrap_or_default();
+        assert!(
+            worst <= Duration::from_secs(2),
+            "rendering {kind:?} on public graph took {worst:?}"
+        );
+        report(&format!("public graph {kind:?} render"), samples);
+    }
+}

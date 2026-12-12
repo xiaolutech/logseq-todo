@@ -1,0 +1,44 @@
+name: Large graph regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-graph:
+    name: Public graph (logseq/docs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout logseq/docs public graph
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: logseq/docs
+          ref: 90ca0d224c44e57d75bba75d2cc83f4aef46dae5
+          path: .ci/logseq-docs
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Run store and presentation regression on logseq/docs
+        env:
+          LOGSEQ_PUBLIC_GRAPH: ${{ github.workspace }}/.ci/logseq-docs
+        run: cargo test --locked --release --test large_graph public_graph_regression -- --ignored --nocapture
+      - name: Run UI render regression on logseq/docs
+        env:
+          LOGSEQ_PUBLIC_GRAPH: ${{ github.workspace }}/.ci/logseq-docs
+        run: cargo test --locked --release --bin logseq-todo public_graph_ui_pipeline -- --ignored --nocapture
