@@ -1088,6 +1088,27 @@ fn rows_without_metadata_keep_a_single_line(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn a_row_marks_only_the_date_that_matches_the_view(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Submit report\n  SCHEDULED: <2026-12-05 Sat>\n  DEADLINE: <2026-12-03 Thu>\n",
+    );
+    assert!(window.debug_bounds("view-date-deadline").is_some());
+    assert!(window.debug_bounds("view-date-scheduled").is_none());
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Doing), window, cx)
+        });
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-metadata").is_some());
+    assert!(window.debug_bounds("view-date-deadline").is_none());
+}
+
 /// A written repeater is a row's own fact: it appears where the dates appear, and a task without
 /// one reads exactly as it did before there was a repeater to show.
 #[gpui::test]

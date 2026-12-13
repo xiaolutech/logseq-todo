@@ -2,7 +2,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb, rgba};
 use gpui_component::{progress::ProgressCircle, tooltip::Tooltip};
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::{Planned, Repeat};
+use logseq_todo::tasks::{DateKind, Planned, Repeat};
 
 use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens};
@@ -16,6 +16,7 @@ pub(super) struct TaskMeta {
     pub progress: Option<(usize, usize)>,
     pub scheduled: Option<Planned>,
     pub deadline: Option<Planned>,
+    pub view_date: Option<(NaiveDate, DateKind)>,
     /// The written repetition, whichever planning field carries it.
     ///
     /// Logseq allows one on each field; the row shows the one that decides when the task comes
@@ -58,17 +59,30 @@ impl RenderOnce for TaskMeta {
             .text_color(rgb(p.muted))
             .children(
                 [
-                    (PlanningKind::Scheduled, self.scheduled),
-                    (PlanningKind::Deadline, self.deadline),
+                    (
+                        DateKind::Scheduled,
+                        self.scheduled.map(|planned| (planned.day, planned.time)),
+                    ),
+                    (
+                        DateKind::Deadline,
+                        self.deadline.map(|planned| (planned.day, planned.time)),
+                    ),
+                    (
+                        DateKind::Written,
+                        self.view_date
+                            .filter(|(_, kind)| *kind == DateKind::Written)
+                            .map(|(date, _)| (date, None)),
+                    ),
                 ]
                 .into_iter()
-                .filter_map(|(kind, planned)| {
-                    let planned = planned?;
+                .filter_map(|(kind, stamp)| {
+                    let (date, time) = stamp?;
                     Some(TaskDate {
                         kind,
                         row: self.row,
-                        date: planned.day,
-                        time: planned.time,
+                        date,
+                        time,
+                        view_date: self.view_date == Some((date, kind)),
                         active: self.active,
                         today: self.today,
                         locale: self.locale,
@@ -145,12 +159,13 @@ impl RenderOnce for TaskRepeat {
 /// A localized planning chip. Urgency is shared by task rows and task details.
 #[derive(IntoElement)]
 pub(super) struct TaskDate {
-    pub kind: PlanningKind,
+    pub kind: DateKind,
     /// The row this chip sits in, so its hover id is unique.
     pub row: usize,
     pub date: NaiveDate,
     /// The start time the planning stamp wrote, if any.
     pub time: Option<(u8, u8)>,
+    pub view_date: bool,
     pub active: bool,
     pub today: NaiveDate,
     pub locale: Locale,
@@ -170,7 +185,7 @@ impl RenderOnce for TaskDate {
                 Some(rgba(p.red << 8 | 20)),
                 Some(self.locale.count("overdue-days", (-days) as usize)),
             )
-        } else if self.active && self.kind == PlanningKind::Deadline && days <= 3 {
+        } else if self.active && self.kind == DateKind::Deadline && days <= 3 {
             (
                 p.amber,
                 Some(rgba(p.amber << 8 | 20)),
@@ -189,18 +204,30 @@ impl RenderOnce for TaskDate {
         } else {
             (p.muted, None, None)
         };
-        let prefix = self.locale.text(match self.kind {
-            PlanningKind::Scheduled => "scheduled-short",
-            PlanningKind::Deadline => "deadline-short",
-        });
-        let label = relative.unwrap_or_else(|| self.locale.task_date(self.date, self.today));
-        // The chip shows the closest label; hovering names the exact day and the clock time the
-        // planning stamp carried, which the label has no room for.
-        let tooltip = self.locale.planned_date(self.kind, self.date, self.time);
-        let kind = match self.kind {
-            PlanningKind::Scheduled => "scheduled",
-            PlanningKind::Deadline => "deadline",
+        let (kind, prefix, icon, tooltip) = match self.kind {
+            DateKind::Scheduled => (
+                "scheduled",
+                "scheduled-short",
+                "icons/calendar.svg",
+                self.locale
+                    .planned_date(PlanningKind::Scheduled, self.date, self.time),
+            ),
+            DateKind::Deadline => (
+                "deadline",
+                "deadline-short",
+                "icons/flag.svg",
+                self.locale
+                    .planned_date(PlanningKind::Deadline, self.date, self.time),
+            ),
+            DateKind::Written => (
+                "journal",
+                "journal-short",
+                "icons/pencil.svg",
+                self.locale.journal(self.date),
+            ),
         };
+        let prefix = self.locale.text(prefix);
+        let label = relative.unwrap_or_else(|| self.locale.task_date(self.date, self.today));
         let mut chip = div()
             .id(ElementId::Name(
                 format!("task-date-{}-{kind}", self.row).into(),
@@ -220,10 +247,18 @@ impl RenderOnce for TaskDate {
                 .py(px(1.))
                 .rounded(Tokens::RADIUS_MD);
         }
-        chip.child(match self.kind {
-            PlanningKind::Scheduled => glyph("icons/calendar.svg", 10., tone),
-            PlanningKind::Deadline => glyph("icons/flag.svg", 10., tone),
-        })
-        .child(format!("{prefix} {label}"))
+        chip.child(glyph(icon, 10., tone))
+            .child(format!("{prefix} {label}"))
+            .when(self.view_date, |chip| {
+                chip.child(
+                    div()
+                        .debug_selector(move || format!("view-date-{kind}"))
+                        .px(px(4.))
+                        .rounded(Tokens::RADIUS_MD)
+                        .bg(rgb(p.blue_tint))
+                        .text_color(rgb(p.blue))
+                        .child(self.locale.text("view-date")),
+                )
+            })
     }
 }

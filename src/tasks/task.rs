@@ -179,7 +179,7 @@ impl TaskSearch {
     }
 }
 
-/// Which of a task's days a calendar entry stands for.
+/// Which of a task's days a date entry stands for.
 ///
 /// The variants are in the order the calendar stacks them inside one day: the deadline it is due
 /// by, the day it is planned for, then the journal day it was written on.
@@ -367,10 +367,18 @@ impl Task {
     /// The earliest day the task asks for attention: the day it is planned for — an explicit
     /// SCHEDULED date, or the journal day it was written on — pulled forward by an earlier deadline.
     pub fn effective_date(&self) -> Option<NaiveDate> {
+        self.effective_date_with_kind().map(|(date, _)| date)
+    }
+
+    pub(super) fn effective_date_with_kind(&self) -> Option<(NaiveDate, DateKind)> {
         self.date(PlanningKind::Scheduled)
-            .or(self.journal_date())
+            .map(|date| (date, DateKind::Scheduled))
+            .or_else(|| self.journal_date().map(|date| (date, DateKind::Written)))
             .into_iter()
-            .chain(self.date(PlanningKind::Deadline))
+            .chain(
+                self.date(PlanningKind::Deadline)
+                    .map(|date| (date, DateKind::Deadline)),
+            )
             .min()
     }
 

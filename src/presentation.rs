@@ -808,6 +808,10 @@ mod tests {
             task(&tasks, "deadline only").effective_date(),
             Some(day(2026, 11, 30))
         );
+        assert_eq!(
+            View::Overdue.matching_date(task(&tasks, "deadline only"), today(), horizon()),
+            Some((day(2026, 11, 30), DateKind::Written))
+        );
         for (view, title, group) in [
             (View::Today, "yesterday", Group::Overdue),
             (View::Today, "today", Group::Today),
@@ -818,6 +822,39 @@ mod tests {
         ] {
             assert_eq!(task_group(view, task(&tasks, title), today()), group);
         }
+    }
+
+    #[test]
+    fn planning_views_identify_the_matching_date() {
+        let (_graph, tasks) = load_pages(&[(
+            "journals/2026_11_30.md",
+            concat!(
+                "- TODO planned first\n  SCHEDULED: <2026-12-01 Tue> DEADLINE: <2026-12-05 Sat>\n",
+                "- TODO due first\n  SCHEDULED: <2026-12-05 Sat> DEADLINE: <2026-12-03 Thu>\n",
+                "- TODO same day\n  SCHEDULED: <2026-12-03 Thu> DEADLINE: <2026-12-03 Thu>\n",
+                "- DOING working later\n  SCHEDULED: <2026-12-05 Sat>\n",
+            ),
+        )]);
+        let matching =
+            |view: View, title| view.matching_date(task(&tasks, title), today(), horizon());
+        assert_eq!(
+            matching(View::Today, "planned first"),
+            Some((today(), DateKind::Scheduled))
+        );
+        for title in ["due first", "same day"] {
+            for view in [View::Today, View::Upcoming] {
+                assert_eq!(
+                    matching(view, title),
+                    Some((day(2026, 12, 3), DateKind::Deadline))
+                );
+            }
+        }
+        assert!(View::Today.includes(task(&tasks, "working later"), today(), horizon()));
+        assert_eq!(matching(View::Today, "working later"), None);
+        assert_eq!(
+            matching(View::Upcoming, "working later"),
+            Some((day(2026, 12, 5), DateKind::Scheduled))
+        );
     }
 
     #[test]

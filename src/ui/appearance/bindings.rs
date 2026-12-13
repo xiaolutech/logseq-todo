@@ -32,18 +32,19 @@ impl TodoApp {
     ) -> AnyElement {
         let task = &self.tasks[index];
         let preview = preview.map(|group| self.child_preview(group, 0, p, cx));
+        let motion = self
+            .motion
+            .as_ref()
+            .filter(|motion| motion.before.same_position(task));
+        let view_task = motion.map_or(task, |motion| &motion.before);
         TaskRow {
             index,
             task: task.clone(),
-            motion: self
-                .motion
-                .as_ref()
-                .filter(|motion| motion.before.same_position(task))
-                .map(|motion| RowMotion {
-                    before: motion.before.status,
-                    collapsing: motion.collapsing,
-                    height: motion.height,
-                }),
+            motion: motion.map(|motion| RowMotion {
+                before: motion.before.status,
+                collapsing: motion.collapsing,
+                height: motion.height,
+            }),
             editable: self.rows_editable(),
             selected: self.selected.as_ref() == Some(task.id()),
             compact: self.compact,
@@ -54,6 +55,12 @@ impl TodoApp {
             preview,
             locale: self.locale,
             today: self.today,
+            view_date: (self.view != View::Today || view_task.is_active())
+                .then(|| {
+                    self.view
+                        .matching_date(view_task, self.today, self.horizon())
+                })
+                .flatten(),
             activity_time: self
                 .terminal_view()
                 .then(|| self.activity.time(task))

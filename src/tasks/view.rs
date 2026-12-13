@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 
-use super::task::Task;
+use super::task::{DateKind, Task};
 
 /// How far the planning views look ahead, in days after today.
 ///
@@ -127,12 +127,22 @@ impl View {
     }
 
     pub fn matches_date(self, task: &Task, today: NaiveDate, horizon: Horizon) -> bool {
-        self.matches_dates(
-            task.effective_date(),
-            task.date(PlanningKind::Deadline),
-            today,
-            horizon,
-        )
+        self.matching_date(task, today, horizon).is_some()
+    }
+
+    /// The day that matches this view's date filter, independently of task status.
+    pub fn matching_date(
+        self,
+        task: &Task,
+        today: NaiveDate,
+        horizon: Horizon,
+    ) -> Option<(NaiveDate, DateKind)> {
+        task.effective_date_with_kind()
+            .filter(|(date, _)| self.matches_day(*date, today, horizon))
+            .or_else(|| {
+                self.matches_todays_deadline(task.date(PlanningKind::Deadline), today)
+                    .then_some((today, DateKind::Deadline))
+            })
     }
 
     fn matches_dates(
@@ -142,16 +152,21 @@ impl View {
         today: NaiveDate,
         horizon: Horizon,
     ) -> bool {
-        let days = effective_date.map(|date| (date - today).num_days());
+        effective_date.is_some_and(|date| self.matches_day(date, today, horizon))
+            || self.matches_todays_deadline(deadline, today)
+    }
+
+    fn matches_todays_deadline(self, deadline: Option<NaiveDate>, today: NaiveDate) -> bool {
+        self == Self::Today && deadline == Some(today)
+    }
+
+    fn matches_day(self, date: NaiveDate, today: NaiveDate, horizon: Horizon) -> bool {
+        let days = (date - today).num_days();
         match self {
-            // Today holds the day's own work and whatever is just ahead, while anything older is
-            // overdue and belongs to that view instead.
-            Self::Today => {
-                days.is_some_and(|days| days <= horizon.due_soon()) || deadline == Some(today)
-            }
-            Self::Overdue => days.is_some_and(|days| days < 0),
-            Self::Upcoming => days.is_some_and(|days| (1..=horizon.upcoming()).contains(&days)),
-            Self::Someday => days.is_some_and(|days| days > horizon.upcoming()),
+            Self::Today => days <= horizon.due_soon(),
+            Self::Overdue => days < 0,
+            Self::Upcoming => (1..=horizon.upcoming()).contains(&days),
+            Self::Someday => days > horizon.upcoming(),
             Self::Anytime | Self::Calendar | Self::Status(_) => false,
         }
     }
