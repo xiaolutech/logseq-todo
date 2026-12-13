@@ -215,6 +215,7 @@ error-save-density = 无法保存密度设置：{ $detail }
 error-save-last-graph = 无法记住此 graph，下次启动不会自动打开：{ $detail }
 error-startup = 无法打开 Logseq Todo：{ $detail }
 error-edit-task = 无法修改任务；任务没有改动，可以重试：{ $detail }
+error-edit-permission-denied = 修改未保存。请检查页面的权限和加密设置后再试：{ $detail }
 error-edit-written = 修改已写入磁盘，但无法重新加载任务列表：{ $detail }。请不要重新输入，使用「刷新」重新读取。
 error-write-recovery = 任务修改已写入，但页面可能同时被更改。被替换的版本保存在 { $path }。
 error-write-recovery-sync = 任务修改已写入，但页面可能同时被更改，且无法确认恢复文件已持久保存。请先检查恢复文件 { $path }。

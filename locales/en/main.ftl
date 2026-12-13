@@ -224,6 +224,7 @@ error-save-density = Could not save density preference: { $detail }
 error-save-last-graph = Could not remember this graph for next time: { $detail }
 error-startup = Cannot open Logseq Todo: { $detail }
 error-edit-task = Could not edit task; nothing was changed, so you can retry: { $detail }
+error-edit-permission-denied = The edit was not saved. Check the page’s permissions and encryption settings before trying again: { $detail }
 error-edit-written = The edit is already on disk, but the task list could not be reloaded: { $detail }. Do not retype it; use Refresh to re-read it.
 error-write-recovery = The task edit reached disk, but the page may have changed at the same time. The previous version is available at { $path }.
 error-write-recovery-sync = The task edit reached disk, but the page may have changed at the same time and the recovery file could not be confirmed durable. Check the recovery file at { $path }.

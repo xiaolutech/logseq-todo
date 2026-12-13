@@ -329,6 +329,11 @@ impl Locale {
             Some(graph) if write_state(error) == WriteState::FileChanged => {
                 self.error("error-edit-written", graph)
             }
+            Some(graph @ WriteError::Source(SourceError::Io { source, .. }))
+                if source.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                self.error("error-edit-permission-denied", graph)
+            }
             _ => self.error("error-edit-task", error),
         }
     }
@@ -545,6 +550,24 @@ mod tests {
         assert!(english.contains("retry"), "{english}");
         assert!(chinese.contains("没有改动"), "{chinese}");
         assert!(chinese.contains("重试"), "{chinese}");
+    }
+
+    #[test]
+    fn refused_encrypted_page_edit_explains_how_to_retry() {
+        let error = anyhow::Error::new(WriteError::Source(SourceError::Io {
+            path: "pages/Tasks.md".into(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the page is encrypted but its replacement was written in plaintext",
+            ),
+        }))
+        .context("while editing the task");
+        let english = ENGLISH.edit_error(&error);
+        let chinese = CHINESE.edit_error(&error);
+        assert!(english.contains("Check the page’s permissions and encryption settings"));
+        assert!(chinese.contains("检查页面的权限和加密设置"));
+        assert!(english.contains("Tasks.md"));
+        assert!(chinese.contains("Tasks.md"));
     }
 
     #[test]
