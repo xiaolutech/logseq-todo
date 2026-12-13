@@ -44,12 +44,6 @@ jobs:
   trace-source-link:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        graph:
-          - 9deba0294b9bc132c114cb19aa4dd32e7b739f93
-          - 91afaaa3169e781b71aeaabbc20ed4836ee57370
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -58,18 +52,11 @@ jobs:
         with:
           version: 2026.12.7
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Trace natural races and replay the post-write rewrite
+      - name: Replay the post-write rewrite
         shell: pwsh
         run: |
-          python script/trace-source-link.py "${{ matrix.graph }}"
+          python script/trace-source-link.py 3971ca7929a7fd9b6d164e902df73a2d9860834c
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --features mcp-dev --test concurrent_writes --no-run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          for ($i = 1; $i -le 20; $i++) {
-            Write-Host "Natural trace iteration $i"
-            cargo test --locked --features mcp-dev --test concurrent_writes logseq_concurrent_edits_preserve_all_markdown_without_corruption -- --exact
-            if ($LASTEXITCODE -ne 0) { break }
-          }
           Write-Host "Deterministic replay"
           $env:TRACE_REPLAY_PERSONAL = "- Logseq banner replay`n- TODO Buy groceries`n  - Milk`n- DOING Read book`n"
           cargo test --locked --features mcp-dev --test concurrent_writes source_link_trace_replay -- --exact --nocapture

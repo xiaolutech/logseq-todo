@@ -495,10 +495,13 @@ fn source_link_trace_replay() {
     let final_text = fs::read_to_string(personal).unwrap();
     eprintln!("TRACE replay source_link={result:?} final={final_text:?}");
     assert_eq!(final_text, std::env::var("TRACE_REPLAY_PERSONAL").unwrap());
-    assert_eq!(
-        result.unwrap_err().to_string(),
-        "The saved block does not have a UUID"
+    let error = result.expect_err("do not return a source link after an external overwrite");
+    assert!(
+        matches!(write_error(&error), Some(WriteError::OverwrittenAfterWrite { page, .. }) if page == "Personal"),
+        "{error:?}"
     );
+    assert_eq!(write_state(&error), WriteState::FileChanged);
+    eprintln!("TRACE replay confirmed OverwrittenAfterWrite (file_changed)");
 }
 
 #[test]
