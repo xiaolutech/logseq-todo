@@ -32,13 +32,13 @@ fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
 }
 
-/// Write `content` to `path` via a sibling temp file + rename, mimicking Electron/Logseq saves.
 fn atomic_write(path: &Path, content: &str, seq: usize) {
     if !try_atomic_write(path, content, seq) {
         let _ = fs::write(path, content);
     }
 }
 
+/// Write `content` to `path` via a sibling temp file + rename, mimicking Electron/Logseq saves.
 fn try_atomic_write(path: &Path, content: &str, seq: usize) -> bool {
     let tmp = path.with_file_name(format!(".logseq-external-{seq}.tmp"));
     if fs::write(&tmp, content).is_ok() && fs::rename(&tmp, path).is_ok() {
@@ -270,27 +270,27 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
         let mut seq = 0usize;
         let mut saves = HashMap::<PathBuf, Vec<String>>::new();
         while !stop_bg.load(Ordering::Relaxed) {
-            let (path, next) = match seq % 4 {
+            let save = match seq % 4 {
                 0 => {
                     // Simulate Logseq appending a note to Work.md via atomic save.
-                    let current =
-                        fs::read_to_string(&bg_work).unwrap_or_else(|_| work_base.to_owned());
-                    let next = if current.lines().count() > 40 {
-                        format!("{work_base}- Logseq note {seq}\n")
-                    } else {
-                        format!("{current}- Logseq note {seq}\n")
-                    };
-                    (&bg_work, next)
+                    fs::read_to_string(&bg_work).ok().map(|current| {
+                        let base = if current.lines().count() > 40 {
+                            work_base
+                        } else {
+                            &current
+                        };
+                        (&bg_work, format!("{base}- Logseq note {seq}\n"))
+                    })
                 }
                 1 => {
                     // Simulate Logseq prepending a block above idless tasks, shifting preorders.
                     let next = format!("- Logseq banner {seq}\n{personal_base}");
-                    (&bg_personal, next)
+                    Some((&bg_personal, next))
                 }
                 2 => {
                     // Direct in-place write to journal page.
                     let next = format!("{journal_base}- Journal entry {seq}\n");
-                    (&bg_journal, next)
+                    Some((&bg_journal, next))
                 }
                 _ => {
                     // Toggle an external marker in Work.md while keeping durable IDs intact.
@@ -298,18 +298,20 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                     let next = format!(
                         "- {marker} Ship release\n  id:: 61111111-1111-4111-8111-111111111111\n  - Checklist\n    - Verify macOS zip\n- TODO Review PR\n  id:: 62222222-2222-4222-8222-222222222222\n- Logseq edit {seq}\n"
                     );
-                    (&bg_work, next)
+                    Some((&bg_work, next))
                 }
             };
-            let saved = if path == &bg_journal {
-                fs::write(path, &next).is_ok()
-            } else {
-                try_atomic_write(path, &next, seq)
-            };
-            if saved {
-                saves.entry(path.clone()).or_default().push(next);
+            if let Some((path, next)) = save {
+                let saved = if path == &bg_journal {
+                    fs::write(path, &next).is_ok()
+                } else {
+                    try_atomic_write(path, &next, seq)
+                };
+                if saved {
+                    saves.entry(path.clone()).or_default().push(next);
+                    writes_bg.fetch_add(1, Ordering::Relaxed);
+                }
             }
-            writes_bg.fetch_add(1, Ordering::Relaxed);
             seq += 1;
             let pause = if seq.is_multiple_of(4) { 60 } else { 15 };
             thread::sleep(Duration::from_millis(pause));
@@ -919,7 +921,8 @@ fn external_delete_rename_and_unreadable_bytes_during_writes() {
                 is_expected_concurrency_error(&err)
                     || matches!(
                         write_error(&err),
-                        Some(WriteError::ReReadAfterWrite { page, .. }) if page == "Volatile"
+                        Some(WriteError::ReReadAfterWrite { page, path })
+                            if page == "Volatile" && path.ends_with("pages/Volatile.md")
                     ),
                 "unexpected volatile write error at step {step}: {err:#}"
             );
