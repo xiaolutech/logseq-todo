@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use chrono::NaiveDate;
@@ -41,8 +41,9 @@ fn atomic_write(path: &Path, content: &str, seq: usize) {
 
 fn try_atomic_write(path: &Path, content: &str, seq: usize) -> bool {
     let tmp = path.with_file_name(format!(".logseq-external-{seq}.tmp"));
-    if fs::write(&tmp, content).is_ok() && fs::rename(&tmp, path).is_ok() {
-        return true;
+    match fs::write(&tmp, content).and_then(|()| fs::rename(&tmp, path)) {
+        Ok(()) => return true,
+        Err(err) => eprintln!("TRACE external seq={seq} atomic save error: {err:?}"),
     }
     let _ = fs::remove_file(&tmp);
     false
@@ -265,6 +266,7 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
     let bg_work = work_file.clone();
     let bg_personal = personal_file.clone();
     let bg_journal = journal_file.clone();
+    let start = Instant::now();
 
     let logseq_thread = thread::spawn(move || {
         let mut seq = 0usize;
@@ -301,11 +303,18 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                     (&bg_work, next)
                 }
             };
+            let began = start.elapsed();
             let saved = if path == &bg_journal {
                 fs::write(path, &next).is_ok()
             } else {
                 try_atomic_write(path, &next, seq)
             };
+            let ended = start.elapsed();
+            eprintln!(
+                "TRACE external seq={seq} path={} begin={began:?} end={ended:?} success={saved} attempted={next:?} observed={:?}",
+                path.display(),
+                fs::read_to_string(path),
+            );
             if saved {
                 saves.entry(path.clone()).or_default().push(next);
             }
@@ -348,6 +357,7 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
             &work_file
         };
         let before = fs::read_to_string(target).ok();
+        let began = start.elapsed();
         let result: anyhow::Result<()> = match step % 8 {
             0 => store.edit(work_task, Change::Complete).map(|_| ()),
             1 => store
@@ -391,6 +401,21 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                 )
                 .map(|_| ()),
         };
+        let ended = start.elapsed();
+        eprintln!(
+            "TRACE todo step={step} path={} begin={began:?} end={ended:?} before={before:?} result={result:?} after={:?}",
+            target.display(),
+            fs::read_to_string(target),
+        );
+        if let Err(error) = &result
+            && let Some(report) = ReportedRecovery::from_error(error, target, None)
+        {
+            eprintln!(
+                "TRACE todo step={step} recovery={} contents={:?}",
+                report.recovery.display(),
+                fs::read_to_string(&report.recovery),
+            );
+        }
 
         match result {
             Ok(()) => store_ok += 1,
@@ -441,6 +466,16 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
         "at least some TaskStore writes should succeed (ok={store_ok}, err={store_err})"
     );
 
+    for dir in [&pages, &journals] {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            eprintln!(
+                "TRACE verify path={} contents={:?}",
+                path.display(),
+                fs::read_to_string(&path)
+            );
+        }
+    }
     check_preserved_markdown(&reported, &saves).unwrap();
     let fresh_tasks = assert_graph_healthy_after_recovery(&root, today, &reported);
     let store_tasks = store.list(today, true).unwrap();
