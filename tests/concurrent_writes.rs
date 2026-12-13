@@ -302,11 +302,18 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                 }
             };
             if let Some((path, next)) = save {
+                let start = std::time::SystemTime::now();
                 let saved = if path == &bg_journal {
                     fs::write(path, &next).is_ok()
                 } else {
                     try_atomic_write(path, &next, seq)
                 };
+                if path == &bg_personal {
+                    eprintln!(
+                        "TRACE external seq={seq} start={start:?} end={:?} saved={saved} bytes={next:?}",
+                        std::time::SystemTime::now()
+                    );
+                }
                 if saved {
                     saves.entry(path.clone()).or_default().push(next);
                     writes_bg.fetch_add(1, Ordering::Relaxed);
@@ -372,7 +379,16 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                 .map(|_| ()),
             5 => {
                 if let Some(personal_task) = tasks.iter().find(|t| t.page() == "Personal") {
-                    store.source_link(personal_task).map(|_| ())
+                    eprintln!(
+                        "TRACE source link step={step} title={:?} before={before:?}",
+                        personal_task.title
+                    );
+                    let result = store.source_link(personal_task).map(|_| ());
+                    eprintln!(
+                        "TRACE source link step={step} result={result:?} live={:?}",
+                        fs::read_to_string(&personal_file)
+                    );
+                    result
                 } else {
                     Ok(())
                 }
@@ -410,10 +426,15 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                             ..
                         }) if page == "Work"
                     );
-                assert!(
-                    is_expected_concurrency_error(&err) || lost_insert_answer,
-                    "unexpected write error at step {step}: {err:#}"
-                );
+                if !is_expected_concurrency_error(&err) && !lost_insert_answer {
+                    stop.store(true, Ordering::Relaxed);
+                    logseq_thread.join().unwrap();
+                    eprintln!(
+                        "TRACE final Personal.md={:?}",
+                        fs::read_to_string(&personal_file)
+                    );
+                    panic!("unexpected write error at step {step}: {err:#}");
+                }
                 reported.extend(ReportedRecovery::from_error(&err, target, before));
                 store_err += 1;
             }
@@ -447,6 +468,37 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
     let fresh_tasks = assert_graph_healthy_after_recovery(&root, today, &reported);
     let store_tasks = store.list(today, true).unwrap();
     assert_eq!(store_tasks.len(), fresh_tasks.len());
+}
+
+#[test]
+fn source_link_trace_replay() {
+    if std::env::var_os("TRACE_REPLAY_PERSONAL").is_none() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("graph");
+    let pages = root.join("pages");
+    fs::create_dir_all(&pages).unwrap();
+    let personal = pages.join("Personal.md");
+    fs::write(
+        &personal,
+        "- TODO Buy groceries\n  - Milk\n- DOING Read book\n",
+    )
+    .unwrap();
+    let mut store = TaskStore::open_at(&root, &temp.path().join("index.sqlite")).unwrap();
+    let tasks = store.list(date(12), true).unwrap();
+    let groceries = tasks
+        .iter()
+        .find(|task| task.title == "Buy groceries")
+        .unwrap();
+    let result = store.source_link(groceries).map(|(link, _)| link);
+    let final_text = fs::read_to_string(personal).unwrap();
+    eprintln!("TRACE replay source_link={result:?} final={final_text:?}");
+    assert_eq!(final_text, std::env::var("TRACE_REPLAY_PERSONAL").unwrap());
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "The saved block does not have a UUID"
+    );
 }
 
 #[test]
