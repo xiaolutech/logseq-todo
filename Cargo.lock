@@ -3870,7 +3870,7 @@ dependencies = [
 [[package]]
 name = "logseq-graph"
 version = "0.0.1"
-source = "git+https://github.com/xiaolutech/logseq-graph?rev=9deba0294b9bc132c114cb19aa4dd32e7b739f93#9deba0294b9bc132c114cb19aa4dd32e7b739f93"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=3971ca7929a7fd9b6d164e902df73a2d9860834c#3971ca7929a7fd9b6d164e902df73a2d9860834c"
 dependencies = [
  "getrandom 0.4.3",
  "interim",
@@ -3885,7 +3885,7 @@ dependencies = [
 [[package]]
 name = "logseq-graph-windows-replace"
 version = "0.0.1"
-source = "git+https://github.com/xiaolutech/logseq-graph?rev=9deba0294b9bc132c114cb19aa4dd32e7b739f93#9deba0294b9bc132c114cb19aa4dd32e7b739f93"
+source = "git+https://github.com/xiaolutech/logseq-graph?rev=3971ca7929a7fd9b6d164e902df73a2d9860834c#3971ca7929a7fd9b6d164e902df73a2d9860834c"
 dependencies = [
  "windows-sys 0.101.0",
 ]

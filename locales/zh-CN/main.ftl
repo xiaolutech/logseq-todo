@@ -217,6 +217,7 @@ error-startup = 无法打开 Logseq Todo：{ $detail }
 error-edit-task = 无法修改任务；任务没有改动，可以重试：{ $detail }
 error-edit-permission-denied = 修改未保存。请检查页面的权限和加密设置后再试：{ $detail }
 error-edit-written = 修改已写入磁盘，但无法重新加载任务列表：{ $detail }。请不要重新输入，使用「刷新」重新读取。
+error-write-overwritten = 无法确认此次修改，因为页面已被其他程序改写。请先刷新并查看当前页面，再重试：{ $detail }
 error-write-recovery = 任务修改已写入，但页面可能同时被更改。被替换的版本保存在 { $path }。
 error-write-recovery-sync = 任务修改已写入，但页面可能同时被更改，且无法确认恢复文件已持久保存。请先检查恢复文件 { $path }。
 error-write-recovery-interrupted = 未能完成替换页面。之前的版本保存在 { $path }。

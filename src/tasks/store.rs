@@ -17,7 +17,9 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::change::{Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError};
+use super::change::{
+    Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError, write_error,
+};
 use super::task::{
     BlockFold, ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts,
     parent_title, preview_text,
@@ -167,11 +169,14 @@ impl TaskStore {
             Ok(edited) => edited,
             Err(error)
                 if matches!(
-                    error.downcast_ref::<WriteError>(),
-                    Some(WriteError::Source(
-                        SourceError::ReplacementConflict { .. }
-                            | SourceError::ReplacementInterrupted { .. }
-                    ))
+                    write_error(&error),
+                    Some(
+                        WriteError::OverwrittenAfterWrite { .. }
+                            | WriteError::Source(
+                                SourceError::ReplacementConflict { .. }
+                                    | SourceError::ReplacementInterrupted { .. }
+                            )
+                    )
                 ) =>
             {
                 return Err(error);

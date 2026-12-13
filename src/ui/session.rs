@@ -383,12 +383,20 @@ impl TodoApp {
                     .map(|assignment| store.list(today, false).map(|tasks| (assignment, tasks)));
                 (url, tasks)
             });
-            (store, (target, result))
+            let refreshed = if matches!(
+                result.as_ref().err().and_then(write_error),
+                Some(WriteError::OverwrittenAfterWrite { .. })
+            ) {
+                store.list(today, true).ok()
+            } else {
+                None
+            };
+            (store, (target, result, refreshed))
         });
         Self::finish_worker(
             operation,
             true,
-            move |app, (target, result), cx| {
+            move |app, (target, result, refreshed), cx| {
                 match result {
                     Ok((url, tasks)) => {
                         let assigned_id = tasks.is_some();
@@ -421,7 +429,12 @@ impl TodoApp {
                             }
                         }
                     }
-                    Err(error) => app.error = Some(app.locale.jump_error(&error)),
+                    Err(error) => {
+                        if let Some(tasks) = refreshed {
+                            app.apply_external(tasks, cx);
+                        }
+                        app.error = Some(app.locale.jump_error(&error));
+                    }
                 }
             },
             cx,
@@ -608,9 +621,7 @@ impl TodoApp {
                 }
                 match tasks {
                     Ok(tasks) => {
-                        // A file-changed failure re-read the tasks the file now holds; applying
-                        // them like a completed edit is what keeps the row, the editor binding and
-                        // the draft in step with the text that is already on disk.
+                        // Only a write that stayed on disk can be reconciled as a completed edit.
                         app.apply_edit(
                             tasks,
                             &before,

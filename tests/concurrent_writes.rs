@@ -81,6 +81,7 @@ fn is_expected_concurrency_error(error: &anyhow::Error) -> bool {
         write_error(error),
         Some(
             WriteError::StaleVersion { .. }
+                | WriteError::OverwrittenAfterWrite { .. }
                 | WriteError::PageNotFound { .. }
                 | WriteError::PageExists { .. }
                 | WriteError::BlockNotFound { .. }
@@ -397,21 +398,8 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
         match result {
             Ok(()) => store_ok += 1,
             Err(err) => {
-                // An external save can replace the inserted child before Graph reads its answer.
-                let lost_insert_answer = step % 8 == 7
-                    && matches!(
-                        write_error(&err),
-                        Some(WriteError::IndexAfterWrite {
-                            page,
-                            cause: logseq_graph::index::IndexError::CorruptRow {
-                                column: "blocks.preorder",
-                                ..
-                            },
-                            ..
-                        }) if page == "Work"
-                    );
                 assert!(
-                    is_expected_concurrency_error(&err) || lost_insert_answer,
+                    is_expected_concurrency_error(&err),
                     "unexpected write error at step {step}: {err:#}"
                 );
                 reported.extend(ReportedRecovery::from_error(&err, target, before));

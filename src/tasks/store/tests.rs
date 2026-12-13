@@ -324,6 +324,26 @@ fn source_link_surfaces_a_replacement_conflict_instead_of_opening_the_page() {
 }
 
 #[test]
+fn source_link_surfaces_an_overwritten_id_assignment() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(&file, "- TODO Original\n").unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let error = store
+        .source_link_with_id_write(&tasks[0], |_, _, _| {
+            Err(anyhow::Error::new(WriteError::OverwrittenAfterWrite {
+                page: "Studio".into(),
+                path: file.clone(),
+            })
+            .context("while assigning a source ID"))
+        })
+        .expect_err("do not open a fallback link after another writer changes the page");
+    assert!(matches!(
+        write_error(&error),
+        Some(WriteError::OverwrittenAfterWrite { path, .. }) if path == &file
+    ));
+}
+
+#[test]
 fn source_link_leaves_a_malformed_existing_property_untouched() {
     let (_tmp, mut store, file) = fixture();
     let source = "- TODO Original\n  ID:: not-a-uuid\n";

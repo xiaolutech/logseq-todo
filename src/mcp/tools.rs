@@ -87,6 +87,7 @@ fn failure_code(error: &anyhow::Error) -> &'static str {
     };
     match error {
         WriteError::StaleVersion { .. }
+        | WriteError::OverwrittenAfterWrite { .. }
         | WriteError::Source(SourceError::ChangedDuringWrite { .. })
         | WriteError::BlockNotFound { .. }
         | WriteError::EphemeralNotFound { .. }
@@ -1495,6 +1496,17 @@ mod tests {
             "unwritten"
         );
         assert_eq!(refused["isError"], true);
+
+        let overwritten = write_failure(anyhow::Error::new(WriteError::OverwrittenAfterWrite {
+            page: "Tasks".into(),
+            path: "pages/Tasks.md".into(),
+        }));
+        assert_eq!(overwritten["structuredContent"]["error"]["code"], "stale");
+        assert_eq!(
+            overwritten["structuredContent"]["error"]["write_state"],
+            "file_changed"
+        );
+        assert_eq!(overwritten["isError"], true);
     }
 
     #[test]

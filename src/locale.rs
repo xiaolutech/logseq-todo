@@ -305,6 +305,9 @@ impl Locale {
     }
 
     pub fn jump_error(self, error: &anyhow::Error) -> String {
+        if let Some(graph @ WriteError::OverwrittenAfterWrite { .. }) = write_error(error) {
+            return self.error("error-write-overwritten", graph);
+        }
         self.write_recovery(error)
             .unwrap_or_else(|| self.error("error-open-logseq", error))
     }
@@ -326,6 +329,9 @@ impl Locale {
         // the page and file that hold the new text, and only that layer is shown: `{:#}` over the
         // `anyhow` chain would repeat a cause its parent already spells out.
         match write_error(error) {
+            Some(graph @ WriteError::OverwrittenAfterWrite { .. }) => {
+                self.error("error-write-overwritten", graph)
+            }
             Some(graph) if write_state(error) == WriteState::FileChanged => {
                 self.error("error-edit-written", graph)
             }
@@ -550,6 +556,27 @@ mod tests {
         assert!(english.contains("retry"), "{english}");
         assert!(chinese.contains("没有改动"), "{chinese}");
         assert!(chinese.contains("重试"), "{chinese}");
+    }
+
+    #[test]
+    fn overwritten_write_asks_for_a_refresh_without_claiming_success() {
+        let error = anyhow::Error::new(WriteError::OverwrittenAfterWrite {
+            page: "Tasks".into(),
+            path: "pages/Tasks.md".into(),
+        })
+        .context("while writing");
+        for (locale, copy) in [
+            (
+                ENGLISH,
+                "Refresh to see the current page before trying again",
+            ),
+            (CHINESE, "请先刷新并查看当前页面"),
+        ] {
+            let message = locale.edit_error(&error);
+            assert!(message.contains(copy), "{message}");
+            assert!(message.contains("Tasks.md"), "{message}");
+            assert_eq!(locale.jump_error(&error), message);
+        }
     }
 
     #[test]
