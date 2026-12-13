@@ -16,6 +16,7 @@ pub(in crate::ui) struct NavEntry {
 #[derive(IntoElement)]
 pub(super) struct NavItem {
     pub entry: NavEntry,
+    pub overdue: usize,
     pub selected: bool,
     pub locale: Locale,
     pub palette: Palette,
@@ -26,19 +27,19 @@ impl RenderOnce for NavItem {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (p, selected) = (self.palette, self.selected);
         let NavEntry { view, count } = self.entry;
-        let (icon, tone) = match view {
-            View::Today => (Some("icons/sun.svg"), p.muted),
-            View::Overdue => (Some("icons/circle-alert.svg"), p.red),
-            View::Upcoming => (Some("icons/calendar.svg"), p.muted),
-            View::Anytime => (Some("icons/inbox.svg"), p.muted),
-            View::Someday => (Some("icons/archive.svg"), p.muted),
-            View::Calendar => (Some("icons/calendar.svg"), p.muted),
-            View::Status(marker) => (None, p.status(marker)),
+        let icon = match view {
+            View::Today => "icons/sun.svg",
+            View::Upcoming => "icons/calendar.svg",
+            View::Anytime => "icons/inbox.svg",
+            View::Someday => "icons/archive.svg",
+            View::Completed => "icons/check.svg",
+            _ => unreachable!("not a sidebar view"),
         };
         div()
             .id(view.label())
             .debug_selector(|| view.label().into())
             .h(px(28.))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap(Tokens::SPACE_8)
@@ -59,43 +60,32 @@ impl RenderOnce for NavItem {
             })
             .cursor_pointer()
             .on_click(self.on_select.listener(view))
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(match icon {
-                        Some(path) => glyph(path, 16., if selected { p.blue_ink } else { tone })
-                            .into_any_element(),
-                        None => div()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(rgb(if selected { p.blue_ink } else { tone }))
-                            .into_any_element(),
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .when(matches!(view, View::Status(_)), |el| {
-                        el.text_size(Tokens::TEXT_BODY)
-                    })
-                    .child(self.locale.view(view)),
-            )
-            .when_some(count, |el, count| {
+            .child(glyph(
+                icon,
+                16.,
+                if selected { p.blue_ink } else { p.muted },
+            ))
+            .child(div().flex_1().child(self.locale.view(view)))
+            .when(self.overdue > 0, |el| {
                 el.child(
                     div()
+                        .debug_selector(|| "overdue-badge".into())
+                        .rounded_full()
+                        .px(Tokens::SPACE_6)
+                        .bg(rgb(mixed_color(p.rail, p.red, 0.10)))
+                        .text_color(rgb(p.red))
+                        .text_size(Tokens::TEXT_SMALL)
+                        .child(self.locale.count("overdue-badge", self.overdue)),
+                )
+            })
+            .when_some(count.filter(|&count| count > 0), |el, count| {
+                el.child(
+                    div()
+                        .debug_selector(move || format!("{}-count", view.label()))
                         .min_w(px(16.))
                         .text_right()
                         .text_size(Tokens::TEXT_BODY)
-                        .text_color(rgb(if selected {
-                            p.blue_ink
-                        } else if view == View::Overdue {
-                            p.red
-                        } else {
-                            p.muted
-                        }))
+                        .text_color(rgb(p.muted))
                         .child(count.to_string()),
                 )
             })

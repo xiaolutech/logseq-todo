@@ -99,6 +99,57 @@ fn only_views_that_pin_a_day_list_finished_work(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn completed_groups_done_and_canceled_by_activity_and_anytime_keeps_waiting(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_graph, view, mut window) = open_graph(
+        cx,
+        concat!(
+            "- DONE finished\n",
+            "  :LOGBOOK:\n",
+            "  * State \"DONE\" from \"TODO\" [2026-11-29 Sun 09:00]\n",
+            "  :END:\n",
+            "- CANCELED dropped\n",
+            "  :LOGBOOK:\n",
+            "  CLOCK: [2026-11-30 Mon 08:00]--[2026-11-30 Mon 09:00] => 01:00\n",
+            "  :END:\n",
+            "- CANCELLED also dropped\n",
+            "- WAITING blocked\n",
+            "- WAITING planned\n",
+            "  SCHEDULED: <2026-12-04 Fri>\n",
+        ),
+    );
+    window.simulate_keystrokes("5");
+    draw(&view, &mut window);
+    assert_eq!(
+        shown(&view, &mut window),
+        (
+            vec![
+                "dropped".to_owned(),
+                "finished".to_owned(),
+                "also dropped".to_owned()
+            ],
+            Vec::new(),
+            0,
+        ),
+    );
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .entries
+                .iter()
+                .any(|entry| matches!(entry, appearance::Entry::Activity { known: true, .. }))
+        );
+    });
+    window.simulate_keystrokes("3");
+    draw(&view, &mut window);
+    assert_eq!(
+        shown(&view, &mut window),
+        (vec!["blocked".to_owned()], Vec::new(), 0),
+    );
+}
+
+#[gpui::test]
 fn finishing_a_task_in_overdue_keeps_its_row_only_while_it_leaves(cx: &mut gpui::TestAppContext) {
     use logseq_graph::domain::TaskMarker;
     use logseq_todo::tasks::Change;

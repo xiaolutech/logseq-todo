@@ -203,33 +203,17 @@ impl TodoApp {
             palette: p,
             selected: self.surface.is_none().then_some(self.view),
             graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
-            views: View::PLANNING
-                .into_iter()
-                .map(count)
-                .chain([NavEntry {
-                    view: View::Calendar,
-                    count: None,
-                }])
-                .collect(),
+            views: View::PLAN_ROWS.into_iter().map(count).collect(),
+            overdue: self.view_count(View::Overdue),
             cards: self
                 .config
                 .cards_enabled
-                .then(|| self.cards_sidebar_item(p, cx).into_any_element()),
-            statuses: self
-                .status_views()
-                .into_iter()
-                .map(|(view, count)| NavEntry {
-                    view,
-                    count: Some(count),
-                })
-                .collect(),
+                .then(|| self.cards_footer_button(p, cx).into_any_element()),
             shortcuts: shortcuts(self.locale),
-            show_shortcuts: self.show_shortcuts,
             settings: self.settings(cx).into_any_element(),
             on_event: self.view_actions(cx).map(|event| match event {
                 SidebarEvent::ChooseGraph => ViewAction::ChooseGraph,
                 SidebarEvent::Navigate(view) => ViewAction::Navigate(view),
-                SidebarEvent::ToggleShortcuts => ViewAction::ToggleShortcuts,
             }),
         }
     }
@@ -359,7 +343,7 @@ fn shortcuts(lang: Locale) -> Vec<Shortcut> {
         ("w", lang.text("shortcut-work")),
         ("e", lang.text("shortcut-edit")),
         ("o", lang.text("open-in-logseq")),
-        ("1–0", lang.text("shortcut-view")),
+        ("1–5", lang.text("shortcut-view")),
         ("c", lang.view(View::Calendar)),
         ("/", lang.text("shortcut-search")),
         ("Esc", lang.text("shortcut-clear-search")),

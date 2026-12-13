@@ -109,7 +109,6 @@ pub struct TodoApp {
     _due_soon_days: gpui::Subscription,
     _upcoming_days: gpui::Subscription,
     _appearance: gpui::Subscription,
-    show_shortcuts: bool,
     activity: Activity,
     sync_dates: bool,
     motion: Option<StatusMotion>,
@@ -312,7 +311,6 @@ impl TodoApp {
             _due_soon_days,
             _upcoming_days,
             _appearance,
-            show_shortcuts: false,
             activity: Activity::default(),
             sync_dates: false,
             motion: None,
@@ -654,20 +652,14 @@ impl TodoApp {
             "escape" if self.clear_filter(window, cx) => {}
             "d" => self.toggle_density(cx),
             "c" => self.switch_view(View::Calendar, window, cx),
-            key @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0") => {
-                let digit = key.as_bytes()[0] - b'0';
-                let index = if digit == 0 {
-                    9
-                } else {
-                    usize::from(digit - 1)
-                };
-                let views = View::PLANNING
-                    .into_iter()
-                    .chain(self.status_views().into_iter().map(|(view, _)| view));
-                if let Some(view) = views.into_iter().nth(index) {
-                    self.switch_view(view, window, cx);
-                }
+            key @ ("1" | "2" | "3" | "4") => {
+                self.switch_view(
+                    View::PLAN_ROWS[usize::from(key.as_bytes()[0] - b'1')],
+                    window,
+                    cx,
+                );
             }
+            "5" => self.switch_view(View::Completed, window, cx),
             key @ ("j" | "k" | "e" | "enter" | "x" | "w" | "o")
                 if key != "enter" || self.focus.is_focused(window) =>
             {

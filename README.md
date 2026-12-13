@@ -5,7 +5,7 @@ companion to the Markdown workflow.)
 
 ## Features
 
-- Views: Today, Overdue, Upcoming, Anytime, Someday, plus by status
+- Sidebar: Today (including overdue work), Upcoming, Anytime, Someday, and Completed; Calendar and Cards are in the footer
 - How far each view looks ahead is a setting: Today takes its own day plus a few ahead, Upcoming
   takes the next stretch, and later work belongs to Someday
 - A task written in a journal page is dated by that page, and the calendar keeps that day next to the day it is planned or due

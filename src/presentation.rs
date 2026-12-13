@@ -285,7 +285,7 @@ pub fn calendar_buckets<'a>(
     days
 }
 
-/// The status views the sidebar lists, in display order.
+/// Task markers in status menu order.
 pub const STATUS_ORDER: [TaskMarker; 8] = [
     TaskMarker::Todo,
     TaskMarker::Doing,
@@ -344,7 +344,7 @@ pub fn work_status(marker: TaskMarker) -> Option<TaskMarker> {
 }
 
 impl View {
-    /// Whether the view keeps finished work at all.
+    /// Whether a planning view shows a separate section for finished work.
     ///
     /// A finished task needs a day to belong to, so only views that pin a bounded set of days can
     /// list one: Today is a single day, and Upcoming answers one day per group. Overdue and
@@ -379,21 +379,12 @@ pub fn completed_in_view(
     }
 }
 
-/// The status views with at least one task, in [`STATUS_ORDER`] order.
-pub fn populated_statuses(count: impl Fn(View) -> usize) -> Vec<(View, usize)> {
-    STATUS_ORDER
-        .into_iter()
-        .map(View::Status)
-        .map(|view| (view, count(view)))
-        .filter(|&(_, count)| count > 0)
-        .collect()
-}
-
 /// Whether `view` lists finished tasks, which are grouped by completion activity.
 pub fn terminal_view(view: View) -> bool {
     matches!(
         view,
-        View::Status(TaskMarker::Done | TaskMarker::Canceled | TaskMarker::Cancelled)
+        View::Completed
+            | View::Status(TaskMarker::Done | TaskMarker::Canceled | TaskMarker::Cancelled)
     )
 }
 
@@ -909,21 +900,6 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_omits_zero_count_statuses() {
-        let todo = View::Status(TaskMarker::Todo);
-        let canceled = View::Status(TaskMarker::Canceled);
-        assert_eq!(
-            populated_statuses(|view| match view {
-                view if view == todo => 3,
-                view if view == canceled => 1,
-                _ => 0,
-            }),
-            [(todo, 3), (canceled, 1)]
-        );
-        assert!(populated_statuses(|_| 0).is_empty());
-    }
-
-    #[test]
     fn today_completed_requires_a_completion_timestamp_from_today() {
         let (_graph, tasks) = load(concat!(
             "- DONE completed today\n",
@@ -952,20 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn populated_statuses_keep_status_order() {
-        assert_eq!(
-            populated_statuses(|view| match view {
-                View::Status(TaskMarker::Canceled) => 4,
-                View::Status(TaskMarker::Doing) => 2,
-                View::Status(TaskMarker::Todo) => 1,
-                _ => 0,
-            }),
-            [
-                (View::Status(TaskMarker::Todo), 1),
-                (View::Status(TaskMarker::Doing), 2),
-                (View::Status(TaskMarker::Canceled), 4),
-            ]
-        );
+    fn status_order_keeps_logseq_markers() {
         assert_eq!(
             STATUS_ORDER.map(TaskMarker::as_str),
             [

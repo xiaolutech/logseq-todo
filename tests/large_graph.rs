@@ -11,18 +11,19 @@ use jiff::ZonedDateTime;
 use logseq_graph::domain::{Priority, TaskMarker};
 use logseq_todo::{
     presentation::{
-        Group, calendar_buckets, calendar_shows, completed_in_view, nest_task_groups,
-        populated_statuses, row_previews, task_group, task_hierarchy, task_lookup,
+        Group, calendar_buckets, calendar_shows, completed_in_view, nest_task_groups, row_previews,
+        task_group, task_hierarchy, task_lookup,
     },
     tasks::{Change, Horizon, NewTaskParent, Task, TaskSearch, TaskStore, View, status_group},
 };
 
-const ALL_VIEWS: [View; 14] = [
+const ALL_VIEWS: [View; 15] = [
     View::Today,
     View::Overdue,
     View::Upcoming,
     View::Anytime,
     View::Someday,
+    View::Completed,
     View::Calendar,
     View::Status(TaskMarker::Todo),
     View::Status(TaskMarker::Doing),
@@ -150,13 +151,14 @@ fn verify_presentation_invariants(tasks: &[Task], today: NaiveDate) -> Duration 
         }
     }
 
-    let statuses = populated_statuses(|view| {
+    let count = |view: View| {
         tasks
             .iter()
             .filter(|task| view.includes(task, today, horizon))
             .count()
-    });
-    assert!(statuses.iter().all(|(_, count)| *count > 0));
+    };
+    let [today_count, ..] = View::PLAN_ROWS.map(count);
+    assert!(count(View::Overdue) <= today_count);
 
     for task in tasks {
         if completed_in_view(View::Today, task, today, task.logbook_time(), horizon) {

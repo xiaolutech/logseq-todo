@@ -310,18 +310,20 @@ fn wide_rows_place_metadata_below_the_title(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn calendar_has_its_own_shortcut_without_displacing_status_views(cx: &mut gpui::TestAppContext) {
-    use logseq_graph::domain::TaskMarker;
-
+fn calendar_has_its_own_shortcut_and_numbers_follow_the_sidebar(cx: &mut gpui::TestAppContext) {
     let (_tmp, view, mut window) =
         open_graph(cx, include_str!("../../../fixtures/demo/pages/Studio.md"));
-    window.update(|_, cx| {
-        assert_eq!(view.read(cx).status_views().len(), 5);
-    });
-    window.simulate_keystrokes("0");
-    window.update(|_, cx| {
-        assert_eq!(view.read(cx).view, View::Status(TaskMarker::Done));
-    });
+    for (keys, kind) in [
+        ("1", View::Today),
+        ("2", View::Upcoming),
+        ("3", View::Anytime),
+        ("4", View::Someday),
+        ("5", View::Completed),
+        ("6 7 8 9 0", View::Completed),
+    ] {
+        window.simulate_keystrokes(keys);
+        window.update(|_, cx| assert_eq!(view.read(cx).view, kind));
+    }
     window.simulate_keystrokes("c");
     window.update(|_, cx| {
         assert_eq!(view.read(cx).view, View::Calendar);

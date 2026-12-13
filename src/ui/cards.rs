@@ -6,7 +6,7 @@ use gpui::{
     rgb,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
 };
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -15,8 +15,7 @@ use logseq_todo::tasks::{Card, CardDeck};
 use super::components::task::BlockText;
 use super::{Surface, TodoApp, command::Command};
 use crate::locale::Locale;
-use crate::ui::theme::{Palette, Tokens, mixed_color};
-use crate::ui::widgets::glyph;
+use crate::ui::theme::{Palette, Tokens};
 
 const RATINGS: [(u8, &str, &str); 3] = [
     (1, "F", "cards-forgotten"),
@@ -278,12 +277,11 @@ impl TodoApp {
         true
     }
 
-    pub(super) fn cards_sidebar_item(
+    pub(super) fn cards_footer_button(
         &self,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let active = self.surface == Some(Surface::Cards);
         let now = self.card_time().timestamp();
         let due = self
             .cards
@@ -292,34 +290,17 @@ impl TodoApp {
             .iter()
             .filter(|card| Tab::Due.includes(card, now))
             .count();
-        div()
-            .id("nav-cards")
+        Button::new("nav-cards")
             .debug_selector(|| "nav-cards".into())
-            .h(px(28.))
-            .flex()
-            .items_center()
-            .gap(Tokens::SPACE_8)
-            .px(Tokens::SPACE_10)
-            .rounded(Tokens::RADIUS_MD)
-            .cursor_pointer()
-            .when(active, |el| {
-                el.bg(rgb(p.selected)).text_color(rgb(p.blue_ink))
-            })
-            .hover(move |el| {
-                el.bg(rgb(if active {
-                    p.selected
-                } else {
-                    mixed_color(p.rail, p.ink, 0.06)
-                }))
+            .small()
+            .ghost()
+            .selected(self.surface == Some(Surface::Cards))
+            .icon(Icon::empty().path("icons/archive.svg"))
+            .label(self.locale.text("cards"))
+            .when(due > 0, |button| {
+                button.child(div().text_color(rgb(p.muted)).child(due.to_string()))
             })
             .on_click(cx.listener(|app, _, window, cx| app.open_cards(window, cx)))
-            .child(glyph(
-                "icons/archive.svg",
-                16.,
-                if active { p.blue_ink } else { p.muted },
-            ))
-            .child(div().flex_1().child(self.locale.text("cards")))
-            .child(div().text_color(rgb(p.muted)).child(due.to_string()))
     }
 
     pub(super) fn cards_page(

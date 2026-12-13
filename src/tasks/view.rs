@@ -67,11 +67,14 @@ pub enum View {
     Upcoming,
     Anytime,
     Someday,
+    Completed,
     Calendar,
     Status(TaskMarker),
 }
 
 impl View {
+    pub const PLAN_ROWS: [Self; 4] = [Self::Today, Self::Upcoming, Self::Anytime, Self::Someday];
+
     pub const PLANNING: [Self; 5] = [
         Self::Today,
         Self::Overdue,
@@ -87,6 +90,7 @@ impl View {
             Self::Upcoming => "Upcoming",
             Self::Anytime => "Anytime",
             Self::Someday => "Someday",
+            Self::Completed => "Completed",
             Self::Calendar => "Calendar",
             Self::Status(marker) => status_group(marker).as_str(),
         }
@@ -112,6 +116,9 @@ impl View {
     ) -> bool {
         if let Self::Status(marker) = self {
             return status_group(marker) == status_group(status);
+        }
+        if self == Self::Completed {
+            return !active(status);
         }
         active(status)
             && match self {
@@ -163,11 +170,12 @@ impl View {
     fn matches_day(self, date: NaiveDate, today: NaiveDate, horizon: Horizon) -> bool {
         let days = (date - today).num_days();
         match self {
+            // Today holds the day's own work, overdue work and whatever is just ahead.
             Self::Today => days <= horizon.due_soon(),
             Self::Overdue => days < 0,
             Self::Upcoming => (1..=horizon.upcoming()).contains(&days),
             Self::Someday => days > horizon.upcoming(),
-            Self::Anytime | Self::Calendar | Self::Status(_) => false,
+            Self::Anytime | Self::Completed | Self::Calendar | Self::Status(_) => false,
         }
     }
 }

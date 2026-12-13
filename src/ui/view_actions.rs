@@ -24,7 +24,6 @@ pub(super) enum EditRepeat {
 pub(super) enum ViewAction {
     ChooseGraph,
     Navigate(View),
-    ToggleShortcuts,
     SelectTask(TaskId),
     ExpandListSubtasks(TaskId, bool),
     FoldBlock(TaskId, BlockFold, bool),
@@ -98,10 +97,6 @@ impl TodoApp {
         match action {
             ViewAction::ChooseGraph => self.choose_graph(window, cx),
             ViewAction::Navigate(view) => self.switch_view(view, window, cx),
-            ViewAction::ToggleShortcuts => {
-                self.show_shortcuts = !self.show_shortcuts;
-                cx.notify();
-            }
             ViewAction::SelectTask(id) => {
                 if let Some(index) = self.task_index(&id) {
                     self.calendar_popup = None;

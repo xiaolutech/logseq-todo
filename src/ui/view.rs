@@ -6,9 +6,7 @@ use chrono::NaiveDate;
 use gpui::{Context, Window};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
-    presentation::{
-        CalendarMode, Group, completed_in_view, populated_statuses, task_group, terminal_view,
-    },
+    presentation::{CalendarMode, Group, completed_in_view, task_group, terminal_view},
     tasks::{Task, View},
 };
 
@@ -20,10 +18,6 @@ impl TodoApp {
             .iter()
             .filter(|task| view.includes(task, self.today, self.horizon()))
             .count()
-    }
-
-    pub(super) fn status_views(&self) -> Vec<(View, usize)> {
-        populated_statuses(|view| self.view_count(view))
     }
 
     pub(super) fn switch_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {

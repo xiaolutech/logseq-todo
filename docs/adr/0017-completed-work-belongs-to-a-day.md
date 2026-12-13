@@ -18,17 +18,16 @@ it.
 
 ## Decision
 
-A view lists finished work only when it pins a bounded set of days. `View::lists_completed` states
-which views those are; Overdue, Someday, Anytime and the status views list active work only. A
-completion is anchored in the day it happened (Today) or in the day it was planned for (Upcoming),
-never in an open range.
+A planning view lists finished work only when it pins a bounded set of days.
+`View::lists_completed` states which views those are; Someday and Anytime list active work only.
+A completion is anchored in the day it happened (Today) or in the day it was planned for
+(Upcoming), never in an open range.
 
 A task finished while one of those views is open keeps its row through the leave animation, so the
 edit is not yanked out from under the pointer, and then it leaves the list.
 
 ## Consequences
 
-Overdue and Someday never grow with history: what they show is what is left, and their count agrees
-with their rows. Work finished long ago is found in the DONE status view, whose activity groups are
-its home; work finished today is in Today. A completion can no longer be used to keep a finished
-task in a planning view as a record — the DONE status view is that record.
+Today counts only active overdue tasks in its overdue badge. Someday never grows with history:
+what it shows is what is left. Completed is the historical record for DONE and CANCELED tasks,
+grouped by activity; work finished today is also in Today.

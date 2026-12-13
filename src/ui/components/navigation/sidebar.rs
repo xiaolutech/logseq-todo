@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
-use gpui::{
-    AnyElement, App, Div, FontWeight, IntoElement, RenderOnce, Window, div, img, prelude::*, px,
-    rgb,
+use gpui::{AnyElement, App, Div, IntoElement, RenderOnce, Window, div, img, prelude::*, px, rgb};
+use gpui_component::{
+    Icon, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
 };
 use logseq_todo::tasks::View;
 
@@ -18,10 +19,9 @@ use crate::ui::theme::{Palette, Tokens};
 pub(in crate::ui) enum SidebarEvent {
     ChooseGraph,
     Navigate(View),
-    ToggleShortcuts,
 }
 
-/// The navigation rail: brand and settings slot, graph choice, views, status views and shortcuts.
+/// The navigation rail: graph choice, task views and footer tools.
 #[derive(IntoElement)]
 pub(in crate::ui) struct Sidebar {
     pub locale: Locale,
@@ -30,10 +30,9 @@ pub(in crate::ui) struct Sidebar {
     pub selected: Option<View>,
     pub graph: Option<PathBuf>,
     pub views: Vec<NavEntry>,
+    pub overdue: usize,
     pub cards: Option<AnyElement>,
-    pub statuses: Vec<NavEntry>,
     pub shortcuts: Vec<Shortcut>,
-    pub show_shortcuts: bool,
     pub settings: AnyElement,
     pub on_event: EventHandler<SidebarEvent>,
 }
@@ -49,29 +48,71 @@ impl Sidebar {
             .border_color(rgb(p.rail_line))
     }
 
-    fn brand(&self, settings: AnyElement) -> Div {
+    fn footer(
+        &self,
+        cards: Option<AnyElement>,
+        settings: AnyElement,
+        shortcuts: ShortcutLegend,
+    ) -> Div {
         let p = self.palette;
+        let calendar_label = self.locale.view(View::Calendar);
         div()
             .flex()
-            .items_center()
-            .min_h(px(32.))
-            .gap_2()
-            .px(Tokens::SPACE_10)
-            .child(img(BRAND_ICON).size(px(16.)).flex_shrink_0())
+            .flex_col()
+            .flex_shrink_0()
+            .gap_1()
+            .mt_2()
+            .pt_2()
+            .border_t_1()
+            .border_color(rgb(p.rail_line))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(Tokens::TEXT_SMALL)
-                    .text_color(rgb(p.muted))
-                    .child(self.locale.text("app-name")),
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("nav-calendar")
+                            .debug_selector(|| View::Calendar.label().into())
+                            .small()
+                            .ghost()
+                            .selected(self.selected == Some(View::Calendar))
+                            .icon(Icon::empty().path("icons/calendar.svg"))
+                            .label(calendar_label)
+                            .on_click(
+                                self.on_event
+                                    .listener(SidebarEvent::Navigate(View::Calendar)),
+                            ),
+                    )
+                    .when_some(cards, |el, cards| el.child(cards)),
             )
-            .child(settings)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl(Tokens::SPACE_10)
+                    .child(img(BRAND_ICON).size(px(16.)).flex_shrink_0())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(Tokens::TEXT_SMALL)
+                            .text_color(rgb(p.muted))
+                            .child(self.locale.text("app-name")),
+                    )
+                    .child(shortcuts)
+                    .child(settings),
+            )
     }
 
     fn nav(&self, entry: NavEntry) -> NavItem {
         NavItem {
             entry,
+            overdue: if entry.view == View::Today {
+                self.overdue
+            } else {
+                0
+            },
             selected: self.selected == Some(entry.view),
             locale: self.locale,
             palette: self.palette,
@@ -79,31 +120,25 @@ impl Sidebar {
         }
     }
 
-    fn views(&mut self) -> impl IntoElement {
-        let p = self.palette;
-        let cards = self.cards.take();
+    fn views(&self) -> impl IntoElement {
         div()
             .id("sidebar-views")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .mt_2()
-            .children(self.views.iter().map(|&entry| self.nav(entry)))
-            .when_some(cards, |el, cards| el.child(cards))
-            .when(!self.statuses.is_empty(), |el| {
-                el.child(
-                    div()
-                        .mt_4()
-                        .pt_1()
-                        .mb(Tokens::SPACE_6)
-                        .px(Tokens::SPACE_10)
-                        .text_size(Tokens::TEXT_SMALL)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(p.faint))
-                        .child(self.locale.text("by-status")),
-                )
-                .children(self.statuses.iter().map(|&entry| self.nav(entry)))
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_h_full()
+                    .children(self.views.iter().map(|&entry| self.nav(entry)))
+                    .child(div().flex_1().min_h(Tokens::SPACE_8))
+                    .child(self.nav(NavEntry {
+                        view: View::Completed,
+                        count: None,
+                    })),
+            )
     }
 }
 
@@ -117,12 +152,11 @@ impl RenderOnce for Sidebar {
             palette: p,
             on_choose: self.on_event.map(|()| SidebarEvent::ChooseGraph),
         };
+        let cards = self.cards.take();
         let shortcuts = ShortcutLegend {
             shortcuts: std::mem::take(&mut self.shortcuts),
-            expanded: self.show_shortcuts,
             locale: lang,
             palette: p,
-            on_toggle: self.on_event.map(|()| SidebarEvent::ToggleShortcuts),
         };
         let views = self.views();
         Self::frame(p)
@@ -135,7 +169,6 @@ impl RenderOnce for Sidebar {
             .pb_3()
             .child(graph)
             .child(views)
-            .child(shortcuts)
-            .child(self.brand(settings))
+            .child(self.footer(cards, settings, shortcuts))
     }
 }

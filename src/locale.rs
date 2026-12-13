@@ -257,6 +257,7 @@ impl Locale {
             View::Upcoming => self.text("upcoming"),
             View::Anytime => self.text("anytime"),
             View::Someday => self.text("someday"),
+            View::Completed => self.text("completed"),
             View::Calendar => self.text("calendar"),
             View::Status(_) => view.label().to_owned(),
         }
