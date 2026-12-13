@@ -23,8 +23,7 @@ on:
       - 'src/ui/appearance/chrome.rs'
       - 'src/ui/updates.rs'
       - 'src/update.rs'
-      - 'tests/macos*'
-      - 'tests/windows*'
+      - 'tests/**'
   # A layout fix can sit in files the path list does not watch; run both platforms on demand.
   workflow_dispatch:
 
