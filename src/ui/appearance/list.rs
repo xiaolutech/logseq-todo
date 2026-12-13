@@ -97,7 +97,7 @@ impl TodoApp {
         let completed_count = completed.len();
         if !completed.is_empty() {
             // Completed work is a section like any other, not a disclosure at the end of the
-            // list: it keeps its own card header and always shows its rows.
+            // list: it keeps its own header and always shows its rows.
             entries.push(Entry::Completed(completed_count));
             total += completed_count;
             let completed_hierarchy = task_hierarchy(&self.tasks, &completed);
@@ -305,53 +305,26 @@ impl TodoApp {
     }
     fn task_list(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let rows = self.prepare_entries();
-        let cards = card_slots(&rows.entries);
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
-                let row: AnyElement = if i == 0 {
-                    app.heading_notices(rows.total, rows.completed, p, cx)
-                        .into_any_element()
-                } else {
-                    let entry = rows.entries[i - 1];
+                let entry = i.checked_sub(1).map(|index| rows.entries[index]);
+                let row: AnyElement = if let Some(entry) = entry {
                     let preview = entry
                         .task_index()
                         .and_then(|index| rows.previews.get(&index))
                         .map_or(&[][..], Vec::as_slice);
                     app.entry_row(entry, preview, &rows.hierarchy, p, cx)
+                } else {
+                    app.heading_notices(rows.total, rows.completed, p, cx)
+                        .into_any_element()
                 };
-                // Each page group is one card: the header closes the top with rounded corners,
-                // every task row carries the sides, and the last row closes the bottom.
-                let slot = i
-                    .checked_sub(1)
-                    .and_then(|index| cards.get(index))
-                    .copied()
-                    .unwrap_or_default();
-                let gap = i
-                    .checked_sub(1)
-                    .and_then(|index| rows.entries.get(index))
-                    .is_some_and(|entry| {
-                        matches!(
-                            entry,
-                            Entry::Section { gap: true, .. } | Entry::Completed(_)
-                        )
-                    });
-                let card = div()
-                    .when(slot.header, |el| {
-                        el.border_1()
-                            .border_b_0()
-                            .border_color(rgb(p.line))
-                            .rounded_t(Tokens::RADIUS_XL)
-                    })
-                    .when(slot.row, |el| {
-                        el.border_l_1().border_r_1().border_color(rgb(p.line))
-                    })
-                    .when(slot.last, |el| {
-                        el.border_b_1()
-                            .border_color(rgb(p.line))
-                            .rounded_b(Tokens::RADIUS_XL)
-                    })
-                    .when(slot.header || slot.row, |el| el.overflow_hidden());
+                let gap = matches!(
+                    entry,
+                    Some(Entry::Section { gap: true, .. } | Entry::Completed(_))
+                );
+                let grouped = matches!(entry, Some(Entry::Section { .. } | Entry::Completed(_)))
+                    || (matches!(entry, Some(Entry::Task { .. })) && !app.terminal_view());
                 div()
                     .w_full()
                     .flex()
@@ -361,8 +334,8 @@ impl TodoApp {
                             .w_full()
                             .max_w(Tokens::LIST_COLUMN_WIDTH)
                             .px_6()
-                            .when(gap, |el| el.pt(Tokens::SPACE_10))
-                            .child(card.child(row)),
+                            .when(gap, |el| el.pt(px(16.)))
+                            .child(div().when(grouped, |el| el.px(px(1.))).child(row)),
                     )
                     .into_any_element()
             })
@@ -494,15 +467,6 @@ impl Render for TodoApp {
     }
 }
 
-/// Which part of a page card an entry draws: the rounded header, a side-bordered row, or the
-/// closing row that rounds the bottom.
-#[derive(Clone, Copy, Default)]
-struct CardSlot {
-    header: bool,
-    row: bool,
-    last: bool,
-}
-
 /// Everything one list render needs: the rows themselves, the counts its header reports, each
 /// row's place in the hierarchy, and the notes and subtasks it previews under its title.
 struct ListRows {
@@ -594,61 +558,4 @@ fn interleaved_previews(
         });
     }
     groups
-}
-
-/// One card per section header and the task rows that follow it; everything else (completed,
-/// activity) keeps its own spacing and stays outside the cards.
-fn card_slots(entries: &[Entry]) -> Vec<CardSlot> {
-    let mut slots = vec![CardSlot::default(); entries.len()];
-    let mut i = 0;
-    while i < entries.len() {
-        if matches!(entries[i], Entry::Section { .. } | Entry::Completed(_)) {
-            slots[i].header = true;
-            let mut j = i + 1;
-            while j < entries.len() && matches!(entries[j], Entry::Task { .. }) {
-                slots[j].row = true;
-                j += 1;
-            }
-            slots[if j > i + 1 { j - 1 } else { i }].last = true;
-            i = j;
-        } else {
-            i += 1;
-        }
-    }
-    slots
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A completed section is a section: it opens a card, its rows sit inside it, and the card
-    /// closes on the last row — the same shape as any other group.
-    #[test]
-    fn a_completed_section_wraps_its_rows_in_one_card() {
-        let entries = vec![
-            Entry::Section {
-                section: Group::Working,
-                first: 0,
-                count: 1,
-                gap: false,
-            },
-            Entry::Task { index: 0 },
-            Entry::Completed(2),
-            Entry::Task { index: 1 },
-            Entry::Task { index: 2 },
-        ];
-        let slots = card_slots(&entries);
-        assert!(slots[0].header && !slots[0].row && !slots[0].last);
-        assert!(
-            !slots[1].header && slots[1].row && slots[1].last,
-            "a one-row section closes on that row"
-        );
-        assert!(slots[2].header, "completed opens its own card");
-        assert!(slots[3].row && !slots[3].last);
-        assert!(
-            slots[4].row && slots[4].last,
-            "the completed card closes on its last row"
-        );
-    }
 }

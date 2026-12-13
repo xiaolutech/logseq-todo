@@ -8,7 +8,7 @@ use gpui_component::{
 use logseq_todo::tasks::Task;
 
 use super::super::{Group, TodoApp, updates::Status};
-use crate::ui::theme::{Palette, Tokens, mix};
+use crate::ui::theme::{Palette, Tokens};
 use crate::ui::widgets::glyph;
 use crate::update::VERSION;
 
@@ -190,42 +190,53 @@ impl TodoApp {
             Group::Month(date) => (self.locale.month(date), "icons/archive.svg"),
             Group::Page | Group::Activity => (self.page_label(task), "icons/file-text.svg"),
         };
-        div().child(self.section_band(label, icon, count, p))
+        let icon = (!matches!(section, Group::Page | Group::Activity)).then_some(icon);
+        self.section_label(label, icon, count, p)
     }
 
     /// The completed section is a section like the others; it only differs in label and icon.
     pub(super) fn completed_header(&self, count: usize, p: Palette) -> Div {
-        div().child(self.section_band(
+        self.section_label(
             self.locale.text("completed-group"),
-            "icons/check.svg",
+            Some("icons/check.svg"),
             count,
             p,
-        ))
+        )
     }
 
-    /// One section band: a 30px tinted strip with 12px gutters and a hairline underneath.
-    /// 20% rail over canvas resolves to #fcfcfd in the light theme. The caller adds the 10px gap
-    /// outside the card, so the tint never spills between sections.
-    fn section_band(&self, label: String, icon: &'static str, count: usize, p: Palette) -> Div {
+    fn section_label(
+        &self,
+        label: String,
+        icon: Option<&'static str>,
+        count: usize,
+        p: Palette,
+    ) -> Div {
         div()
-            .min_h(px(30.))
+            .debug_selector(|| format!("task-section-{label}"))
+            .min_h(px(24.))
             .flex()
             .items_center()
             .gap(px(7.))
-            .px(px(12.))
-            .bg(mix(p.canvas, p.rail, 0.2))
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .text_size(Tokens::TEXT_BODY_MEDIUM)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(p.ink))
-            .child(glyph(icon, 12., p.faint))
-            .child(label)
+            .px(Tokens::SPACE_12)
+            .text_size(Tokens::TEXT_SMALL)
+            .text_color(rgb(p.muted))
+            .when_some(icon, |el, icon| {
+                el.min_h(px(30.))
+                    .text_size(Tokens::TEXT_BODY_MEDIUM)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(p.ink))
+                    .child(glyph(icon, 12., p.faint))
+            })
             .child(
                 div()
-                    .text_size(Tokens::TEXT_BODY)
+                    .debug_selector(|| format!("task-section-label-{label}"))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(Tokens::TEXT_SMALL)
                     .font_weight(FontWeight::NORMAL)
-                    .text_color(rgb(p.faint))
+                    .text_color(rgb(p.muted))
                     .child(count.to_string()),
             )
     }

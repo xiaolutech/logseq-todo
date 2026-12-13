@@ -10,6 +10,89 @@ use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit};
 
 #[gpui::test]
+fn anytime_uses_spacing_and_labels_to_group_tasks_by_page(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+
+    let (graph, view, mut window) =
+        open_graph_sized(cx, "- TODO First\n- TODO Second\n", 1120., 740.);
+    let pages = graph_root(&graph).join("pages");
+    std::fs::write(pages.join("Studio.md"), "- TODO Third\n").unwrap();
+    std::fs::write(pages.join("Workshop.md"), "- TODO Fourth\n").unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let tasks = app.store.as_mut().unwrap().list(app.today, true).unwrap();
+            app.apply_external(tasks, cx);
+            app.switch_view(View::Anytime, window, cx);
+        });
+    });
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+
+    let row_selectors = window.update(|_, cx| {
+        let selectors = ["task-row-0", "task-row-1", "task-row-2", "task-row-3"];
+        ["First", "Second", "Third", "Fourth"].map(|title| {
+            let index = view
+                .read(cx)
+                .tasks
+                .iter()
+                .position(|task| task.title == title)
+                .unwrap();
+            selectors[index]
+        })
+    });
+    let [first, second, third, fourth] =
+        row_selectors.map(|selector| window.debug_bounds(selector).unwrap());
+    let within_page = second.top() - first.bottom();
+    assert!(within_page >= px(0.));
+    let mut sections = [
+        (
+            "task-section-Tasks",
+            "task-section-label-Tasks",
+            first,
+            second,
+        ),
+        (
+            "task-section-Studio",
+            "task-section-label-Studio",
+            third,
+            third,
+        ),
+        (
+            "task-section-Workshop",
+            "task-section-label-Workshop",
+            fourth,
+            fourth,
+        ),
+    ]
+    .map(|(section_selector, label_selector, first, last)| {
+        let section = window.debug_bounds(section_selector).unwrap();
+        let label = window.debug_bounds(label_selector).unwrap();
+        assert_eq!(
+            label.left() - first.left(),
+            px(12.),
+            "{label_selector}: label inset"
+        );
+        assert!(
+            label.top() >= section.top() && label.bottom() <= first.top(),
+            "{label_selector}: label above its rows"
+        );
+        assert_eq!(
+            section.bottom(),
+            first.top(),
+            "{section_selector}: header sits directly above its first row"
+        );
+        (section.top(), last.bottom())
+    });
+    sections.sort_by_key(|(top, _)| *top);
+    for pair in sections.windows(2) {
+        let between_pages = pair[1].0 - pair[0].1;
+        assert_eq!(between_pages, px(16.));
+        assert!(between_pages > within_page);
+    }
+}
+
+#[gpui::test]
 fn switching_lists_resets_local_note_disclosure(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
     use logseq_graph::domain::TaskMarker;
