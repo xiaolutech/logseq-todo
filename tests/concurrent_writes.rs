@@ -4,6 +4,7 @@
 //! files while `TaskStore` reads and writes the same graph.
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -33,12 +34,18 @@ fn date(day: u32) -> NaiveDate {
 
 /// Write `content` to `path` via a sibling temp file + rename, mimicking Electron/Logseq saves.
 fn atomic_write(path: &Path, content: &str, seq: usize) {
+    if !try_atomic_write(path, content, seq) {
+        let _ = fs::write(path, content);
+    }
+}
+
+fn try_atomic_write(path: &Path, content: &str, seq: usize) -> bool {
     let tmp = path.with_file_name(format!(".logseq-external-{seq}.tmp"));
     if fs::write(&tmp, content).is_ok() && fs::rename(&tmp, path).is_ok() {
-        return;
+        return true;
     }
     let _ = fs::remove_file(&tmp);
-    let _ = fs::write(path, content);
+    false
 }
 
 /// Whether an error returned during concurrent external writes is an expected concurrency refusal
@@ -84,29 +91,118 @@ fn is_expected_concurrency_error(error: &anyhow::Error) -> bool {
     )
 }
 
-fn assert_no_leftover_temp_files(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+fn check_leftover_temp_files(dir: &Path, reported: &[ReportedRecovery]) -> anyhow::Result<()> {
+    let dir = fs::canonicalize(dir)?;
+    for entry in fs::read_dir(&dir)? {
+        let entry = entry?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        assert!(
-            !name.starts_with(".logseq-graph-tmp-") && !name.ends_with(".recovery"),
-            "leftover temporary/recovery file in {}: {name}",
-            dir.display()
+        if name.starts_with(".logseq-graph-tmp-")
+            || name.starts_with(".logseq-external-")
+            || name.ends_with(".recovery")
+        {
+            anyhow::ensure!(
+                reported
+                    .iter()
+                    .any(|report| report.recovery == entry.path()),
+                "unreported temporary/recovery file: {}",
+                entry.path().display()
+            );
+        }
+    }
+    Ok(())
+}
+
+struct ReportedRecovery {
+    page: PathBuf,
+    recovery: PathBuf,
+    before: Option<String>,
+}
+
+impl ReportedRecovery {
+    fn from_error(error: &anyhow::Error, page: &Path, before: Option<String>) -> Option<Self> {
+        let (path, recovery) =
+            error
+                .chain()
+                .find_map(|cause| match cause.downcast_ref::<SourceError>()? {
+                    SourceError::ReplacementConflict { path, recovery, .. }
+                    | SourceError::ReplacementInterrupted { path, recovery, .. } => {
+                        Some((path, recovery))
+                    }
+                    _ => None,
+                })?;
+        assert_eq!(path, page, "replacement error named the wrong page");
+        assert_eq!(recovery.parent(), path.parent());
+        assert_ne!(recovery, path);
+        assert_eq!(
+            recovery.extension().and_then(|ext| ext.to_str()),
+            Some("recovery")
         );
+        Some(Self {
+            page: path.clone(),
+            recovery: recovery.clone(),
+            before,
+        })
     }
 }
 
+fn check_preserved_markdown(
+    reported: &[ReportedRecovery],
+    saves: &HashMap<PathBuf, Vec<String>>,
+) -> anyhow::Result<()> {
+    let mut recovered = HashMap::<&Path, Vec<String>>::new();
+    for report in reported {
+        let content = fs::read_to_string(&report.recovery)?;
+        anyhow::ensure!(
+            report.before.as_ref() == Some(&content)
+                || saves
+                    .get(&report.page)
+                    .is_some_and(|versions| versions.contains(&content)),
+            "recovery {} does not contain an intact version of {}",
+            report.recovery.display(),
+            report.page.display()
+        );
+        recovered.entry(&report.page).or_default().push(content);
+    }
+    for (page, versions) in saves {
+        // The simulator supersedes older saves; Todo can change task titles but not these notes.
+        let latest = versions.last().unwrap();
+        let live = fs::read_to_string(page)?;
+        for note in latest
+            .lines()
+            .filter(|line| line.starts_with("- Logseq ") || line.starts_with("- Journal entry "))
+        {
+            anyhow::ensure!(
+                live.lines().any(|line| line == note)
+                    || recovered.get(page.as_path()).is_some_and(|copies| {
+                        copies
+                            .iter()
+                            .any(|copy| copy.lines().any(|line| line == note))
+                    }),
+                "external note ({note}) missing from {} and its recovery copies",
+                page.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn assert_graph_healthy(root: &Path, today: NaiveDate) -> Vec<logseq_todo::tasks::Task> {
-    assert_no_leftover_temp_files(&root.join("pages"));
-    assert_no_leftover_temp_files(&root.join("journals"));
+    assert_graph_healthy_after_recovery(root, today, &[])
+}
+
+fn assert_graph_healthy_after_recovery(
+    root: &Path,
+    today: NaiveDate,
+    reported: &[ReportedRecovery],
+) -> Vec<logseq_todo::tasks::Task> {
     for subdir in ["pages", "journals"] {
         let dir = root.join(subdir);
-        let Ok(entries) = fs::read_dir(&dir) else {
+        if !dir.exists() {
             continue;
-        };
+        }
+        check_leftover_temp_files(&dir, reported).unwrap();
+        let entries = fs::read_dir(&dir).unwrap();
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
@@ -129,7 +225,7 @@ fn assert_graph_healthy(root: &Path, today: NaiveDate) -> Vec<logseq_todo::tasks
 #[test]
 fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("graph");
+    let root = fs::canonicalize(tmp.path()).unwrap().join("graph");
     let pages = root.join("pages");
     let journals = root.join("journals");
     fs::create_dir_all(&pages).unwrap();
@@ -172,27 +268,29 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
 
     let logseq_thread = thread::spawn(move || {
         let mut seq = 0usize;
+        let mut saves = HashMap::<PathBuf, Vec<String>>::new();
         while !stop_bg.load(Ordering::Relaxed) {
-            match seq % 4 {
+            let (path, next) = match seq % 4 {
                 0 => {
                     // Simulate Logseq appending a note to Work.md via atomic save.
-                    let current = fs::read_to_string(&bg_work).unwrap_or_default();
+                    let current =
+                        fs::read_to_string(&bg_work).unwrap_or_else(|_| work_base.to_owned());
                     let next = if current.lines().count() > 40 {
                         format!("{work_base}- Logseq note {seq}\n")
                     } else {
                         format!("{current}- Logseq note {seq}\n")
                     };
-                    atomic_write(&bg_work, &next, seq);
+                    (&bg_work, next)
                 }
                 1 => {
                     // Simulate Logseq prepending a block above idless tasks, shifting preorders.
                     let next = format!("- Logseq banner {seq}\n{personal_base}");
-                    atomic_write(&bg_personal, &next, seq);
+                    (&bg_personal, next)
                 }
                 2 => {
                     // Direct in-place write to journal page.
                     let next = format!("{journal_base}- Journal entry {seq}\n");
-                    let _ = fs::write(&bg_journal, next);
+                    (&bg_journal, next)
                 }
                 _ => {
                     // Toggle an external marker in Work.md while keeping durable IDs intact.
@@ -200,14 +298,23 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                     let next = format!(
                         "- {marker} Ship release\n  id:: 61111111-1111-4111-8111-111111111111\n  - Checklist\n    - Verify macOS zip\n- TODO Review PR\n  id:: 62222222-2222-4222-8222-222222222222\n- Logseq edit {seq}\n"
                     );
-                    atomic_write(&bg_work, &next, seq);
+                    (&bg_work, next)
                 }
+            };
+            let saved = if path == &bg_journal {
+                fs::write(path, &next).is_ok()
+            } else {
+                try_atomic_write(path, &next, seq)
+            };
+            if saved {
+                saves.entry(path.clone()).or_default().push(next);
             }
             writes_bg.fetch_add(1, Ordering::Relaxed);
             seq += 1;
             let pause = if seq.is_multiple_of(4) { 60 } else { 15 };
             thread::sleep(Duration::from_millis(pause));
         }
+        saves
     });
 
     // Wait briefly so the external writer is actively running before we start our write burst.
@@ -217,6 +324,7 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
 
     let mut store_ok = 0usize;
     let mut store_err = 0usize;
+    let mut reported = Vec::new();
 
     for step in 0..60 {
         let tasks = match store.list(today, true) {
@@ -234,6 +342,12 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
             continue;
         };
 
+        let target = if step % 8 == 5 {
+            &personal_file
+        } else {
+            &work_file
+        };
+        let before = fs::read_to_string(target).ok();
         let result: anyhow::Result<()> = match step % 8 {
             0 => store.edit(work_task, Change::Complete).map(|_| ()),
             1 => store
@@ -285,6 +399,7 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
                     is_expected_concurrency_error(&err),
                     "unexpected write error at step {step}: {err:#}"
                 );
+                reported.extend(ReportedRecovery::from_error(&err, target, before));
                 store_err += 1;
             }
         }
@@ -302,10 +417,10 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
     }
 
     stop.store(true, Ordering::Relaxed);
-    logseq_thread.join().unwrap();
+    let saves = logseq_thread.join().unwrap();
 
     assert!(
-        external_writes.load(Ordering::Relaxed) > 0,
+        external_writes.load(Ordering::Relaxed) > 0 && !saves.is_empty(),
         "external Logseq simulator must have performed writes"
     );
     assert!(
@@ -313,9 +428,42 @@ fn logseq_concurrent_edits_preserve_all_markdown_without_corruption() {
         "at least some TaskStore writes should succeed (ok={store_ok}, err={store_err})"
     );
 
-    let fresh_tasks = assert_graph_healthy(&root, today);
+    check_preserved_markdown(&reported, &saves).unwrap();
+    let fresh_tasks = assert_graph_healthy_after_recovery(&root, today, &reported);
     let store_tasks = store.list(today, true).unwrap();
     assert_eq!(store_tasks.len(), fresh_tasks.len());
+}
+
+#[test]
+fn recovery_requires_a_report_and_preserves_the_displaced_markdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = fs::canonicalize(tmp.path()).unwrap();
+    let page = dir.join("Work.md");
+    let recovery = dir.join(".logseq-graph-tmp-test.saved.recovery");
+    let displaced = "- TODO External task\n- Logseq note 4\n";
+    let saves = HashMap::from([(page.clone(), vec![displaced.to_owned()])]);
+
+    fs::write(&page, "- TODO Todo's replacement\n").unwrap();
+    fs::write(&recovery, displaced).unwrap();
+
+    assert!(check_leftover_temp_files(&dir, &[]).is_err());
+    let error = anyhow::Error::new(WriteError::Source(SourceError::ReplacementConflict {
+        path: page.clone(),
+        recovery: recovery.clone(),
+        sync_error: None,
+    }));
+    let report = ReportedRecovery::from_error(&error, &page, None).unwrap();
+    let reported = [report];
+    check_leftover_temp_files(&dir, &reported).unwrap();
+    check_preserved_markdown(&reported, &saves).unwrap();
+
+    fs::write(&recovery, "- Logseq note 4\n").unwrap();
+    assert!(check_preserved_markdown(&reported, &saves).is_err());
+
+    let earlier = "- TODO External task\n- Logseq note 0\n";
+    let saves = HashMap::from([(page, vec![earlier.to_owned(), displaced.to_owned()])]);
+    fs::write(&recovery, earlier).unwrap();
+    assert!(check_preserved_markdown(&reported, &saves).is_err());
 }
 
 #[test]
