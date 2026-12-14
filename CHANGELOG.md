@@ -2,6 +2,32 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.7] - 2026-12-14
+
+### Changed
+
+- The sidebar is simpler: Today includes overdue tasks and shows their count, Completed keeps a history of done and canceled tasks, and Calendar and Cards are in the footer.
+- Task rows show the date that puts them in the current view, whether it comes from a schedule, a deadline, or a journal page. Task list sections fade in and out as they appear and disappear.
+
+### Fixed
+
+- Waiting tasks with no date now appear in Anytime.
+- Concurrent page saves are handled more reliably, especially on Windows. If another app changes the page before Logseq Todo can confirm the edit, Logseq Todo asks you to refresh before trying again.
+- When permissions or page encryption prevent an edit from being saved, the error explains what to check before retrying.
+
+<!-- lang:zh -->
+
+### 变更
+
+- 侧栏更简洁：「今天」包含逾期任务并显示数量，「已完成」保留已完成和已取消任务的历史，日历和卡片移到了侧栏底部。
+- 任务行会显示它进入当前视图所依据的日期，无论是计划日期、截止日期，还是日志页日期。任务列表的分组在出现或消失时会淡入淡出。
+
+### 修复
+
+- 没有日期的等待任务现在会出现在「随时」。
+- 多个应用同时保存页面时，处理更可靠，尤其是在 Windows 上。如果其他应用在 Logseq Todo 确认修改前又改写了页面，Logseq Todo 会提示先刷新，再尝试修改。
+- 页面权限或加密设置导致修改无法保存时，错误提示会说明重试前需要检查什么。
+
 ## [0.9.6] - 2026-12-11
 
 ### Added
