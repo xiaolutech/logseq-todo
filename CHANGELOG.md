@@ -2,6 +2,18 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.9] - 2026-12-14
+
+### Fixed
+
+- Opening a graph no longer triggers a full scan after a page rename that only changes letter case.
+
+<!-- lang:zh -->
+
+### 修复
+
+- 仅修改页面名称中的字母大小写后，再次打开图谱不再触发全量扫描。
+
 ## [0.9.8] - 2026-12-14
 
 ### Fixed
