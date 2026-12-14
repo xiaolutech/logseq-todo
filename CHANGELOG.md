@@ -2,6 +2,18 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.8] - 2026-12-14
+
+### Fixed
+
+- The graph index now refreshes after a page rename that changes only capitalization. These renames could previously make refresh fail with `UNIQUE constraint failed: pages.name_key`.
+
+<!-- lang:zh -->
+
+### 修复
+
+- 页面重命名时如果只改变字母大小写，图谱索引现在可以正常刷新。此前这类重命名可能导致刷新失败，并报错 `UNIQUE constraint failed: pages.name_key`。
+
 ## [0.9.7] - 2026-12-14
 
 ### Changed
