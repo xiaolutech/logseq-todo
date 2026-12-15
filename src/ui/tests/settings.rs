@@ -421,3 +421,113 @@ fn the_view_windows_come_from_the_settings(cx: &mut gpui::TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn mcp_port_and_token_save_on_commit_and_show_validation_errors(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, size};
+
+    let (app, mut window) = settings_page(cx);
+    window.update(|window, _| window.activate_window());
+    window.simulate_resize(size(px(1120.), px(1400.)));
+    let advanced = window.debug_bounds("settings-mcp-advanced").unwrap();
+    window.simulate_click(advanced.center(), Modifiers::default());
+    window.run_until_parked();
+
+    let port = window.debug_bounds("settings-mcp-port").unwrap();
+    window.simulate_click(port.center(), Modifiers::default());
+    window.simulate_keystrokes("4 2 0 0 0");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            app.read(cx).config.mcp.port,
+            None,
+            "typing a port must not save before Enter or blur"
+        );
+    });
+
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(app.read(cx).config.mcp.port, Some(42000));
+    });
+    assert!(window.debug_bounds("settings-mcp-port-error").is_none());
+
+    window.simulate_keystrokes("9 9");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            app.read(cx).config.mcp.port,
+            Some(42000),
+            "an out-of-range port keeps the saved value"
+        );
+        assert!(
+            app.read(cx).mcp_port_error.is_some(),
+            "an out-of-range port records a validation error"
+        );
+    });
+    assert!(window.debug_bounds("settings-mcp-port-error").is_some());
+
+    window.simulate_keystrokes("backspace");
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("settings-mcp-port-error").is_none(),
+        "editing clears the validation error"
+    );
+
+    window.update(|window, cx| {
+        let port = app.read(cx).mcp_port.clone();
+        port.update(cx, |state, cx| state.set_value("43000", window, cx));
+    });
+    let due_soon = window.debug_bounds("settings-due-soon").unwrap();
+    window.simulate_click(
+        gpui::point(due_soon.left() + px(16.), due_soon.center().y),
+        Modifiers::default(),
+    );
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            app.read(cx).config.mcp.port,
+            Some(43000),
+            "blurring the port field commits the valid value"
+        );
+    });
+
+    window.update(|window, cx| {
+        use gpui::Focusable as _;
+        app.read(cx)
+            .mcp_token
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    window.simulate_keystrokes("a b c");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            app.read(cx).config.mcp.token,
+            None,
+            "typing a token must not save before Enter or blur"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(app.read(cx).config.mcp.token.as_deref(), Some("abc"));
+    });
+
+    window.update(|window, cx| {
+        let input = app.read(cx).mcp_token.clone();
+        input.update(cx, |state, cx| state.set_value("bad token", window, cx));
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            app.read(cx).config.mcp.token.as_deref(),
+            Some("abc"),
+            "an invalid token keeps the saved value"
+        );
+    });
+    assert!(window.debug_bounds("settings-mcp-token-error").is_some());
+}

@@ -100,6 +100,8 @@ pub struct TodoApp {
     /// leaving the page.
     mcp_port: Entity<InputState>,
     mcp_token: Entity<InputState>,
+    mcp_port_error: Option<(String, String)>,
+    mcp_token_error: Option<(String, String)>,
     mcp_advanced_open: bool,
     /// The two day-count fields of the view section, kept alive with the view like the MCP fields.
     due_soon_days: Entity<InputState>,
@@ -228,17 +230,41 @@ impl TodoApp {
             state.set_masked(true, window, cx);
             state.set_value(token_value, window, cx);
         });
-        let _mcp_port = cx.subscribe(&mcp_port, |app, input, event, cx| {
-            if matches!(event, InputEvent::Change) {
+        let _mcp_port = cx.subscribe(&mcp_port, |app, input, event, cx| match event {
+            InputEvent::Change => {
+                let value = input.read(cx).value();
+                if app
+                    .mcp_port_error
+                    .as_ref()
+                    .is_some_and(|(invalid, _)| invalid != value.as_ref())
+                {
+                    app.mcp_port_error = None;
+                    cx.notify();
+                }
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
                 let value = input.read(cx).value().to_string();
                 app.set_mcp_port(&value, cx);
             }
+            _ => {}
         });
-        let _mcp_token = cx.subscribe(&mcp_token, |app, input, event, cx| {
-            if matches!(event, InputEvent::Change) {
+        let _mcp_token = cx.subscribe(&mcp_token, |app, input, event, cx| match event {
+            InputEvent::Change => {
+                let value = input.read(cx).value();
+                if app
+                    .mcp_token_error
+                    .as_ref()
+                    .is_some_and(|(invalid, _)| invalid != value.as_ref())
+                {
+                    app.mcp_token_error = None;
+                    cx.notify();
+                }
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
                 let value = input.read(cx).value().to_string();
                 app.set_mcp_token(&value, cx);
             }
+            _ => {}
         });
         let due_soon_days = cx.new(|cx| InputState::new(window, cx));
         let upcoming_days = cx.new(|cx| InputState::new(window, cx));
@@ -304,6 +330,8 @@ impl TodoApp {
             config_file,
             mcp_port,
             mcp_token,
+            mcp_port_error: None,
+            mcp_token_error: None,
             mcp_advanced_open: false,
             due_soon_days,
             upcoming_days,
@@ -438,6 +466,8 @@ impl TodoApp {
             .unwrap_or_default();
         let token = self.config.mcp.token.clone().unwrap_or_default();
         let horizon = self.horizon();
+        self.mcp_port_error = None;
+        self.mcp_token_error = None;
         self.mcp_port
             .update(cx, |state, cx| state.set_value(port, window, cx));
         self.mcp_token

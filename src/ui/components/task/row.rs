@@ -58,6 +58,7 @@ pub(in crate::ui) struct TaskRow {
     pub preview: Option<ChildPreview>,
     pub locale: Locale,
     pub today: NaiveDate,
+    pub due_soon_days: i64,
     pub view: View,
     pub view_date: Option<(NaiveDate, DateKind)>,
     pub activity_time: Option<i64>,
@@ -116,6 +117,7 @@ impl RenderOnce for TaskRow {
             active: task.is_active(),
             activity_time: self.activity_time,
             today: self.today,
+            due_soon_days: self.due_soon_days,
             locale: self.locale,
             palette: p,
         };

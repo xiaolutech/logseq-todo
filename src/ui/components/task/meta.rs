@@ -31,6 +31,7 @@ pub(super) struct TaskMeta {
     pub active: bool,
     pub activity_time: Option<i64>,
     pub today: NaiveDate,
+    pub due_soon_days: i64,
     pub locale: Locale,
     pub palette: Palette,
 }
@@ -86,6 +87,7 @@ impl RenderOnce for TaskMeta {
                         matching_view: (self.view_date == Some((date, kind))).then_some(self.view),
                         active: self.active,
                         today: self.today,
+                        due_soon_days: self.due_soon_days,
                         locale: self.locale,
                         palette: p,
                     })
@@ -169,8 +171,38 @@ pub(super) struct TaskDate {
     pub matching_view: Option<View>,
     pub active: bool,
     pub today: NaiveDate,
+    pub due_soon_days: i64,
     pub locale: Locale,
     pub palette: Palette,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DateTone {
+    Overdue,
+    DueSoon,
+    Today,
+    ViewDate,
+    Plain,
+}
+
+fn date_tone(
+    active: bool,
+    kind: DateKind,
+    days: i64,
+    due_soon_days: i64,
+    matching_view: bool,
+) -> DateTone {
+    if active && days < 0 {
+        DateTone::Overdue
+    } else if active && kind == DateKind::Deadline && days <= due_soon_days {
+        DateTone::DueSoon
+    } else if active && days == 0 {
+        DateTone::Today
+    } else if matching_view {
+        DateTone::ViewDate
+    } else {
+        DateTone::Plain
+    }
 }
 
 impl RenderOnce for TaskDate {
@@ -178,17 +210,22 @@ impl RenderOnce for TaskDate {
         let p = self.palette;
         let days = (self.date - self.today).num_days();
         // A deadline carries the urgency; "today" is only calm when it is a plan, not a due date.
-        // Overdue first, then every deadline three days out or closer — today included — so the
+        // Overdue first, then every deadline within `due_soon_days` — today included — so the
         // colour warms as the deadline approaches instead of dropping back to blue at day zero.
         let emphasis = if self.matching_view.is_some() { 48 } else { 20 };
-        let (tone, tint, relative) = if self.active && days < 0 {
-            (
+        let (tone, tint, relative) = match date_tone(
+            self.active,
+            self.kind,
+            days,
+            self.due_soon_days,
+            self.matching_view.is_some(),
+        ) {
+            DateTone::Overdue => (
                 p.red,
                 Some(rgba(p.red << 8 | emphasis)),
                 Some(self.locale.count("overdue-days", (-days) as usize)),
-            )
-        } else if self.active && self.kind == DateKind::Deadline && days <= 3 {
-            (
+            ),
+            DateTone::DueSoon => (
                 p.amber,
                 Some(rgba(p.amber << 8 | emphasis)),
                 Some(match days {
@@ -196,9 +233,8 @@ impl RenderOnce for TaskDate {
                     1 => self.locale.text("tomorrow"),
                     _ => self.locale.count("days-from-now", days as usize),
                 }),
-            )
-        } else if self.active && days == 0 {
-            (
+            ),
+            DateTone::Today => (
                 p.blue,
                 Some(if self.matching_view.is_some() {
                     rgba(p.blue << 8 | emphasis)
@@ -206,11 +242,9 @@ impl RenderOnce for TaskDate {
                     rgb(p.blue_tint)
                 }),
                 Some(self.locale.text("today")),
-            )
-        } else if self.matching_view.is_some() {
-            (p.blue, Some(rgba(p.blue << 8 | emphasis)), None)
-        } else {
-            (p.muted, None, None)
+            ),
+            DateTone::ViewDate => (p.blue, Some(rgba(p.blue << 8 | emphasis)), None),
+            DateTone::Plain => (p.muted, None, None),
         };
         let (kind, prefix, icon, tooltip) = match self.kind {
             DateKind::Scheduled => (
@@ -268,5 +302,47 @@ impl RenderOnce for TaskDate {
         })
         .child(glyph(icon, 10., tone))
         .child(format!("{prefix} {label}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DateTone, date_tone};
+    use logseq_todo::tasks::DateKind;
+
+    #[test]
+    fn deadline_amber_threshold_follows_due_soon_days() {
+        assert_eq!(
+            date_tone(true, DateKind::Deadline, 2, 2, false),
+            DateTone::DueSoon
+        );
+        assert_eq!(
+            date_tone(true, DateKind::Deadline, 3, 2, false),
+            DateTone::Plain
+        );
+        assert_eq!(
+            date_tone(true, DateKind::Deadline, 5, 5, false),
+            DateTone::DueSoon
+        );
+        assert_eq!(
+            date_tone(true, DateKind::Deadline, 6, 5, false),
+            DateTone::Plain
+        );
+        assert_eq!(
+            date_tone(true, DateKind::Deadline, 0, 0, false),
+            DateTone::DueSoon
+        );
+        assert_eq!(
+            date_tone(true, DateKind::Deadline, 1, 0, false),
+            DateTone::Plain
+        );
+        assert_eq!(
+            date_tone(true, DateKind::Deadline, -1, 2, false),
+            DateTone::Overdue
+        );
+        assert_eq!(
+            date_tone(true, DateKind::Scheduled, 2, 5, false),
+            DateTone::Plain
+        );
     }
 }

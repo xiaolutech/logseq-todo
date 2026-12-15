@@ -135,6 +135,17 @@ impl TodoApp {
         control: impl IntoElement,
         p: Palette,
     ) -> Div {
+        self.settings_row_with_error(label, hint, None, control, p)
+    }
+
+    fn settings_row_with_error(
+        &self,
+        label: impl IntoElement,
+        hint: Option<String>,
+        error: Option<(&'static str, String)>,
+        control: impl IntoElement,
+        p: Palette,
+    ) -> Div {
         let mut left = div().flex().flex_col().gap_1().flex_1().min_w_0().child(
             div()
                 .text_size(Tokens::TEXT_BODY_MEDIUM)
@@ -148,6 +159,16 @@ impl TodoApp {
                     .line_height(px(15.))
                     .text_color(rgb(p.muted))
                     .child(hint),
+            );
+        }
+        if let Some((selector, error)) = error {
+            left = left.child(
+                div()
+                    .debug_selector(move || selector.into())
+                    .text_size(Tokens::TEXT_SMALL)
+                    .line_height(px(15.))
+                    .text_color(rgb(p.red))
+                    .child(error),
             );
         }
         div()
@@ -840,18 +861,24 @@ impl TodoApp {
                 cx.notify();
             }));
         [
-            self.settings_row(
+            self.settings_row_with_error(
                 lang.text("settings-mcp-port"),
                 Some(lang.text("settings-mcp-port-hint")),
+                self.mcp_port_error
+                    .as_ref()
+                    .map(|(_, error)| ("settings-mcp-port-error", error.clone())),
                 div()
                     .debug_selector(|| "settings-mcp-port".into())
                     .w(px(110.))
                     .child(Input::new(&self.mcp_port).small()),
                 p,
             ),
-            self.settings_row(
+            self.settings_row_with_error(
                 lang.text("settings-mcp-token"),
                 Some(lang.text("settings-mcp-token-hint")),
+                self.mcp_token_error
+                    .as_ref()
+                    .map(|(_, error)| ("settings-mcp-token-error", error.clone())),
                 div()
                     .debug_selector(|| "settings-mcp-token".into())
                     .w(px(170.))
@@ -945,18 +972,43 @@ impl TodoApp {
         cx.notify();
     }
 
-    /// The port field: a keystroke that is not a port leaves the saved setting alone.
+    /// The port field: committed on Enter or blur, showing a validation error when out of range.
     pub(in crate::ui) fn set_mcp_port(&mut self, value: &str, cx: &mut Context<Self>) {
         let Some(port) = port_from(value) else {
+            self.mcp_port_error = Some((
+                value.to_owned(),
+                self.locale.text("settings-mcp-port-invalid"),
+            ));
+            cx.notify();
             return;
         };
+        let cleared = self.mcp_port_error.take().is_some();
+        if self.config.mcp.port == port {
+            if cleared {
+                cx.notify();
+            }
+            return;
+        }
         self.save_config(|config| config.mcp.port = port, "error-save-settings");
         self.restart_mcp(cx);
     }
 
     pub(in crate::ui) fn set_mcp_token(&mut self, value: &str, cx: &mut Context<Self>) {
-        let trimmed = value.trim();
-        let token = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        let Some(token) = token_from(value) else {
+            self.mcp_token_error = Some((
+                value.to_owned(),
+                self.locale.text("settings-mcp-token-invalid"),
+            ));
+            cx.notify();
+            return;
+        };
+        let cleared = self.mcp_token_error.take().is_some();
+        if self.config.mcp.token == token {
+            if cleared {
+                cx.notify();
+            }
+            return;
+        }
         self.save_config(
             |config| config.mcp.token = token.clone(),
             "error-save-settings",
@@ -1020,6 +1072,21 @@ fn port_from(value: &str) -> Option<Option<u16>> {
     }
 }
 
+/// The token a committed field means: blank clears it, spaces or control chars are rejected.
+fn token_from(value: &str) -> Option<Option<String>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        Some(None)
+    } else if trimmed
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        None
+    } else {
+        Some(Some(trimmed.to_owned()))
+    }
+}
+
 /// The day count a keystroke means.
 ///
 /// `None` means "leave the saved window alone": a field mid-edit, or a number no window could be,
@@ -1032,7 +1099,7 @@ fn days_from(value: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, days_from, mcp_client_executable, port_from};
+    use super::{Path, days_from, mcp_client_executable, port_from, token_from};
 
     #[test]
     fn a_day_count_that_is_not_a_window_leaves_the_saved_one_alone() {
@@ -1069,5 +1136,18 @@ mod tests {
         assert_eq!(port_from("70000"), None, "out of range is not a port");
         assert_eq!(port_from("12ab"), None);
         assert_eq!(port_from("-1"), None);
+    }
+
+    #[test]
+    fn a_token_rejects_spaces_and_control_characters() {
+        assert_eq!(
+            token_from("secret-123"),
+            Some(Some("secret-123".to_owned()))
+        );
+        assert_eq!(token_from("  secret  "), Some(Some("secret".to_owned())));
+        assert_eq!(token_from(""), Some(None));
+        assert_eq!(token_from("   "), Some(None));
+        assert_eq!(token_from("bad token"), None);
+        assert_eq!(token_from("bad\ntoken"), None);
     }
 }
