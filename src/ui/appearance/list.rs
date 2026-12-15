@@ -19,6 +19,14 @@ use crate::ui::widgets::button;
 
 impl TodoApp {
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.open_after_save.take()
+            && self.editor.is_none()
+            && !self.busy()
+            && self.external_draft.is_none()
+            && let Some(index) = self.task_index(&id)
+        {
+            self.show_editor(index, window, cx);
+        }
         let index = self
             .editor
             .as_ref()

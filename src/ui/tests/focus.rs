@@ -149,3 +149,30 @@ fn undo_does_not_expire_while_keyboard_focused(cx: &mut gpui::TestAppContext) {
     window.run_until_parked();
     window.update(|_, cx| assert!(view.read(cx).undo.is_none()));
 }
+
+#[gpui::test]
+fn arrow_keys_move_selection_in_the_task_list(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- TODO first\n  SCHEDULED: <2026-12-01 Tue>\n- TODO second\n  SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.run_until_parked();
+
+    window.simulate_keystrokes("down");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected.as_ref(), Some(app.tasks[0].id()));
+    });
+
+    window.simulate_keystrokes("down");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected.as_ref(), Some(app.tasks[1].id()));
+    });
+
+    window.simulate_keystrokes("up");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected.as_ref(), Some(app.tasks[0].id()));
+    });
+}

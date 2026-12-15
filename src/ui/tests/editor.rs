@@ -737,3 +737,37 @@ fn a_rejected_title_save_does_not_retry_against_the_external_title(cx: &mut gpui
         Some("unsaved draft".to_owned())
     );
 }
+
+#[gpui::test]
+fn switching_tasks_with_an_unsaved_title_saves_and_opens_the_clicked_task(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- TODO parent\n  SCHEDULED: <2026-12-01 Tue>\n  - TODO child\n    SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.run_until_parked();
+    let child_id = window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let parent = app.tasks.iter().position(|t| t.title == "parent").unwrap();
+            let child = app.tasks.iter().position(|t| t.title == "child").unwrap();
+            let child_id = app.tasks[child].id().clone();
+            app.show_editor(parent, window, cx);
+            app.editor.as_ref().unwrap().input.update(cx, |input, cx| {
+                input.set_value("parent renamed", window, cx)
+            });
+            app.show_editor(child, window, cx);
+            child_id
+        })
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let app = view.read(cx);
+        assert!(app.tasks.iter().any(|t| t.title == "parent renamed"));
+        assert_eq!(
+            app.editor.as_ref().map(|editor| &editor.task),
+            Some(&child_id)
+        );
+    });
+}

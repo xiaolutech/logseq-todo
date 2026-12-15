@@ -181,12 +181,7 @@ fn finishing_a_task_in_overdue_keeps_its_row_only_while_it_leaves(cx: &mut gpui:
     // The row holds its place while it leaves, so the pointer is not left over another task, and
     // it is not filed as finished work in the view either.
     window.update(|_, cx| {
-        assert!(
-            view.read(cx)
-                .motion
-                .as_ref()
-                .is_some_and(|motion| motion.leaving)
-        );
+        assert!(view.read(cx).motions.iter().any(|motion| motion.leaving));
     });
     assert_eq!(
         shown(&view, &mut window),
@@ -198,4 +193,63 @@ fn finishing_a_task_in_overdue_keeps_its_row_only_while_it_leaves(cx: &mut gpui:
         shown(&view, &mut window),
         (Vec::<String>::new(), Vec::new(), 0)
     );
+}
+
+#[gpui::test]
+fn completing_a_row_leaves_other_rows_editable_while_it_leaves(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+    use logseq_todo::tasks::Change;
+
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- TODO first\n  SCHEDULED: <2021-10-22 Fri>\n- TODO second\n  SCHEDULED: <2021-10-22 Fri>\n",
+    );
+    let executor = cx.executor().clone();
+    window
+        .update(|window, cx| view.update(cx, |app, cx| app.switch_view(View::Overdue, window, cx)));
+    window.simulate_keystrokes("j");
+
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let first = app.tasks.iter().position(|t| t.title == "first").unwrap();
+            app.update_graph(Some((first, Change::Status(TaskMarker::Done))), cx);
+        });
+    });
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let first = app.tasks.iter().find(|t| t.title == "first").unwrap();
+        let second = app.tasks.iter().find(|t| t.title == "second").unwrap();
+        assert!(!app.row_editable(first));
+        assert!(app.row_editable(second));
+    });
+
+    executor.advance_clock(std::time::Duration::from_millis(500));
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let second = app.tasks.iter().position(|t| t.title == "second").unwrap();
+            app.update_graph(Some((second, Change::Status(TaskMarker::Done))), cx);
+        });
+    });
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.motions.len(), 2);
+        assert!(app.motions.iter().all(|motion| motion.leaving));
+    });
+
+    // After 1400ms more (1900ms total), the first row has finished leaving while the second stays.
+    executor.advance_clock(std::time::Duration::from_millis(1400));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.motions.len(), 1);
+        assert_eq!(app.motions[0].before.title, "second");
+    });
+
+    executor.advance_clock(std::time::Duration::from_millis(600));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).motions.is_empty()));
 }

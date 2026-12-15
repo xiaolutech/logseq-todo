@@ -55,7 +55,7 @@ impl TodoApp {
         self.filters.search = TaskSearch::new(query);
         self.selected = None;
         self.list_expansion.clear();
-        self.motion = None;
+        self.motions.clear();
         self.external_anchor = None;
         self.list.reset(0);
         cx.notify();

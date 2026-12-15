@@ -34,7 +34,8 @@ impl TodoApp {
         self.view = view;
         self.sync_search_placeholder(window, cx);
         self.calendar_popup = None;
-        self.motion = None;
+        self.motions.clear();
+        self.open_after_save = None;
         self.selected = None;
         self.list.reset(0);
         self.focus.focus(window, cx);
@@ -65,28 +66,34 @@ impl TodoApp {
                     .then_some(index)
                 }),
             );
-            if let Some(motion) = self.motion.as_ref().filter(|motion| motion.leaving)
-                && let Some(index) = self.tasks.iter().position(|task| {
-                    motion.before.same_position(task) && self.filters.matches(task)
+            let mut leaving: Vec<(usize, usize, usize)> = self
+                .motions
+                .iter()
+                .filter(|motion| motion.leaving)
+                .filter_map(|motion| {
+                    let index = self.tasks.iter().position(|task| {
+                        motion.before.same_position(task) && self.filters.matches(task)
+                    })?;
+                    self.entries
+                        .split(|entry| matches!(entry, appearance::Entry::Activity { .. }))
+                        .skip(1)
+                        .enumerate()
+                        .find_map(|(group, old_group)| {
+                            let position = old_group
+                                .iter()
+                                .position(|entry| entry.task_index() == Some(index))?;
+                            Some((group, position, index))
+                        })
                 })
-            {
-                for (group, old_group) in self
-                    .entries
-                    .split(|entry| matches!(entry, appearance::Entry::Activity { .. }))
-                    .skip(1)
-                    .enumerate()
-                {
-                    if let Some(position) = old_group
-                        .iter()
-                        .position(|entry| entry.task_index() == Some(index))
-                    {
-                        if let Some(group) = groups.get_mut(group) {
-                            group.insert(position.min(group.len()), index);
-                        } else {
-                            groups.push(vec![index]);
-                        }
-                        break;
+                .collect();
+            leaving.sort_by_key(|&(group, position, _)| (group, position));
+            for (group, position, index) in leaving {
+                if let Some(group) = groups.get_mut(group) {
+                    if !group.contains(&index) {
+                        group.insert(position.min(group.len()), index);
                     }
+                } else {
+                    groups.push(vec![index]);
                 }
             }
             return groups
@@ -98,13 +105,10 @@ impl TodoApp {
         let mut groups: Vec<(Group, Vec<usize>)> = Vec::new();
         for (index, task) in self.tasks.iter().enumerate() {
             let before = self
-                .motion
-                .as_ref()
+                .row_motion(task)
                 .filter(|motion| {
-                    motion.before.same_position(task)
-                        && self
-                            .view
-                            .includes(&motion.before, self.today, self.horizon())
+                    self.view
+                        .includes(&motion.before, self.today, self.horizon())
                 })
                 .map(|motion| &motion.before);
             if (before.is_none() && !self.view.includes(task, self.today, self.horizon()))
@@ -134,10 +138,7 @@ impl TodoApp {
     pub(super) fn completed_indices(&self) -> impl Iterator<Item = usize> + '_ {
         self.tasks.iter().enumerate().filter_map(|(index, task)| {
             (self.completed_in_current_view(task)
-                && !self
-                    .motion
-                    .as_ref()
-                    .is_some_and(|motion| motion.leaving && motion.before.same_position(task))
+                && !self.row_leaving(task)
                 && self.filters.matches(task))
             .then_some(index)
         })

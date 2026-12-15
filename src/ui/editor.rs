@@ -18,11 +18,17 @@ const MAX_REPEAT_COUNT: u32 = 999;
 use super::TodoApp;
 use super::day::{from_civil, to_civil};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum AfterSave {
+    Close,
+    Open(TaskId),
+}
+
 pub(super) struct Editor {
     pub(super) task: TaskId,
     pub(super) input: Entity<TextareaState>,
     pub(super) dates: [Entity<DatePickerState>; 2],
-    pub(super) close_after_save: bool,
+    pub(super) after_save: Option<AfterSave>,
     /// The repeat editor, open only while the reader is setting a rhythm by hand.
     pub(super) repeat: Option<RepeatDraft>,
     _subscriptions: Vec<Subscription>,
@@ -73,13 +79,21 @@ impl TodoApp {
         let Some(id) = self.tasks.get(index).map(|task| task.id().clone()) else {
             return;
         };
-        if self.busy()
-            || self.external_draft.is_some()
+        if self.external_draft.is_some()
             || self.editor.as_ref().is_some_and(|editor| editor.task == id)
         {
             return;
         }
+        if self.busy() {
+            if let Some(editor) = &mut self.editor {
+                editor.after_save = Some(AfterSave::Open(id));
+            }
+            return;
+        }
         if self.save_editor(cx) {
+            if let Some(editor) = &mut self.editor {
+                editor.after_save = Some(AfterSave::Open(id));
+            }
             return;
         }
         let task = &self.tasks[index];
@@ -123,11 +137,12 @@ impl TodoApp {
             );
             picker
         });
+        self.open_after_save = None;
         self.editor = Some(Editor {
             task: id,
             input,
             dates,
-            close_after_save: false,
+            after_save: None,
             repeat: None,
             _subscriptions: subscriptions,
         });
@@ -211,9 +226,10 @@ impl TodoApp {
     }
 
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_after_save = None;
         if self.save_editor(cx) {
             if let Some(editor) = &mut self.editor {
-                editor.close_after_save = true;
+                editor.after_save = Some(AfterSave::Close);
             }
             return;
         }

@@ -111,7 +111,7 @@ pub struct TodoApp {
     _appearance: gpui::Subscription,
     activity: Activity,
     sync_dates: bool,
-    motion: Option<StatusMotion>,
+    motions: Vec<StatusMotion>,
     undo: Option<UndoStatus>,
     completed: Vec<(View, Task)>,
     list_expansion: HashMap<TaskId, bool>,
@@ -121,6 +121,7 @@ pub struct TodoApp {
     external_draft: Option<String>,
     skipped_pages: Vec<PathBuf>,
     sync_title: Option<PendingTitleSync>,
+    open_after_save: Option<TaskId>,
     updates: updates::Updates,
 }
 
@@ -313,7 +314,7 @@ impl TodoApp {
             _appearance,
             activity: Activity::default(),
             sync_dates: false,
-            motion: None,
+            motions: Vec::new(),
             undo: None,
             completed: Vec::new(),
             list_expansion: HashMap::new(),
@@ -323,6 +324,7 @@ impl TodoApp {
             external_draft: None,
             skipped_pages: Vec::new(),
             sync_title: None,
+            open_after_save: None,
             updates,
         }
     }
@@ -331,6 +333,7 @@ impl TodoApp {
         self.graph_generation += 1;
         self.error = None;
         self.editor = None;
+        self.open_after_save = None;
         self.selected = None;
         self.list_expansion.clear();
         // Show the graph and its page before the read finishes, so choosing a folder never looks
@@ -660,7 +663,7 @@ impl TodoApp {
                 );
             }
             "5" => self.switch_view(View::Completed, window, cx),
-            key @ ("j" | "k" | "e" | "enter" | "x" | "w" | "o")
+            key @ ("j" | "k" | "down" | "up" | "e" | "enter" | "x" | "w" | "o")
                 if key != "enter" || self.focus.is_focused(window) =>
             {
                 let rows = self
@@ -679,14 +682,14 @@ impl TodoApp {
                         .position(|(index, _)| self.tasks[*index].id() == selected)
                 });
                 let position = match (key, selected) {
-                    ("j", Some(current)) => (current + 1).min(last),
-                    ("k", Some(current)) => current.saturating_sub(1),
+                    ("j" | "down", Some(current)) => (current + 1).min(last),
+                    ("k" | "up", Some(current)) => current.saturating_sub(1),
                     (_, Some(current)) => current,
                     _ => 0,
                 };
                 let index = rows[position].0;
                 match key {
-                    "j" | "k" => {
+                    "j" | "k" | "down" | "up" => {
                         self.selected = Some(self.tasks[index].id().clone());
                         self.list.scroll_to_reveal_item(rows[position].1);
                         cx.notify();

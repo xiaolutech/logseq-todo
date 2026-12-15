@@ -32,10 +32,7 @@ impl TodoApp {
     ) -> AnyElement {
         let task = &self.tasks[index];
         let preview = preview.map(|group| self.child_preview(group, 0, p, cx));
-        let motion = self
-            .motion
-            .as_ref()
-            .filter(|motion| motion.before.same_position(task));
+        let motion = self.row_motion(task);
         let view_task = motion.map_or(task, |motion| &motion.before);
         TaskRow {
             index,
@@ -45,7 +42,7 @@ impl TodoApp {
                 collapsing: motion.collapsing,
                 height: motion.height,
             }),
-            editable: self.rows_editable(),
+            editable: self.row_editable(task),
             selected: self.selected.as_ref() == Some(task.id()),
             compact: self.compact,
             depth: hierarchy.depth,
@@ -72,8 +69,8 @@ impl TodoApp {
         .into_any_element()
     }
 
-    fn rows_editable(&self) -> bool {
-        !self.busy() && !self.motion.as_ref().is_some_and(|motion| motion.leaving)
+    pub(in crate::ui) fn row_editable(&self, task: &Task) -> bool {
+        !self.busy() && !self.row_leaving(task)
     }
 
     pub(super) fn child_preview(
@@ -83,7 +80,6 @@ impl TodoApp {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> ChildPreview {
-        let editable = self.rows_editable();
         // A nested task previewed here has no row of its own, so it borrows the row's controls: its
         // circle completes it and its title opens it, instead of being text to hunt for elsewhere.
         let lines = group
@@ -98,7 +94,7 @@ impl TodoApp {
                     PreviewTask {
                         status: task.status,
                         priority: task.priority(),
-                        enabled: editable,
+                        enabled: self.row_editable(task),
                         on_complete: events.map(TaskRowEvent::Activate),
                         on_open: events.map(|()| TaskRowEvent::Select),
                     }
@@ -339,7 +335,7 @@ fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
 /// The keys `TodoApp::key_down` binds, in legend order.
 fn shortcuts(lang: Locale) -> Vec<Shortcut> {
     [
-        ("j / k", lang.text("shortcut-move")),
+        ("j/k ↑↓", lang.text("shortcut-move")),
         ("x", lang.text("shortcut-complete")),
         ("w", lang.text("shortcut-work")),
         ("e", lang.text("shortcut-edit")),

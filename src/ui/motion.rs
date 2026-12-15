@@ -1,5 +1,6 @@
 //! Status motion and the undo toast: the animation a finished edit leaves behind.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, FocusHandle, Pixels};
@@ -13,8 +14,10 @@ const LEAVE_HOLD: Duration = Duration::from_millis(1500);
 pub(super) const LEAVE_ANIMATION: Duration = Duration::from_millis(250);
 const UNDO_TIMEOUT: Duration = Duration::from_secs(5);
 
+static NEXT_MOTION: AtomicU64 = AtomicU64::new(0);
+
 pub(super) struct StatusMotion {
-    pub(super) started: Instant,
+    id: u64,
     pub(super) before: Task,
     pub(super) leaving: bool,
     pub(super) collapsing: bool,
@@ -29,6 +32,16 @@ pub(super) struct UndoStatus {
 }
 
 impl TodoApp {
+    pub(super) fn row_motion(&self, task: &Task) -> Option<&StatusMotion> {
+        self.motions
+            .iter()
+            .find(|motion| motion.before.same_position(task))
+    }
+
+    pub(super) fn row_leaving(&self, task: &Task) -> bool {
+        self.row_motion(task).is_some_and(|motion| motion.leaving)
+    }
+
     pub(super) fn animate_status(
         &mut self,
         before: Task,
@@ -51,7 +64,7 @@ impl TodoApp {
         {
             self.completed.push((self.view, after.clone()));
         }
-        let started = Instant::now();
+        let id = NEXT_MOTION.fetch_add(1, Ordering::Relaxed);
         let height = self
             .tasks
             .iter()
@@ -63,8 +76,10 @@ impl TodoApp {
             })
             .and_then(|entry| self.list.bounds_for_item(entry + 1))
             .map(|bounds| bounds.size.height);
-        self.motion = Some(StatusMotion {
-            started,
+        self.motions
+            .retain(|motion| !motion.before.same_position(&before));
+        self.motions.push(StatusMotion {
+            id,
             before,
             leaving,
             collapsing: false,
@@ -80,9 +95,7 @@ impl TodoApp {
                 .await;
             if leaving {
                 this.update(cx, |app, cx| {
-                    if let Some(motion) = &mut app.motion
-                        && motion.started == started
-                    {
+                    if let Some(motion) = app.motions.iter_mut().find(|motion| motion.id == id) {
                         motion.collapsing = true;
                         cx.notify();
                     }
@@ -91,12 +104,9 @@ impl TodoApp {
                 cx.background_executor().timer(LEAVE_ANIMATION).await;
             }
             this.update(cx, |app, cx| {
-                if app
-                    .motion
-                    .as_ref()
-                    .is_some_and(|motion| motion.started == started)
-                {
-                    app.motion = None;
+                let before_len = app.motions.len();
+                app.motions.retain(|motion| motion.id != id);
+                if app.motions.len() != before_len {
                     cx.notify();
                 }
             })
@@ -154,7 +164,8 @@ impl TodoApp {
                 .iter()
                 .position(|current| task.same_position(current))
         {
-            self.motion = None;
+            self.motions
+                .retain(|motion| !motion.before.same_position(&task));
             self.update_graph(Some((index, Change::Undo(Box::new(undo)))), cx);
         }
     }

@@ -273,7 +273,10 @@ impl TodoApp {
             }
         }
         if !changes.is_empty() {
-            self.motion = None;
+            self.motions.clear();
+        }
+        if let Some(id) = &mut self.open_after_save {
+            remap_id(id);
         }
         for command in &mut self.pending {
             if let Command::Edit { id, .. } | Command::Jump(id) = command {
@@ -322,7 +325,8 @@ impl TodoApp {
                         }
                         app.tasks = tasks;
                         app.view = View::Today;
-                        app.motion = None;
+                        app.motions.clear();
+                        app.open_after_save = None;
                         app.undo = None;
                         app.completed.clear();
                         app.activity = activity.unwrap_or_else(|error| {
@@ -737,20 +741,35 @@ impl TodoApp {
         {
             self.editor = None;
         }
-        if edit_ok
-            && let Some(editor) = &self.editor
-            && editor.close_after_save
-            && self.task_index(&editor.task).is_some_and(|index| {
-                editor.input.read(cx).value().trim() == self.tasks[index].editable_text()
-            })
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.after_save.is_some())
         {
-            self.editor = None;
+            if !edit_ok {
+                if let Some(editor) = &mut self.editor {
+                    editor.after_save = None;
+                }
+            } else if let Some(editor) = &self.editor
+                && self.task_index(&editor.task).is_some_and(|index| {
+                    editor.input.read(cx).value().trim() == self.tasks[index].editable_text()
+                })
+            {
+                let next = self
+                    .editor
+                    .take()
+                    .and_then(|mut editor| editor.after_save.take());
+                if let Some(super::editor::AfterSave::Open(id)) = next {
+                    self.open_after_save = Some(id);
+                }
+            }
         }
     }
 
     fn hold_conflicting_draft(&mut self, id: &TaskId, draft: String) {
         self.external_draft = Some(draft);
         self.editor = None;
+        self.open_after_save = None;
         self.quit_after_save = false;
         self.pending.retain(|command| {
             !matches!(command, Command::Edit { id: target, change: Change::Title(_) } if target == id)
