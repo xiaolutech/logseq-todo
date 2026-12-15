@@ -23,6 +23,7 @@ pub(in crate::ui) struct Palette {
     pub(in crate::ui) priority_c: u32,
     pub(in crate::ui) link: u32,
     pub(in crate::ui) green: u32,
+    pub(in crate::ui) green_ink: u32,
     pub(in crate::ui) amber: u32,
     pub(in crate::ui) warning_ink: u32,
 }
@@ -51,6 +52,7 @@ impl Palette {
                 priority_c: 0x6da9e7,
                 link: 0x9bbfff,
                 green: 0x77cbbb,
+                green_ink: 0x77cbbb,
                 amber: 0xf2af48,
                 warning_ink: 0xf2af48,
             }
@@ -76,6 +78,7 @@ impl Palette {
                 priority_c: 0x0a64e6,
                 link: 0x0a64e6,
                 green: 0x2e8b57,
+                green_ink: 0x216640,
                 amber: 0xb8530a,
                 warning_ink: 0xb8530a,
             }

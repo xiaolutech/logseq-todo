@@ -47,7 +47,7 @@ impl RenderOnce for StatusCircle {
             return circle
                 .border_dashed()
                 .border_color(rgb(p.muted))
-                .child(glyph("icons/close.svg", 10., p.muted))
+                .child(glyph("icons/close.svg", 12., p.muted))
                 .into_any_element();
         }
         let ring = self
@@ -116,12 +116,12 @@ pub(super) struct StatusPill {
 }
 
 impl StatusPill {
-    const WIDTH: Pixels = px(72.);
+    const WIDTH: Pixels = px(64.);
 }
 
 fn pill_tone(p: Palette, status: TaskMarker) -> u32 {
     match status_group(status) {
-        TaskMarker::Done => mixed_color(p.green, p.ink, 0.24),
+        TaskMarker::Done => p.green_ink,
         TaskMarker::Canceled => p.muted,
         _ => p.status(status),
     }
