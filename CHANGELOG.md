@@ -2,6 +2,32 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.10] - 2026-12-15
+
+### Changed
+
+- Task status pills line up in a narrower column. DONE is green, and CANCELED has a larger cross and a strikethrough title.
+- Use the Up and Down arrow keys to move the selection in task lists. Switching directly to another task saves any unsaved title first, and a row leaving the list no longer blocks interaction with other rows.
+- Task rows highlight the date that puts them in the current view. Deadline highlighting uses the configured Due Soon window.
+
+### Fixed
+
+- Tasks that repeat daily or more often no longer appear in Today’s Due Soon group before their due date. They still appear in Today when due or overdue.
+- The MCP port and token are saved when you press Enter or leave the field, not while you type. Invalid values show an error without replacing the saved setting.
+
+<!-- lang:zh -->
+
+### 变更
+
+- 任务状态标签在更窄的一列中对齐。DONE 使用绿色，CANCELED 的叉号更大，任务标题带删除线。
+- 在任务列表中，可以用上、下方向键移动选中项。直接切换到另一个任务时，会先保存尚未保存的标题；某一行退出列表时，不再阻挡对其他行的操作。
+- 任务行会高亮决定它出现在当前视图中的日期。截止日期的高亮遵循设置中的近期到期天数。
+
+### 修复
+
+- 每天一次或更频繁重复的任务，不再提前出现在「今天」的近期到期分组中；到期或逾期时仍会显示在「今天」。
+- MCP 端口和令牌在按回车或离开输入框时保存，不再边输入边保存。无效的值会显示错误，不会覆盖已保存的设置。
+
 ## [0.9.9] - 2026-12-14
 
 ### Fixed
