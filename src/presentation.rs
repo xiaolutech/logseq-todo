@@ -315,9 +315,9 @@ pub fn task_group(view: View, task: &Task, today: NaiveDate, horizon: Horizon) -
     match view {
         View::Today if View::Overdue.matches_date(task, today, horizon) => Group::Overdue,
         View::Today
-            if task
-                .effective_date()
-                .is_some_and(|date| horizon.is_due_soon(date, today)) =>
+            if view
+                .matching_date(task, today, horizon)
+                .is_some_and(|(date, _)| horizon.is_due_soon(date, today)) =>
         {
             Group::DueSoon
         }
@@ -1140,6 +1140,44 @@ mod tests {
         assert!(Group::Overdue < Group::DueSoon);
         assert!(Group::DueSoon < Group::Working);
         assert!(Group::Working < Group::Today);
+    }
+
+    #[test]
+    fn today_only_looks_ahead_for_repeats_longer_than_a_day() {
+        let (_graph, tasks) = load(concat!(
+            "- TODO daily\n  SCHEDULED: <2026-12-02 Wed +1d>\n",
+            "- DOING daily and working\n  DEADLINE: <2026-12-02 Wed ++1d>\n",
+            "- TODO hourly\n  DEADLINE: <2026-12-02 Wed 09:00 .+3h>\n",
+            "- TODO twenty-four hours\n  SCHEDULED: <2026-12-02 Wed 09:00 +24h>\n",
+            "- TODO daily with warning\n  DEADLINE: <2026-12-02 Wed +1d/1d>\n",
+            "- TODO twenty-five hours\n  SCHEDULED: <2026-12-02 Wed 09:00 +25h>\n",
+            "- TODO every other day\n  DEADLINE: <2026-12-03 Thu +2d>\n",
+            "- TODO weekly\n  SCHEDULED: <2026-12-02 Wed .+1w>\n",
+            "- TODO monthly\n  DEADLINE: <2026-12-03 Thu ++1m>\n",
+        ));
+        for title in [
+            "daily",
+            "daily and working",
+            "hourly",
+            "twenty-four hours",
+            "daily with warning",
+        ] {
+            let task = task(&tasks, title);
+            let due = day(2026, 12, 2);
+            let late = day(2026, 12, 3);
+            assert!(!View::Today.includes(task, today(), horizon()), "{title}");
+            assert_eq!(View::Today.matching_date(task, today(), horizon()), None);
+            assert_ne!(task_group(View::Today, task, today()), Group::DueSoon);
+            assert!(View::Upcoming.includes(task, today(), horizon()), "{title}");
+            assert!(View::Today.includes(task, due, horizon()), "{title}");
+            assert!(View::Today.includes(task, late, horizon()), "{title}");
+            assert_eq!(task_group(View::Today, task, late), Group::Overdue);
+        }
+        for title in ["twenty-five hours", "every other day", "weekly", "monthly"] {
+            let task = task(&tasks, title);
+            assert!(View::Today.includes(task, today(), horizon()), "{title}");
+            assert_eq!(task_group(View::Today, task, today()), Group::DueSoon);
+        }
     }
 
     #[test]

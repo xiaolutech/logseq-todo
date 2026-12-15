@@ -6,7 +6,7 @@ use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use tempfile::TempDir;
 
 use super::*;
-use crate::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskSearch, View};
+use crate::tasks::{Cadence, Change, Horizon, Repeat, RepeatUnit, TaskSearch, View};
 
 fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
@@ -1171,6 +1171,32 @@ fn a_repeat_without_a_stamp_is_reported_rather_than_inventing_a_date() {
         Some(TaskEditError::RepeatNeedsDate)
     ));
     assert_eq!(fs::read_to_string(file).unwrap(), before);
+}
+
+#[test]
+fn a_completed_daily_repeat_returns_to_today_only_on_its_next_due_day() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(&file, "- TODO Daily\n  SCHEDULED: <2026-12-01 Tue .+1d>\n").unwrap();
+    let today = date(1);
+    let tomorrow = date(2);
+    let horizon = Horizon::default();
+    let task = store.list(today, true).unwrap().remove(0);
+    assert!(View::Today.includes(&task, today, horizon));
+
+    let now = TaskTime::new(JournalDate::new(2026, 12, 1).unwrap(), 12, 0, 0).unwrap();
+    store
+        .edit_with_time(&task, Change::Complete, Some(now))
+        .unwrap();
+    let task = store.list(today, false).unwrap().remove(0);
+    assert_eq!(task.status, TaskMarker::Todo);
+    assert_eq!(task.effective_date(), Some(tomorrow));
+    assert!(
+        !View::Today.includes(&task, today, horizon),
+        "next occurrence still shows in {:?}",
+        crate::presentation::task_group(View::Today, &task, today, horizon),
+    );
+    assert!(View::Upcoming.includes(&task, today, horizon));
+    assert!(View::Today.includes(&task, tomorrow, horizon));
 }
 
 #[test]

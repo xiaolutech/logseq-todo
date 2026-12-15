@@ -1,13 +1,12 @@
 use chrono::NaiveDate;
-use logseq_graph::domain::{PlanningKind, TaskMarker};
+use logseq_graph::domain::{PlanningKind, RepeatUnit, TaskMarker};
 
 use super::task::{DateKind, Task};
 
 /// How far the planning views look ahead, in days after today.
 ///
-/// Today takes its own day plus the next `due_soon` days, Upcoming takes days `1..=upcoming`, and
-/// Someday everything later. The due-soon window never reaches past the Upcoming one: a day beyond
-/// the horizon cannot also be due soon, so no task is in Today and in Someday at the same time.
+/// Today's lookahead is at most `due_soon` days, Upcoming takes days `1..=upcoming`, and Someday
+/// everything later. The due-soon window never reaches past the Upcoming one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Horizon {
     due_soon: i64,
@@ -97,6 +96,9 @@ impl View {
     }
 
     pub fn includes(self, task: &Task, today: NaiveDate, horizon: Horizon) -> bool {
+        if self == Self::Today && repeats_daily_or_faster(task) {
+            return active(task.status) && self.matches_date(task, today, horizon);
+        }
         self.includes_planning(
             task.status,
             task.effective_date(),
@@ -145,7 +147,10 @@ impl View {
         horizon: Horizon,
     ) -> Option<(NaiveDate, DateKind)> {
         task.effective_date_with_kind()
-            .filter(|(date, _)| self.matches_day(*date, today, horizon))
+            .filter(|(date, _)| {
+                self.matches_day(*date, today, horizon)
+                    && (self != Self::Today || *date <= today || !repeats_daily_or_faster(task))
+            })
             .or_else(|| {
                 self.matches_todays_deadline(task.date(PlanningKind::Deadline), today)
                     .then_some((today, DateKind::Deadline))
@@ -178,6 +183,17 @@ impl View {
             Self::Anytime | Self::Completed | Self::Calendar | Self::Status(_) => false,
         }
     }
+}
+
+fn repeats_daily_or_faster(task: &Task) -> bool {
+    [PlanningKind::Scheduled, PlanningKind::Deadline]
+        .into_iter()
+        .filter_map(|kind| task.planned(kind)?.repeat)
+        .any(|repeat| match repeat.every.unit {
+            RepeatUnit::Hour => repeat.every.count <= 24,
+            RepeatUnit::Day => repeat.every.count == 1,
+            RepeatUnit::Week | RepeatUnit::Month | RepeatUnit::Year => false,
+        })
 }
 
 pub(super) fn active(status: TaskMarker) -> bool {
