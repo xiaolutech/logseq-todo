@@ -1094,6 +1094,58 @@ fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn status_pills_leave_the_same_room_for_priority_title_and_metadata(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+    use logseq_graph::domain::TaskMarker;
+
+    let (_tmp, view, mut window) = open_graph(
+        cx,
+        concat!(
+            "- TODO [#A] Plan the review\n  SCHEDULED: <2026-12-01 Tue>\n",
+            "- DOING Write the brief\n  SCHEDULED: <2026-12-01 Tue>\n",
+            "- DONE [#B] Share the brief\n  SCHEDULED: <2026-12-01 Tue>\n",
+            "- CANCELED [#C] Book a second review\n  SCHEDULED: <2026-12-01 Tue>\n",
+            "- IN-PROGRESS Prepare the slides\n  SCHEDULED: <2026-12-01 Tue>\n",
+        ),
+    );
+    let mut expected_columns = None;
+    for (marker, priority_selector) in [
+        (TaskMarker::Todo, "task-priority"),
+        (TaskMarker::Doing, "task-priority-slot"),
+        (TaskMarker::Done, "task-priority"),
+        (TaskMarker::Canceled, "task-priority"),
+        (TaskMarker::InProgress, "task-priority-slot"),
+    ] {
+        window.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.switch_view(View::Status(marker), window, cx);
+            });
+        });
+        window.draw(point(px(0.), px(0.)), size(px(860.), px(550.)), |_, _| {
+            view.clone().into_element()
+        });
+
+        let pill = window.debug_bounds("task-status-pill").unwrap();
+        let priority = window.debug_bounds(priority_selector).unwrap();
+        let title = window.debug_bounds("task-title").unwrap();
+        let metadata = window.debug_bounds("task-metadata").unwrap();
+        assert_eq!(priority.left() - pill.right(), px(8.), "{marker:?}");
+        assert_eq!(title.left() - priority.right(), px(8.), "{marker:?}");
+        assert_eq!(metadata.left(), title.left(), "{marker:?}");
+        let columns = (
+            pill.size.width,
+            priority.size.width,
+            title.left() - pill.left(),
+        );
+        assert_eq!(
+            columns,
+            *expected_columns.get_or_insert(columns),
+            "{marker:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_task_without_priority_keeps_the_slot_and_can_add_one(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 

@@ -82,9 +82,6 @@ impl RenderOnce for TaskRow {
         let narrow = window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH;
         let max_indent = if narrow { 3 } else { 8 };
         let priority = task.priority();
-        // The priority slot is always there (a flag, or its hidden ghost), so titles and metadata
-        // start at the same edge whether or not the task has a priority.
-        let gutter = Tokens::ROW_PRIORITY_GUTTER;
         // A row without dates, progress or an activity stamp keeps one line: the metadata strip is
         // omitted instead of leaving an empty band under every task.
         let scheduled = task.planned(PlanningKind::Scheduled);
@@ -122,75 +119,67 @@ impl RenderOnce for TaskRow {
             palette: p,
         };
         let group: SharedString = format!("bullet-{}", self.index).into();
-        let body = div()
+        let priority_slot = div()
+            .flex_shrink_0()
+            .when_some(priority, |el, priority| {
+                el.child(PriorityChip {
+                    priority,
+                    key: self.index,
+                    enabled: self.editable,
+                    locale: self.locale,
+                    palette: p,
+                    on_change: self.on_event.map(TaskRowEvent::Edit),
+                })
+            })
+            .when(priority.is_none(), |el| {
+                el.debug_selector(|| "task-priority-slot".into())
+                    .child(PriorityGhostChip {
+                        group: group.clone(),
+                        key: self.index,
+                        selected,
+                        enabled: self.editable,
+                        locale: self.locale,
+                        palette: p,
+                        on_change: self.on_event.map(TaskRowEvent::Edit),
+                    })
+            });
+        let content = div()
             .flex_1()
             .min_w_0()
-            .relative()
             .flex()
             .flex_col()
             .gap(Tokens::SPACE_2)
-            // The pill keeps its own column so titles line up whether or not a task is started.
-            .child(div().absolute().left(px(0.)).top(px(0.)).child(StatusPill {
+            .child(TaskTitle {
+                id: ElementId::named_usize("task-title", self.index),
+                text: title,
                 status: task.status,
-                before,
-                enabled: self.editable,
                 palette: p,
-                on_change: activate.clone(),
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(Tokens::SPACE_8)
-                    .pl(px(48.))
-                    .when_some(priority, |el, priority| {
-                        el.child(PriorityChip {
-                            priority,
-                            key: self.index,
-                            enabled: self.editable,
-                            locale: self.locale,
-                            palette: p,
-                            on_change: self.on_event.map(TaskRowEvent::Edit),
-                        })
-                    })
-                    .when(priority.is_none(), |el| {
-                        el.child(div().debug_selector(|| "task-priority-slot".into()).child(
-                            PriorityGhostChip {
-                                group: group.clone(),
-                                key: self.index,
-                                selected,
-                                enabled: self.editable,
-                                locale: self.locale,
-                                palette: p,
-                                on_change: self.on_event.map(TaskRowEvent::Edit),
-                            },
-                        ))
-                    })
-                    .child(TaskTitle {
-                        id: ElementId::named_usize("task-title", self.index),
-                        text: title,
-                        active: task.is_active(),
-                        done: task.status == TaskMarker::Done,
-                        palette: p,
-                    }),
-            )
+            })
             .when(!task.directives().is_empty(), |el| {
-                el.child(div().ml(gutter).child(BlockText {
+                el.child(BlockText {
                     name: "task-row-directives".into(),
                     text: task.directives().to_owned(),
                     clamp_prose: false,
                     locale: self.locale,
                     palette: p,
-                }))
+                })
             })
             .when(has_meta, |el| {
-                el.child(
-                    div()
-                        .ml(gutter)
-                        .debug_selector(|| "task-metadata".into())
-                        .child(meta),
-                )
+                el.child(div().debug_selector(|| "task-metadata".into()).child(meta))
             });
+        let body = div()
+            .flex()
+            .items_start()
+            .gap(Tokens::SPACE_8)
+            .child(StatusPill {
+                status: task.status,
+                before,
+                enabled: self.editable,
+                palette: p,
+                on_change: activate.clone(),
+            })
+            .child(priority_slot)
+            .child(content);
         let row = div()
             .id(("task", self.index))
             .debug_selector(move || format!("task-row-{}", self.index))

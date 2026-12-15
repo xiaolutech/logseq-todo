@@ -2,13 +2,13 @@ use gpui::{
     App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 use logseq_graph::domain::{Priority, TaskMarker};
-use logseq_todo::tasks::status_group;
 
 use super::TaskAction;
 use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront, STEP};
 use super::marker::StatusCircle;
 use super::open::OpenTask;
+use super::title::terminal_title_color;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
@@ -70,10 +70,6 @@ impl RenderOnce for ChildPreview {
             // a finished subtask as finished rather than as one more note.
             let (marker, body, on_click, open) = match line.task {
                 Some(task) => {
-                    let closed = matches!(
-                        status_group(task.status),
-                        TaskMarker::Done | TaskMarker::Canceled
-                    );
                     let marker = div()
                         .debug_selector(move || format!("task-child-complete-{index}"))
                         .child(StatusCircle {
@@ -89,8 +85,8 @@ impl RenderOnce for ChildPreview {
                         .min_w_0()
                         .text_size(Tokens::TEXT_DETAIL_SMALL)
                         .line_height(px(21.))
-                        .text_color(rgb(if closed { p.muted } else { p.ink }))
-                        .when(closed, |el| el.line_through())
+                        .text_color(rgb(terminal_title_color(task.status, p).unwrap_or(p.ink)))
+                        .when(task.status == TaskMarker::Done, |el| el.line_through())
                         .child(BlockText {
                             name: format!("task-child-text-{index}").into(),
                             text: line.text,

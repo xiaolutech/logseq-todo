@@ -287,7 +287,7 @@ impl TodoApp {
             .id("titlebar-drag-region")
             .absolute()
             .top_0()
-            .left(Tokens::ROW_PRIORITY_GUTTER)
+            .left(Tokens::TITLEBAR_LEFT_INSET)
             .right_0()
             .h(Tokens::TITLEBAR_HEIGHT)
             .on_mouse_down(

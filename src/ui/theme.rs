@@ -177,8 +177,8 @@ impl Tokens {
     pub const DETAILS_COLUMN_WIDTH: gpui::Pixels = gpui::px(768.);
     /// Top bar height on macOS.
     pub const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
-    /// Width reserved for the priority slot at the head of a task row.
-    pub const ROW_PRIORITY_GUTTER: gpui::Pixels = gpui::px(80.);
+    /// Left inset of the title bar drag region, to leave room for window controls.
+    pub const TITLEBAR_LEFT_INSET: gpui::Pixels = gpui::px(80.);
     /// Narrow viewport breakpoint: below it, tasks indent less.
     pub const NARROW_VIEWPORT_WIDTH: gpui::Pixels = gpui::px(1040.);
     /// Narrow column used by the calendar filter area and the opening-graph path hint.

@@ -1,5 +1,5 @@
 use gpui::{
-    Animation, AnimationExt as _, App, FontWeight, IntoElement, RenderOnce, Window, div,
+    Animation, AnimationExt as _, App, FontWeight, IntoElement, Pixels, RenderOnce, Window, div,
     prelude::*, px, rgb,
 };
 use logseq_graph::domain::{Priority, TaskMarker};
@@ -43,12 +43,19 @@ impl RenderOnce for StatusCircle {
                 el.cursor_pointer()
                     .on_click(self.on_change.stopping_listener(TaskAction::Complete))
             });
+        if status_group(self.status) == TaskMarker::Canceled {
+            return circle
+                .border_dashed()
+                .border_color(rgb(p.muted))
+                .child(glyph("icons/close.svg", 10., p.muted))
+                .into_any_element();
+        }
         let ring = self
             .priority
             .map_or(mixed_color(p.canvas, p.muted, 0.5), |priority| {
                 p.priority(priority)
             });
-        let checked = p.muted;
+        let checked = p.green;
         let circle = circle.when(
             self.status != TaskMarker::Done
                 && work_status(self.status).is_some_and(|next| next == TaskMarker::Todo),
@@ -108,24 +115,43 @@ pub(super) struct StatusPill {
     pub on_change: EventHandler<TaskAction>,
 }
 
+impl StatusPill {
+    const WIDTH: Pixels = px(72.);
+}
+
+fn pill_tone(p: Palette, status: TaskMarker) -> u32 {
+    match status_group(status) {
+        TaskMarker::Done => mixed_color(p.green, p.ink, 0.24),
+        TaskMarker::Canceled => p.muted,
+        _ => p.status(status),
+    }
+}
+
 impl RenderOnce for StatusPill {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (p, status) = (self.palette, self.status);
-        let tone = p.status(status);
+        let tone = pill_tone(p, status);
         let pill = div()
             .id("row-status")
+            .debug_selector(|| "task-status-pill".into())
             .mt(Tokens::SPACE_4)
+            .w(Self::WIDTH)
             .flex_shrink_0()
             .h(px(17.))
-            .px(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
             .border_1()
             .border_color(rgb(mixed_color(p.canvas, tone, 0.45)))
             .rounded_full()
             .line_height(px(15.))
             .text_size(Tokens::TEXT_TINY)
             .font_weight(FontWeight::SEMIBOLD)
+            .when(status == TaskMarker::Done, |el| {
+                el.bg(mix(p.canvas, p.green, 0.14))
+            })
             .when(status_group(status) == TaskMarker::Canceled, |el| {
-                el.line_through()
+                el.border_dashed()
             })
             .child(status.as_str())
             .when_some(work_status(status).filter(|_| self.enabled), |el, next| {
@@ -134,7 +160,7 @@ impl RenderOnce for StatusPill {
                     .on_click(self.on_change.stopping_listener(TaskAction::Status(next)))
             });
         if let Some(before) = self.before {
-            let previous = p.status(before);
+            let previous = pill_tone(p, before);
             pill.with_animation(
                 "pill-tone",
                 Animation::new(STATUS_ANIMATION).with_easing(ease_out),

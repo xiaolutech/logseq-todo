@@ -2,9 +2,11 @@ use gpui::{
     AnyElement, App, ElementId, InteractiveText, IntoElement, RenderOnce, StyledText, Window, div,
     prelude::*, px, rgb,
 };
+use logseq_graph::domain::TaskMarker;
+use logseq_todo::tasks::status_group;
 
 use super::highlight::{Inline, render_inline};
-use crate::ui::theme::{Palette, Tokens};
+use crate::ui::theme::{Palette, Tokens, mixed_color};
 
 /// Logseq block text with its inline Markdown rendered and its external links clickable.
 ///
@@ -35,13 +37,20 @@ pub(super) fn rich_inline(id: ElementId, inline: Inline) -> AnyElement {
         .into_any_element()
 }
 
+pub(super) fn terminal_title_color(status: TaskMarker, p: Palette) -> Option<u32> {
+    match status_group(status) {
+        TaskMarker::Done => Some(mixed_color(p.muted, p.ink, 0.24)),
+        TaskMarker::Canceled => Some(p.muted),
+        _ => None,
+    }
+}
+
 /// A task title: muted once the task is no longer active and struck through when done.
 #[derive(IntoElement)]
 pub(super) struct TaskTitle {
     pub id: ElementId,
     pub text: String,
-    pub active: bool,
-    pub done: bool,
+    pub status: TaskMarker,
     pub palette: Palette,
 }
 
@@ -50,13 +59,14 @@ impl RenderOnce for TaskTitle {
         let p = self.palette;
         div()
             .debug_selector(|| "task-title".into())
-            .flex_1()
             .min_w_0()
             .line_clamp(2)
             .text_size(Tokens::TEXT_TITLE)
             .line_height(px(24.))
-            .when(!self.active, |el| el.text_color(rgb(p.muted)))
-            .when(self.done, |el| el.line_through())
+            .when_some(terminal_title_color(self.status, p), |el, tone| {
+                el.text_color(rgb(tone))
+            })
+            .when(self.status == TaskMarker::Done, |el| el.line_through())
             .child(rich_text(self.id, self.text, p))
     }
 }
