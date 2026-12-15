@@ -4,7 +4,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px,
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
-use logseq_todo::tasks::{DateKind, Task};
+use logseq_todo::tasks::{DateKind, Task, View};
 
 use super::TaskAction;
 use super::block_text::BlockText;
@@ -58,6 +58,7 @@ pub(in crate::ui) struct TaskRow {
     pub preview: Option<ChildPreview>,
     pub locale: Locale,
     pub today: NaiveDate,
+    pub view: View,
     pub view_date: Option<(NaiveDate, DateKind)>,
     pub activity_time: Option<i64>,
     pub palette: Palette,
@@ -108,6 +109,7 @@ impl RenderOnce for TaskRow {
             progress: self.progress,
             scheduled,
             deadline,
+            view: self.view,
             view_date: self.view_date,
             repeat,
             repeat_token,

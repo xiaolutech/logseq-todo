@@ -9,7 +9,7 @@ use logseq_graph::{
     source::SourceError,
 };
 use logseq_todo::tasks::{
-    Cadence, Repeat, RepeatUnit, TaskEditError, View, write_error, write_state,
+    Cadence, DateKind, Repeat, RepeatUnit, TaskEditError, View, write_error, write_state,
 };
 
 static CATALOGS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/locales");
@@ -263,6 +263,21 @@ impl Locale {
         }
     }
 
+    pub fn view_date_tooltip(self, kind: DateKind, view: View, date: String) -> String {
+        let mut args = FluentArgs::new();
+        args.set(
+            "kind",
+            match kind {
+                DateKind::Scheduled => "scheduled",
+                DateKind::Deadline => "deadline",
+                DateKind::Written => "journal",
+            },
+        );
+        args.set("view", self.view(view));
+        args.set("date", date);
+        self.format("view-date-tooltip", Some(&args))
+    }
+
     /// What the search box says it filters: the search narrows the view, not the whole graph, so
     /// the field names the view it is filtering rather than tasks in general.
     pub fn search_placeholder(self, view: View) -> String {
@@ -464,6 +479,40 @@ mod tests {
             ),
             "无法安装更新（Installed app has no Developer ID team）。可从发布页面下载。"
         );
+    }
+
+    #[test]
+    fn view_date_tooltips_name_the_matching_kind_and_view() {
+        let date = "2026-12-03 12:00";
+        for (kind, view, en, zh) in [
+            (
+                DateKind::Scheduled,
+                View::Today,
+                "Shown in Today because of the scheduled date",
+                "因计划日期出现在今天",
+            ),
+            (
+                DateKind::Deadline,
+                View::Overdue,
+                "Shown in Overdue because of the deadline",
+                "因截止日期出现在已逾期",
+            ),
+            (
+                DateKind::Written,
+                View::Upcoming,
+                "Shown in Upcoming because of the journal date",
+                "因日记日期出现在即将到期",
+            ),
+        ] {
+            assert_eq!(
+                ENGLISH.view_date_tooltip(kind, view, date.to_owned()),
+                format!("{en} ({date})")
+            );
+            assert_eq!(
+                CHINESE.view_date_tooltip(kind, view, date.to_owned()),
+                format!("{zh}（{date}）")
+            );
+        }
     }
 
     #[test]

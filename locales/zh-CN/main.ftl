@@ -139,7 +139,11 @@ deadline = 截止日期
 scheduled-short = 计划
 deadline-short = 截止
 journal-short = 日记
-view-date = 归入依据
+view-date-tooltip = 因{ $kind ->
+    [scheduled] { scheduled }
+    [deadline] { deadline }
+   *[journal] 日记日期
+    }出现在{ $view }（{ $date }）
 scheduled-label = 计划
 deadline-label = 截止
 written = 写于日记

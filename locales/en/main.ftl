@@ -145,7 +145,11 @@ deadline = Deadline
 scheduled-short = Planned
 deadline-short = Due
 journal-short = Journal
-view-date = View date
+view-date-tooltip = Shown in { $view } because of the { $kind ->
+    [scheduled] scheduled date
+    [deadline] deadline
+   *[journal] journal date
+    } ({ $date })
 scheduled-label = SCHEDULED
 deadline-label = DEADLINE
 written = Written here

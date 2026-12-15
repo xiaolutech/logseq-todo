@@ -2,7 +2,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb, rgba};
 use gpui_component::{progress::ProgressCircle, tooltip::Tooltip};
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::{DateKind, Planned, Repeat};
+use logseq_todo::tasks::{DateKind, Planned, Repeat, View};
 
 use crate::locale::Locale;
 use crate::ui::theme::{Palette, Tokens};
@@ -16,6 +16,7 @@ pub(super) struct TaskMeta {
     pub progress: Option<(usize, usize)>,
     pub scheduled: Option<Planned>,
     pub deadline: Option<Planned>,
+    pub view: View,
     pub view_date: Option<(NaiveDate, DateKind)>,
     /// The written repetition, whichever planning field carries it.
     ///
@@ -82,7 +83,7 @@ impl RenderOnce for TaskMeta {
                         row: self.row,
                         date,
                         time,
-                        view_date: self.view_date == Some((date, kind)),
+                        matching_view: (self.view_date == Some((date, kind))).then_some(self.view),
                         active: self.active,
                         today: self.today,
                         locale: self.locale,
@@ -165,7 +166,7 @@ pub(super) struct TaskDate {
     pub date: NaiveDate,
     /// The start time the planning stamp wrote, if any.
     pub time: Option<(u8, u8)>,
-    pub view_date: bool,
+    pub matching_view: Option<View>,
     pub active: bool,
     pub today: NaiveDate,
     pub locale: Locale,
@@ -179,16 +180,17 @@ impl RenderOnce for TaskDate {
         // A deadline carries the urgency; "today" is only calm when it is a plan, not a due date.
         // Overdue first, then every deadline three days out or closer — today included — so the
         // colour warms as the deadline approaches instead of dropping back to blue at day zero.
+        let emphasis = if self.matching_view.is_some() { 48 } else { 20 };
         let (tone, tint, relative) = if self.active && days < 0 {
             (
                 p.red,
-                Some(rgba(p.red << 8 | 20)),
+                Some(rgba(p.red << 8 | emphasis)),
                 Some(self.locale.count("overdue-days", (-days) as usize)),
             )
         } else if self.active && self.kind == DateKind::Deadline && days <= 3 {
             (
                 p.amber,
-                Some(rgba(p.amber << 8 | 20)),
+                Some(rgba(p.amber << 8 | emphasis)),
                 Some(match days {
                     0 => self.locale.text("today"),
                     1 => self.locale.text("tomorrow"),
@@ -198,9 +200,15 @@ impl RenderOnce for TaskDate {
         } else if self.active && days == 0 {
             (
                 p.blue,
-                Some(rgb(p.blue_tint)),
+                Some(if self.matching_view.is_some() {
+                    rgba(p.blue << 8 | emphasis)
+                } else {
+                    rgb(p.blue_tint)
+                }),
                 Some(self.locale.text("today")),
             )
+        } else if self.matching_view.is_some() {
+            (p.blue, Some(rgba(p.blue << 8 | emphasis)), None)
         } else {
             (p.muted, None, None)
         };
@@ -226,6 +234,10 @@ impl RenderOnce for TaskDate {
                 self.locale.journal(self.date),
             ),
         };
+        let tooltip = match self.matching_view {
+            Some(view) => self.locale.view_date_tooltip(self.kind, view, tooltip),
+            None => tooltip,
+        };
         let prefix = self.locale.text(prefix);
         let label = relative.unwrap_or_else(|| self.locale.task_date(self.date, self.today));
         let mut chip = div()
@@ -238,7 +250,11 @@ impl RenderOnce for TaskDate {
             .gap(Tokens::SPACE_4)
             .text_size(Tokens::TEXT_SMALL)
             .line_height(px(16.))
-            .text_color(rgb(tone))
+            .text_color(rgb(if self.matching_view.is_some() {
+                p.ink
+            } else {
+                tone
+            }))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
         if let Some(tint) = tint {
             chip = chip
@@ -247,18 +263,10 @@ impl RenderOnce for TaskDate {
                 .py(px(1.))
                 .rounded(Tokens::RADIUS_MD);
         }
-        chip.child(glyph(icon, 10., tone))
-            .child(format!("{prefix} {label}"))
-            .when(self.view_date, |chip| {
-                chip.child(
-                    div()
-                        .debug_selector(move || format!("view-date-{kind}"))
-                        .px(px(4.))
-                        .rounded(Tokens::RADIUS_MD)
-                        .bg(rgb(p.blue_tint))
-                        .text_color(rgb(p.blue))
-                        .child(self.locale.text("view-date")),
-                )
-            })
+        chip.when(self.matching_view.is_some(), |chip| {
+            chip.debug_selector(move || format!("view-date-{kind}"))
+        })
+        .child(glyph(icon, 10., tone))
+        .child(format!("{prefix} {label}"))
     }
 }

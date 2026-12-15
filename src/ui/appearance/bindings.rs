@@ -55,6 +55,7 @@ impl TodoApp {
             preview,
             locale: self.locale,
             today: self.today,
+            view: self.view,
             view_date: (self.view != View::Today || view_task.is_active())
                 .then(|| {
                     self.view
