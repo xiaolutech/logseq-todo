@@ -29,6 +29,7 @@ impl RenderOnce for StatusCircle {
         let done = self.status == TaskMarker::Done;
         let circle = div()
             .id("complete")
+            .debug_selector(|| "task-status-circle".into())
             .size(px(18.))
             .mt(px(3.))
             .flex_shrink_0()
@@ -116,7 +117,25 @@ pub(super) struct StatusPill {
 }
 
 impl StatusPill {
-    const WIDTH: Pixels = px(64.);
+    const PADDING: Pixels = Tokens::SPACE_4;
+
+    fn width(window: &Window) -> Pixels {
+        let mut text = window.text_style();
+        text.font_weight = FontWeight::SEMIBOLD;
+        TaskMarker::ALL
+            .into_iter()
+            .map(|marker| {
+                let label = marker.as_str();
+                window
+                    .text_system()
+                    .layout_line(label, Tokens::TEXT_TINY, &[text.to_run(label.len())], None)
+                    .width
+            })
+            .max()
+            .unwrap_or_default()
+            .ceil()
+            + (Self::PADDING + px(1.)) * 2.
+    }
 }
 
 fn pill_tone(p: Palette, status: TaskMarker) -> u32 {
@@ -128,14 +147,14 @@ fn pill_tone(p: Palette, status: TaskMarker) -> u32 {
 }
 
 impl RenderOnce for StatusPill {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let (p, status) = (self.palette, self.status);
         let tone = pill_tone(p, status);
         let pill = div()
             .id("row-status")
             .debug_selector(|| "task-status-pill".into())
             .mt(Tokens::SPACE_4)
-            .w(Self::WIDTH)
+            .w(Self::width(window))
             .flex_shrink_0()
             .h(px(17.))
             .flex()
@@ -144,6 +163,7 @@ impl RenderOnce for StatusPill {
             .border_1()
             .border_color(rgb(mixed_color(p.canvas, tone, 0.45)))
             .rounded_full()
+            .px(Self::PADDING)
             .line_height(px(15.))
             .text_size(Tokens::TEXT_TINY)
             .font_weight(FontWeight::SEMIBOLD)
@@ -153,7 +173,13 @@ impl RenderOnce for StatusPill {
             .when(status_group(status) == TaskMarker::Canceled, |el| {
                 el.border_dashed()
             })
-            .child(status.as_str())
+            .child(
+                div()
+                    .debug_selector(|| "task-status-label".into())
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .child(status.as_str()),
+            )
             .when_some(work_status(status).filter(|_| self.enabled), |el, next| {
                 el.cursor_pointer()
                     .hover(move |el| el.bg(rgb(p.hover)))

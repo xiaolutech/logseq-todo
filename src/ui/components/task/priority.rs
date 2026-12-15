@@ -1,5 +1,6 @@
 use gpui::{
-    App, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
+    App, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window, div, prelude::*, px,
+    rgb,
 };
 use gpui_component::{
     Disableable,
@@ -12,6 +13,8 @@ use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::glyph;
+
+pub(super) const PRIORITY_WIDTH: Pixels = px(24.);
 
 /// The row's priority marker: a coloured flag and its letter, at the head of the title line.
 /// The detail chip and the compact menu reuse the same marker, so a priority has one look.
@@ -66,7 +69,7 @@ impl RenderOnce for PriorityChip {
                 .ghost()
                 .mt(px(4.))
                 .h(px(20.))
-                .w(px(24.))
+                .w(PRIORITY_WIDTH)
                 .px(px(0.))
                 .child(priority_flag(self.priority, self.palette))
                 .accessibility_label(format!(
@@ -141,7 +144,7 @@ impl RenderOnce for PriorityGhostChip {
                 .ghost()
                 .mt(px(4.))
                 .h(px(20.))
-                .w(px(24.))
+                .w(PRIORITY_WIDTH)
                 .px(px(0.))
                 .opacity(if self.selected {
                     1.

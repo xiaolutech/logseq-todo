@@ -14,7 +14,7 @@ use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
 use super::meta::TaskMeta;
 use super::open::OpenTask;
-use super::priority::{PriorityChip, PriorityGhostChip};
+use super::priority::{PRIORITY_WIDTH, PriorityChip, PriorityGhostChip};
 use super::title::TaskTitle;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
@@ -120,6 +120,7 @@ impl RenderOnce for TaskRow {
         };
         let group: SharedString = format!("bullet-{}", self.index).into();
         let priority_slot = div()
+            .w(PRIORITY_WIDTH)
             .flex_shrink_0()
             .when_some(priority, |el, priority| {
                 el.child(PriorityChip {

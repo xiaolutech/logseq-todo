@@ -1146,6 +1146,101 @@ fn status_pills_leave_the_same_room_for_priority_title_and_metadata(cx: &mut gpu
 }
 
 #[gpui::test]
+fn task_row_slots_align_for_every_status_with_or_without_priority(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+    use logseq_graph::domain::TaskMarker;
+
+    let mut expected = [None; 2];
+    let mut widest_label = [px(0.); 2];
+    for marker in TaskMarker::ALL {
+        let mut title_edges = [px(0.); 2];
+        for (priority_marker, priority_selector) in
+            [("", "task-priority-slot"), ("[#A] ", "task-priority")]
+        {
+            let source = format!("- {} {priority_marker}Task title\n", marker.as_str());
+            let (_tmp, view, mut window) = open_graph_sized(cx, &source, 860., 550.);
+            window.update(|window, cx| {
+                view.update(cx, |app, cx| {
+                    app.switch_view(View::Status(marker), window, cx)
+                });
+            });
+            for (index, (width, height)) in [(860., 550.), (1280., 800.)].into_iter().enumerate() {
+                let viewport = size(px(width), px(height));
+                window.simulate_resize(viewport);
+                window.draw(point(px(0.), px(0.)), viewport, |_, _| {
+                    view.clone().into_element()
+                });
+
+                let scenario =
+                    format!("{marker:?}, priority {priority_marker:?}, {width}x{height}");
+                let [row, circle, status, label, priority, title] = [
+                    "task-row-0",
+                    "task-status-circle",
+                    "task-status-pill",
+                    "task-status-label",
+                    priority_selector,
+                    "task-title",
+                ]
+                .map(|selector| {
+                    window
+                        .debug_bounds(selector)
+                        .unwrap_or_else(|| panic!("{scenario}: missing {selector}"))
+                });
+                assert!(
+                    circle.right() <= status.left(),
+                    "{scenario}: circle and status overlap"
+                );
+                assert!(
+                    status.right() <= priority.left(),
+                    "{scenario}: status and priority overlap"
+                );
+                assert!(
+                    priority.right() <= title.left(),
+                    "{scenario}: priority and title overlap"
+                );
+                assert!(
+                    title.size.width > px(0.),
+                    "{scenario}: no room for the title"
+                );
+                assert!(
+                    status.left() < label.left() && label.right() < status.right(),
+                    "{scenario}: status label does not fit inside its pill"
+                );
+                assert!(
+                    (label.center().x - status.center().x).abs() <= px(1.),
+                    "{scenario}: status label is not centered"
+                );
+                let slots = (
+                    circle.size.width,
+                    status.size.width,
+                    priority.size.width,
+                    title.left() - row.left(),
+                );
+                assert_eq!(slots, *expected[index].get_or_insert(slots), "{scenario}");
+                if priority_marker.is_empty() {
+                    title_edges[index] = title.left();
+                } else {
+                    assert_eq!(title.left(), title_edges[index], "{scenario}");
+                }
+                widest_label[index] = widest_label[index].max(label.size.width);
+            }
+        }
+    }
+    let [narrow, wide] = expected.map(|columns| {
+        let (_, status, priority, _) = columns.unwrap();
+        (status, priority)
+    });
+    assert_eq!(narrow, wide, "fixed slots do not stretch with the window");
+    for label_width in widest_label {
+        let extra = narrow.0 - label_width;
+        assert!(
+            (extra - px(10.)).abs() <= px(1.),
+            "unexpected pill padding: {extra:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_task_without_priority_keeps_the_slot_and_can_add_one(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 
