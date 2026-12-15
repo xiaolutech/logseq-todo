@@ -37,15 +37,16 @@ pub(super) fn rich_inline(id: ElementId, inline: Inline) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn terminal_title_color(status: TaskMarker, p: Palette) -> Option<u32> {
+pub(super) fn style_terminal_title<E: Styled>(el: E, status: TaskMarker, p: Palette) -> E {
     match status_group(status) {
-        TaskMarker::Done => Some(mixed_color(p.muted, p.ink, 0.24)),
-        TaskMarker::Canceled => Some(p.muted),
-        _ => None,
+        TaskMarker::Done => el.text_color(rgb(mixed_color(p.muted, p.ink, 0.24))),
+        TaskMarker::Canceled => el.text_color(rgb(p.muted)),
+        _ => return el,
     }
+    .line_through()
 }
 
-/// A task title: muted once the task is no longer active and struck through when done.
+/// A task title: muted and struck through once done or canceled.
 #[derive(IntoElement)]
 pub(super) struct TaskTitle {
     pub id: ElementId,
@@ -63,10 +64,32 @@ impl RenderOnce for TaskTitle {
             .line_clamp(2)
             .text_size(Tokens::TEXT_TITLE)
             .line_height(px(24.))
-            .when_some(terminal_title_color(self.status, p), |el, tone| {
-                el.text_color(rgb(tone))
-            })
-            .when(self.status == TaskMarker::Done, |el| el.line_through())
+            .map(|el| style_terminal_title(el, self.status, p))
             .child(rich_text(self.id, self.text, p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_titles_are_struck_through_with_distinct_colors() {
+        for p in [Palette::new(false), Palette::new(true)] {
+            let mut done = style_terminal_title(div(), TaskMarker::Done, p);
+            let done = &done.style().text;
+            assert!(done.strikethrough.is_some());
+
+            for status in [TaskMarker::Canceled, TaskMarker::Cancelled] {
+                let mut canceled = style_terminal_title(div(), status, p);
+                let canceled = &canceled.style().text;
+                assert!(canceled.strikethrough.is_some());
+                assert_eq!(canceled.color, Some(rgb(p.muted).into()));
+                assert_ne!(canceled.color, done.color);
+            }
+
+            let mut todo = style_terminal_title(div(), TaskMarker::Todo, p);
+            assert!(todo.style().text.strikethrough.is_none());
+        }
     }
 }

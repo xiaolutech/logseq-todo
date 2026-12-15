@@ -2,7 +2,6 @@ use gpui::{
     AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
     rgb,
 };
-use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
 use super::TaskAction;
@@ -11,7 +10,7 @@ use super::bullet::{Bullet, BulletFront};
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
 use super::open::OpenTask;
-use super::title::{rich_text, terminal_title_color};
+use super::title::{rich_text, style_terminal_title};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
@@ -113,13 +112,7 @@ impl RenderOnce for TaskOutline {
                                         .min_w_0()
                                         .text_size(Tokens::TEXT_DETAIL_SMALL)
                                         .line_height(px(22.))
-                                        .when_some(
-                                            terminal_title_color(task.status, p),
-                                            |el, tone| el.text_color(rgb(tone)),
-                                        )
-                                        .when(task.status == TaskMarker::Done, |el| {
-                                            el.line_through()
-                                        })
+                                        .map(|el| style_terminal_title(el, task.status, p))
                                         .child(rich_text(
                                             ElementId::named_usize("outline-task-text", index),
                                             task.title.clone(),

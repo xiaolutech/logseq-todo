@@ -8,7 +8,7 @@ use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront, STEP};
 use super::marker::StatusCircle;
 use super::open::OpenTask;
-use super::title::terminal_title_color;
+use super::title::style_terminal_title;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
@@ -85,8 +85,8 @@ impl RenderOnce for ChildPreview {
                         .min_w_0()
                         .text_size(Tokens::TEXT_DETAIL_SMALL)
                         .line_height(px(21.))
-                        .text_color(rgb(terminal_title_color(task.status, p).unwrap_or(p.ink)))
-                        .when(task.status == TaskMarker::Done, |el| el.line_through())
+                        .text_color(rgb(p.ink))
+                        .map(|el| style_terminal_title(el, task.status, p))
                         .child(BlockText {
                             name: format!("task-child-text-{index}").into(),
                             text: line.text,
