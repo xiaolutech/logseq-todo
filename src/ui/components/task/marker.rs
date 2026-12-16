@@ -118,10 +118,11 @@ pub(super) struct StatusPill {
 
 impl StatusPill {
     const PADDING: Pixels = Tokens::SPACE_4;
+    const WEIGHT: FontWeight = FontWeight::BOLD;
 
     pub(super) fn width(window: &Window) -> Pixels {
         let mut text = window.text_style();
-        text.font_weight = FontWeight::SEMIBOLD;
+        text.font_weight = Self::WEIGHT;
         TaskMarker::ALL
             .into_iter()
             .map(|marker| {
@@ -165,7 +166,7 @@ impl RenderOnce for StatusPill {
             .px(Self::PADDING)
             .line_height(px(15.))
             .text_size(Tokens::TEXT_TINY)
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(Self::WEIGHT)
             .when(status == TaskMarker::Done, |el| {
                 el.bg(mix(p.canvas, p.green, 0.14))
             })

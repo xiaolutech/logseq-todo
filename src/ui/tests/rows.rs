@@ -1114,6 +1114,137 @@ fn row_hover_actions_edit_the_task_without_opening_details(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn task_popover_items_align_with_their_triggers(cx: &mut gpui::TestAppContext) {
+    use gpui::{Bounds, Modifiers, Pixels};
+
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING [#A] Report\n  SCHEDULED: <2026-12-01 Tue> DEADLINE: <2026-12-02 Wed>\n",
+    );
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.workflow = super::super::workflow::Workflow::Todo;
+            cx.notify();
+        })
+    });
+    let open = |window: &mut gpui::VisualTestContext, bounds: Bounds<Pixels>| {
+        window.simulate_click(bounds.center(), Modifiers::default());
+        window.run_until_parked();
+    };
+    let dismiss = |window: &mut gpui::VisualTestContext| {
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+    };
+    let measure = |window: &mut gpui::VisualTestContext,
+                   context: &str,
+                   trigger: Bounds<Pixels>,
+                   choices: &[&'static str]| {
+        for &choice in choices {
+            let delta = window.debug_bounds(choice).unwrap().left() - trigger.left();
+            eprintln!("{context} {choice} left delta: {delta:?}");
+            assert_eq!(delta, px(0.), "{context} {choice}");
+        }
+    };
+    let date_choices = [
+        "date-option-today",
+        "date-option-tomorrow",
+        "date-option-pick",
+        "date-option-clear",
+    ];
+    let priority_choices = [
+        "priority-choice-A",
+        "priority-choice-B",
+        "priority-choice-C",
+        "priority-choice-none",
+    ];
+
+    for (action, surface, choice) in [
+        (
+            "row-action-status",
+            "task-picker-surface",
+            "status-choice-DOING",
+        ),
+        (
+            "row-action-scheduled",
+            "row-planning-menu",
+            "date-option-today",
+        ),
+        (
+            "row-action-deadline",
+            "row-planning-menu",
+            "date-option-today",
+        ),
+    ] {
+        let trigger = window.debug_bounds(action).unwrap();
+        open(&mut window, trigger);
+        let menu = window.debug_bounds(surface).unwrap();
+        let item = window.debug_bounds(choice).unwrap();
+        eprintln!(
+            "{action} item left delta: {:?}; menu right delta: {:?}",
+            item.left() - trigger.left(),
+            menu.right() - trigger.right(),
+        );
+        assert_eq!(menu.right(), trigger.right(), "{action}");
+        if action != "row-action-status" {
+            measure(&mut window, action, item, &date_choices);
+        }
+        dismiss(&mut window);
+    }
+
+    for detail in [false, true] {
+        if detail {
+            window.simulate_keystrokes("j e");
+            window.run_until_parked();
+            let status = window.debug_bounds("task-status-pill").unwrap();
+            open(&mut window, status);
+            measure(
+                &mut window,
+                "detail status",
+                status,
+                &[
+                    "status-choice-TODO",
+                    "status-choice-DOING",
+                    "status-choice-DONE",
+                    "status-choice-CANCELED",
+                ],
+            );
+            dismiss(&mut window);
+        }
+        let priority = window.debug_bounds("priority-flag-content").unwrap();
+        open(&mut window, priority);
+        let priority_context = if detail {
+            "detail priority"
+        } else {
+            "list priority"
+        };
+        measure(&mut window, priority_context, priority, &priority_choices);
+        dismiss(&mut window);
+        for (kind, selector) in [
+            (
+                "scheduled",
+                if detail {
+                    "date-tag-scheduled"
+                } else {
+                    "view-date-scheduled"
+                },
+            ),
+            ("deadline", "date-tag-deadline"),
+        ] {
+            let tag = window.debug_bounds(selector).unwrap();
+            open(&mut window, tag);
+            let context = if detail { "detail" } else { "list" };
+            measure(
+                &mut window,
+                &format!("{context} {kind}"),
+                tag,
+                &date_choices,
+            );
+            dismiss(&mut window);
+        }
+    }
+}
+
+#[gpui::test]
 fn detail_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 

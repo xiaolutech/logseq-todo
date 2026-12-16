@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     input::{RopeExt, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -282,7 +282,7 @@ impl TaskDetails {
             self.task.status,
             Button::new("detail-status")
                 .xsmall()
-                .ghost()
+                .custom(ButtonCustomVariant::new(cx))
                 .w(StatusPill::width(window))
                 .h(px(17.))
                 .px_0()
