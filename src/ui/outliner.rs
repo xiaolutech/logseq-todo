@@ -252,7 +252,14 @@ impl TodoApp {
             return;
         };
         let draft = if editor.block.as_ref().is_some_and(matches) {
-            if refused { editor.block.take() } else { None }
+            if refused {
+                editor.block.take()
+            } else {
+                if let Some(open) = &mut editor.block {
+                    open.queued = None;
+                }
+                None
+            }
         } else {
             let parked = editor.parked.iter().position(matches);
             parked
