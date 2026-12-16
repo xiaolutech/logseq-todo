@@ -17,6 +17,7 @@ mod row;
 mod source;
 mod title;
 
+use chrono::NaiveDate;
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use logseq_todo::tasks::{Repeat, RepeatUnit, Task};
 
@@ -61,6 +62,7 @@ pub(in crate::ui) enum TaskAction {
     Complete,
     Status(TaskMarker),
     Priority(Option<Priority>),
+    Planning(PlanningKind, Option<NaiveDate>),
     /// Set or clear the task's repetition on one planning field.
     ///
     /// The control that opens the picker resolves the field, because it is the one holding the

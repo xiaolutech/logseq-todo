@@ -275,13 +275,16 @@ impl TaskDetails {
             }))
     }
 
-    fn status_control(&self) -> impl IntoElement {
+    fn status_control(&self, window: &Window) -> impl IntoElement {
         let lang = self.locale;
         status_menu(
             self.task.status,
             Button::new("detail-status")
                 .xsmall()
                 .ghost()
+                .w(StatusPill::width(window))
+                .h(px(17.))
+                .px_0()
                 .accessibility_label(format!(
                     "{} {}",
                     lang.text("status"),
@@ -295,6 +298,8 @@ impl TaskDetails {
                     on_change: self.on_event.map(TaskDetailsEvent::Edit),
                 })
                 .disabled(self.busy),
+            self.palette,
+            true,
             &self.on_event.map(TaskDetailsEvent::Edit),
         )
     }
@@ -332,8 +337,8 @@ impl TaskDetails {
                             .flex_shrink_0()
                             .flex()
                             .justify_center()
-                            .mt(px(4.))
-                            .child(self.status_control()),
+                            .mt(px(8.))
+                            .child(self.status_control(window)),
                     )
                     .child(
                         div()

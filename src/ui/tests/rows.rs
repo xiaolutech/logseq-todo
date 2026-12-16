@@ -490,10 +490,9 @@ fn list_and_calendar_toolbars_show_only_search(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn search_matches_inline_tags_across_planning_and_terminal_rows(cx: &mut gpui::TestAppContext) {
-    use gpui::{point, size};
     use logseq_graph::domain::TaskMarker;
 
-    let (_tmp, view, mut window) = open_graph(
+    let (_tmp, view, mut window) = open_rooted_graph(
         cx,
         concat!(
             "- DOING Journal draft #Client\n",
@@ -505,11 +504,6 @@ fn search_matches_inline_tags_across_planning_and_terminal_rows(cx: &mut gpui::T
             "- TODO Later #elsewhere\n",
         ),
     );
-    let draw = |window: &mut gpui::VisualTestContext| {
-        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-            view.clone().into_element()
-        });
-    };
     let titles = |window: &mut gpui::VisualTestContext| {
         window.update(|_, cx| {
             let app = view.read(cx);
@@ -522,7 +516,7 @@ fn search_matches_inline_tags_across_planning_and_terminal_rows(cx: &mut gpui::T
     };
 
     window.simulate_keystrokes("/ c l i e n t");
-    draw(&mut window);
+    window.run_until_parked();
     assert_eq!(
         titles(&mut window),
         [
@@ -532,7 +526,7 @@ fn search_matches_inline_tags_across_planning_and_terminal_rows(cx: &mut gpui::T
         ]
     );
     window.simulate_keystrokes("space j");
-    draw(&mut window);
+    window.run_until_parked();
     window.update(|window, cx| {
         let app = view.read(cx);
         assert!(app.search_focused(window, cx));
@@ -549,10 +543,10 @@ fn search_matches_inline_tags_across_planning_and_terminal_rows(cx: &mut gpui::T
             app.switch_view(View::Status(TaskMarker::Done), window, cx)
         });
     });
-    draw(&mut window);
+    window.run_until_parked();
     assert_eq!(titles(&mut window), ["Journal sent #client"]);
     window.simulate_keystrokes("escape");
-    draw(&mut window);
+    window.run_until_parked();
     assert_eq!(titles(&mut window).len(), 2);
 }
 
@@ -1071,6 +1065,63 @@ fn notes_carry_the_same_open_control_as_their_task(cx: &mut gpui::TestAppContext
         let index = app.task_index(&editor.task).unwrap();
         assert_eq!(app.tasks[index].title, "Parent");
     });
+}
+
+#[gpui::test]
+fn row_hover_actions_edit_the_task_without_opening_details(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Report\n  SCHEDULED: <2026-12-01 Tue> DEADLINE: <2026-12-01 Tue>\n",
+    );
+    let click = |window: &mut gpui::VisualTestContext, selector| {
+        let target = window.debug_bounds(selector).unwrap();
+        window.simulate_click(target.center(), Modifiers::default());
+        window.run_until_parked();
+    };
+    click(&mut window, "row-action-status");
+    assert!(window.debug_bounds("status-choice-CANCELED").is_none());
+    assert_eq!(
+        window
+            .debug_bounds("status-choice-TODO")
+            .unwrap()
+            .size
+            .width,
+        window
+            .debug_bounds("status-choice-DOING")
+            .unwrap()
+            .size
+            .width,
+    );
+    click(&mut window, "status-choice-WAITING");
+    click(&mut window, "row-action-scheduled");
+    click(&mut window, "row-date-tomorrow");
+    click(&mut window, "row-action-deadline");
+    click(&mut window, "row-date-clear");
+    assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("WAITING Report"), "{page}");
+    assert!(page.contains("SCHEDULED: <2026-12-02 Wed>"), "{page}");
+    assert!(!page.contains("DEADLINE:"), "{page}");
+}
+
+#[gpui::test]
+fn detail_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, _view, mut window) = open_rooted_graph(cx, "- DOING Report\n");
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let trigger = window.debug_bounds("task-status-pill").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.run_until_parked();
+    let canceled = window.debug_bounds("status-choice-CANCELED").unwrap();
+    assert_eq!(canceled.size.width, trigger.size.width);
+    window.simulate_click(canceled.center(), Modifiers::default());
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("CANCELED Report"), "{page}");
 }
 
 #[gpui::test]

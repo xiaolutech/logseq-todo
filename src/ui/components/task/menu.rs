@@ -1,10 +1,12 @@
+use chrono::{Days, NaiveDate};
 use gpui::{
     Anchor, App, Div, Entity, FocusHandle, KeyBinding, Role, Stateful, Window, actions, div,
     prelude::*, px, rgb,
 };
 use gpui_component::{
-    Theme,
-    button::Button,
+    Side, Sizable as _, Theme,
+    button::{Button, ButtonVariants as _},
+    calendar::{Calendar, CalendarEvent, CalendarState, Date},
     menu::{DropdownMenu, PopupMenuItem},
     popover::{Popover, PopoverState},
 };
@@ -15,8 +17,10 @@ use logseq_todo::{
 };
 
 use super::TaskAction;
+use super::marker::StatusPill;
 use super::priority::priority_flag;
 use crate::locale::Locale;
+use crate::ui::day::{from_civil, to_civil};
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
@@ -47,6 +51,7 @@ pub(in crate::ui) fn init(cx: &mut App) {
     ]);
 }
 
+#[cfg(test)]
 pub(in crate::ui) fn task_menu_item(
     label: String,
     checked: bool,
@@ -58,23 +63,133 @@ pub(in crate::ui) fn task_menu_item(
         .on_click(on_change.listener(change))
 }
 
-/// Opens every Logseq status from `trigger`, checking the group `status` belongs to.
 pub(super) fn status_menu(
     status: TaskMarker,
     trigger: Button,
+    palette: Palette,
+    detail: bool,
     on_change: &EventHandler<TaskAction>,
 ) -> impl IntoElement + use<> {
     let on_change = on_change.clone();
-    trigger.dropdown_menu(move |menu, _, _| {
-        STATUS_ORDER.into_iter().fold(menu, |menu, marker| {
-            menu.item(task_menu_item(
-                marker.as_str().to_owned(),
-                status_group(status) == marker,
-                TaskAction::Status(marker),
-                &on_change,
-            ))
-        })
+    let anchor = if detail {
+        Anchor::TopLeft
+    } else {
+        Anchor::TopRight
+    };
+    trigger.dropdown_menu_with_anchor(anchor, move |menu, _, _| {
+        STATUS_ORDER
+            .into_iter()
+            .filter(|marker| detail || *marker != TaskMarker::Canceled)
+            .fold(menu.check_side(Side::Right), |menu, marker| {
+                let change = on_change.clone();
+                menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .debug_selector(move || format!("status-choice-{}", marker.as_str()))
+                            .child(StatusPill {
+                                status: marker,
+                                before: None,
+                                enabled: false,
+                                palette,
+                                on_change: change.clone(),
+                            })
+                    })
+                    .accessibility_label(marker.as_str())
+                    .checked(status_group(status) == marker)
+                    .on_click(on_change.listener(TaskAction::Status(marker))),
+                )
+            })
     })
+}
+
+pub(super) fn planning_menu(
+    trigger: Button,
+    kind: PlanningKind,
+    current: Option<NaiveDate>,
+    today: NaiveDate,
+    locale: Locale,
+    on_change: EventHandler<TaskAction>,
+) -> impl IntoElement {
+    let key = match kind {
+        PlanningKind::Scheduled => "scheduled",
+        PlanningKind::Deadline => "deadline",
+    };
+    Popover::new(key)
+        .trigger(trigger)
+        .anchor(Anchor::TopRight)
+        .content(move |_, window, cx| {
+            let popover = cx.entity().downgrade();
+            let on_change = on_change.clone();
+            let pick = EventHandler::new(move |day, window, cx| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                }
+                if current != day {
+                    on_change.emit(TaskAction::Planning(kind, day), window, cx);
+                }
+            });
+            let calendar = window.use_keyed_state(
+                (
+                    "row-planning-calendar",
+                    usize::from(kind == PlanningKind::Deadline),
+                ),
+                cx,
+                |window, cx| {
+                    let calendar = cx.new(|cx| {
+                        let mut calendar = CalendarState::new(window, cx);
+                        calendar.set_date(Date::Single(current.map(to_civil)), window, cx);
+                        calendar
+                    });
+                    let subscription = cx.subscribe_in(&calendar, window, {
+                        let pick = pick.clone();
+                        move |_, _, event, window, cx| {
+                            if let CalendarEvent::Selected(Date::Single(day)) = event {
+                                pick.emit(day.map(from_civil), window, cx);
+                            }
+                        }
+                    });
+                    (calendar, subscription)
+                },
+            );
+            div()
+                .debug_selector(|| "row-planning-menu".into())
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(
+                            [("today", today), ("tomorrow", today + Days::new(1))]
+                                .into_iter()
+                                .map(|(label, day)| {
+                                    div()
+                                        .debug_selector(move || format!("row-date-{label}"))
+                                        .child(
+                                            Button::new(label)
+                                                .small()
+                                                .ghost()
+                                                .label(locale.text(label))
+                                                .on_click(pick.listener(Some(day))),
+                                        )
+                                }),
+                        )
+                        .when(current.is_some(), |el| {
+                            el.child(
+                                div().debug_selector(|| "row-date-clear".into()).child(
+                                    Button::new("clear-date")
+                                        .small()
+                                        .ghost()
+                                        .label(locale.text("clear-date"))
+                                        .on_click(pick.listener(None)),
+                                ),
+                            )
+                        }),
+                )
+                .child(Calendar::new(&calendar.read(cx).0).small().border_0().p_0())
+        })
 }
 
 /// Keyboard selection and focus for one compact picker.

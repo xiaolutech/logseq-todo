@@ -3,6 +3,10 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, ElementId, IntoElement, Pixels, RenderOnce,
     SharedString, Window, div, prelude::*, px,
 };
+use gpui_component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+};
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::{DateKind, Task, View};
 
@@ -12,6 +16,7 @@ use super::bullet::{Bullet, BulletFront, STEP};
 use super::children::ChildPreview;
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
+use super::menu::{planning_menu, status_menu};
 use super::meta::{TaskMeta, TaskProgress};
 use super::open::OpenTask;
 use super::priority::{PRIORITY_WIDTH, PriorityChip, PriorityGhostChip};
@@ -20,7 +25,7 @@ use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
 use crate::ui::theme::{Palette, Tokens};
-use crate::ui::widgets::ease_out;
+use crate::ui::widgets::{ease_out, glyph};
 
 /// A status change the row animates: from `before`, optionally collapsing a row that leaves.
 #[derive(Clone, Copy)]
@@ -67,7 +72,7 @@ pub(in crate::ui) struct TaskRow {
 }
 
 impl RenderOnce for TaskRow {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.palette;
         let task = &self.task;
         let before = self.motion.map(|motion| motion.before);
@@ -78,7 +83,6 @@ impl RenderOnce for TaskRow {
         } else {
             task.title.clone()
         };
-        let preview = self.preview;
         let narrow = window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH;
         let max_indent = if narrow { 3 } else { 8 };
         let priority = task.priority();
@@ -196,15 +200,18 @@ impl RenderOnce for TaskRow {
                     .flex()
                     .items_start()
                     .gap(Tokens::SPACE_8)
-                    .child(StatusPill {
+                    .child(div().mt(Tokens::SPACE_4).flex_shrink_0().child(StatusPill {
                         status: task.status,
                         before,
                         enabled: self.editable,
                         palette: p,
                         on_change: activate.clone(),
-                    })
+                    }))
                     .child(priority_slot)
-                    .child(content),
+                    .child(content)
+                    .when(self.editable, |el| {
+                        el.child(self.hover_actions(group.clone(), window, cx))
+                    }),
             )
             .children(meta_line);
         let row = div()
@@ -256,8 +263,75 @@ impl RenderOnce for TaskRow {
                 body: body.into_any_element(),
                 on_click: Some(self.on_event.map(|()| TaskRowEvent::Select)),
             })
-            .children(preview.filter(|_| self.expanded != Some(false)));
+            .children(self.preview.filter(|_| self.expanded != Some(false)));
         collapse(row.into_any_element(), self.motion, self.compact)
+    }
+}
+
+impl TaskRow {
+    fn hover_actions(
+        &self,
+        group: SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let lang = self.locale;
+        let edit = self.on_event.map(TaskRowEvent::Edit);
+        let focus = window.use_keyed_state(("row-actions-focus", self.index), cx, |_, cx| {
+            cx.focus_handle()
+        });
+        let focus = focus.read(cx);
+        let button = |key, icon| {
+            let label = lang.text(key);
+            Button::new(key)
+                .xsmall()
+                .ghost()
+                .w(px(24.))
+                .px_0()
+                .accessibility_label(label.clone())
+                .tooltip(label)
+                .child(glyph(icon, 14., p.muted))
+        };
+        div()
+            .id("row-actions")
+            .track_focus(focus)
+            .flex()
+            .flex_shrink_0()
+            .mt(Tokens::SPACE_2)
+            .when(!focus.contains_focused(window, cx), |el| {
+                el.opacity(0.).group_hover(group, |style| style.opacity(1.))
+            })
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .children(
+                [
+                    (PlanningKind::Scheduled, "scheduled", "icons/calendar.svg"),
+                    (PlanningKind::Deadline, "deadline", "icons/clock.svg"),
+                ]
+                .map(|(kind, key, icon)| {
+                    div()
+                        .debug_selector(move || format!("row-action-{key}"))
+                        .child(planning_menu(
+                            button(key, icon),
+                            kind,
+                            self.task.date(kind),
+                            self.today,
+                            lang,
+                            edit.clone(),
+                        ))
+                }),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "row-action-status".into())
+                    .child(status_menu(
+                        self.task.status,
+                        button("status", "icons/status.svg"),
+                        p,
+                        false,
+                        &edit,
+                    )),
+            )
     }
 }
 
