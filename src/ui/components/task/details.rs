@@ -149,6 +149,7 @@ impl RenderOnce for TaskDetails {
                             &focus,
                             self.meta(window, cx),
                             window,
+                            cx,
                         ))
                         .when_some(self.error.clone(), |el, error| {
                             el.child(
@@ -275,7 +276,7 @@ impl TaskDetails {
             }))
     }
 
-    fn status_control(&self, window: &Window) -> impl IntoElement {
+    fn status_control(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let lang = self.locale;
         status_menu(
             self.task.status,
@@ -298,13 +299,22 @@ impl TaskDetails {
                     on_change: self.on_event.map(TaskDetailsEvent::Edit),
                 })
                 .disabled(self.busy),
+            super::menu::StatusMenuAnchor::Detail,
             self.palette,
-            true,
             &self.on_event.map(TaskDetailsEvent::Edit),
+            window,
+            cx,
         )
     }
 
-    fn text(&self, title: Option<&str>, focus: &FocusHandle, meta: Div, window: &Window) -> Div {
+    fn text(
+        &self,
+        title: Option<&str>,
+        focus: &FocusHandle,
+        meta: Div,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
         let lang = self.locale;
         // The status pill and, under it on the field line, the progress share one centered column.
         let slot = super::marker::StatusPill::width(window) + px(4.);
@@ -338,7 +348,7 @@ impl TaskDetails {
                             .flex()
                             .justify_center()
                             .mt(px(8.))
-                            .child(self.status_control(window)),
+                            .child(self.status_control(window, cx)),
                     )
                     .child(
                         div()

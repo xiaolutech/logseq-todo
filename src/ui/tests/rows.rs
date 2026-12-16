@@ -1118,6 +1118,7 @@ fn detail_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
     window.run_until_parked();
     let canceled = window.debug_bounds("status-choice-CANCELED").unwrap();
     assert_eq!(canceled.size.width, trigger.size.width);
+    assert_eq!(canceled.left(), trigger.left());
     window.simulate_click(canceled.center(), Modifiers::default());
     window.run_until_parked();
     let page = std::fs::read_to_string(page_path(&graph)).unwrap();
@@ -1315,7 +1316,7 @@ fn a_task_without_priority_keeps_the_slot_and_can_add_one(cx: &mut gpui::TestApp
     window.simulate_click(slot.center(), Modifiers::default());
     window.run_until_parked();
     let choice = window
-        .debug_bounds("priority-choice-2")
+        .debug_bounds("priority-choice-B")
         .expect("the picker lists B");
     window.simulate_click(choice.center(), Modifiers::default());
     window.run_until_parked();

@@ -327,9 +327,11 @@ impl TaskRow {
                     .child(status_menu(
                         self.task.status,
                         button("status", "icons/status.svg"),
+                        super::menu::StatusMenuAnchor::Row(self.index),
                         p,
-                        false,
                         &edit,
+                        window,
+                        cx,
                     )),
             )
     }
