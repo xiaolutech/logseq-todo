@@ -89,7 +89,7 @@ fn mcp_connection_details_are_collapsed_and_the_token_is_masked(cx: &mut gpui::T
     use gpui::{Modifiers, size};
 
     let (app, mut window) = settings_page(cx);
-    window.simulate_resize(size(px(1120.), px(1000.)));
+    window.simulate_resize(size(px(1120.), px(1400.)));
     let advanced = window.debug_bounds("settings-mcp-advanced").unwrap();
     let fields = [
         "settings-mcp-port",
