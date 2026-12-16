@@ -2,6 +2,30 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.11] - 2026-12-16
+
+### Changed
+
+- Edit task fields and outline blocks directly in the task detail view. The breadcrumb lets you open parent tasks, and a progress badge shows subtask completion in both the task list and the detail view.
+- In the task outline, use Enter to add a block, Tab or Shift+Tab to change its indentation, and Backspace to remove an empty block.
+
+### Fixed
+
+- Subtasks can be marked complete again from the task detail view. Editing a note trims surrounding whitespace without removing its properties.
+- Unsaved block drafts are kept when the graph reloads or you leave the task detail view. If an external rename means a subtask title can no longer be saved safely, you can copy the unsaved draft.
+
+<!-- lang:zh -->
+
+### 变更
+
+- 可直接在任务详情中编辑任务字段和大纲块。顶部的面包屑可打开上级任务，任务列表和详情都显示子任务完成进度。
+- 在任务大纲中，按回车添加块，按 Tab 或 Shift+Tab 调整缩进，按退格键删除空块。
+
+### 修复
+
+- 任务详情中的子任务可以再次标记为完成。编辑笔记会去除首尾空白，同时保留笔记属性。
+- 图谱重新加载或离开任务详情时，会保留未保存的块草稿。如果外部重命名导致子任务标题无法安全保存，可以复制未保存的草稿。
+
 ## [0.9.10] - 2026-12-15
 
 ### Changed
