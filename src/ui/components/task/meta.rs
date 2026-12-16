@@ -1,11 +1,14 @@
 use chrono::{DateTime, Local, NaiveDate};
-use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb, rgba};
-use gpui_component::{progress::ProgressCircle, tooltip::Tooltip};
+use gpui::{
+    App, ElementId, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb, rgba,
+};
+use gpui_component::tooltip::Tooltip;
 use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{DateKind, Planned, Repeat, View};
 
+use super::marker::StatusPill;
 use crate::locale::Locale;
-use crate::ui::theme::{Palette, Tokens};
+use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 use crate::ui::widgets::glyph;
 
 /// The planning information aligned under a task's title.
@@ -13,7 +16,6 @@ use crate::ui::widgets::glyph;
 pub(super) struct TaskMeta {
     /// The row this metadata belongs to; date chips need it for a unique hover id.
     pub row: usize,
-    pub progress: Option<(usize, usize)>,
     pub scheduled: Option<Planned>,
     pub deadline: Option<Planned>,
     pub view: View,
@@ -101,25 +103,65 @@ impl RenderOnce for TaskMeta {
                     palette: p,
                 })
             })
-            .when_some(
-                self.progress.filter(|(_, total)| *total > 0),
-                |el, (done, total)| {
-                    el.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(Tokens::SPACE_4)
-                            .child(
-                                ProgressCircle::new("child-progress")
-                                    .size(px(12.))
-                                    .color(rgb(p.muted))
-                                    .value(done as f32 / total as f32 * 100.),
-                            )
-                            .child(format!("{done}/{total}")),
-                    )
-                },
-            )
             .when_some(activity_time, |el, time| el.child(time))
+    }
+}
+
+/// How many of a task's subtasks are complete: a pill the size of the status pill above it,
+/// filled by the finished share, turning green when all are done. It is read-only.
+#[derive(IntoElement)]
+pub(super) struct TaskProgress {
+    pub done: usize,
+    pub total: usize,
+    pub palette: Palette,
+}
+
+impl RenderOnce for TaskProgress {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let p = self.palette;
+        let width = StatusPill::width(window);
+        let finished = self.done >= self.total;
+        let share = (self.done as f32 / self.total as f32).clamp(0., 1.);
+        div()
+            .debug_selector(|| "task-progress".into())
+            .relative()
+            .w(width)
+            .h(px(17.))
+            .flex_shrink_0()
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(if finished {
+                mixed_color(p.canvas, p.green_ink, 0.45)
+            } else {
+                p.line
+            }))
+            .overflow_hidden()
+            .when(share > 0., |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w((width - px(2.)) * share)
+                        .rounded_l(px(8.))
+                        .when(finished, |el| el.rounded_r(px(8.)))
+                        .bg(mix(p.canvas, p.green, 0.22)),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(Tokens::TEXT_TINY)
+                    .line_height(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(if finished { p.green_ink } else { p.ink }))
+                    .child(format!("{}/{}", self.done, self.total)),
+            )
     }
 }
 

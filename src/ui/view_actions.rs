@@ -2,13 +2,14 @@ use std::rc::Rc;
 
 use chrono::NaiveDate;
 use gpui::{App, Context, Window};
+use logseq_graph::domain::PlanningKind;
 use logseq_todo::{
     presentation::CalendarMode,
     tasks::{BlockFold, Change, Repeat, TaskId, View},
 };
 
 use super::TodoApp;
-use super::components::task::{RepeatEditorAction, TaskAction};
+use super::components::task::{BlockTarget, MetaField, RepeatEditorAction, TaskAction};
 use super::events::EventHandler;
 
 /// What the repeat menu's "custom" entry asks for.
@@ -25,6 +26,13 @@ pub(super) enum ViewAction {
     ChooseGraph,
     Navigate(View),
     SelectTask(TaskId),
+    /// Zoom into a task from inside the Zoom, leaving the list's selection where it is.
+    ZoomInto(TaskId),
+    EditBlock(TaskId, BlockTarget),
+    RevealField(MetaField),
+    /// Open or close the calendar under one planning chip of the Zoom.
+    OpenDate(Option<PlanningKind>),
+    SetDate(PlanningKind, Option<NaiveDate>),
     ExpandListSubtasks(TaskId, bool),
     FoldBlock(TaskId, BlockFold, bool),
     EditTask(TaskId, TaskAction),
@@ -34,7 +42,6 @@ pub(super) enum ViewAction {
     /// One change inside that editor: a count, a unit, a cadence, or save/clear/close.
     RepeatEditor(TaskId, RepeatEditorAction),
     CloseDetails,
-    OpenSource(TaskId),
     CalendarDate(NaiveDate),
     CalendarMode(CalendarMode),
     OpenDay(NaiveDate),
@@ -100,14 +107,37 @@ impl TodoApp {
             ViewAction::SelectTask(id) => {
                 if let Some(index) = self.task_index(&id) {
                     self.calendar_popup = None;
-                    // Nested Zoom navigation must not retarget the list's selection.
-                    if self.view != View::Calendar && self.editor.is_none() {
+                    if self.view != View::Calendar {
                         self.selected = Some(id);
                     }
                     self.show_editor(index, window, cx);
                     cx.notify();
                 }
             }
+            ViewAction::ZoomInto(id) => {
+                if let Some(index) = self.task_index(&id) {
+                    self.show_editor(index, window, cx);
+                    cx.notify();
+                }
+            }
+            ViewAction::EditBlock(owner, target) => self.edit_block(owner, target, window, cx),
+            ViewAction::RevealField(field) => {
+                if let Some(editor) = &mut self.editor
+                    && !editor.revealed.contains(&field)
+                {
+                    editor.revealed.push(field);
+                    cx.notify();
+                }
+            }
+            ViewAction::OpenDate(kind) => {
+                if let Some(editor) = &mut self.editor
+                    && editor.date_open != kind
+                {
+                    editor.date_open = kind;
+                    cx.notify();
+                }
+            }
+            ViewAction::SetDate(kind, day) => self.set_planned(kind, day, cx),
             ViewAction::EditTask(id, change) => self.queue_edit(id, change.into(), cx),
             ViewAction::FoldBlock(id, block, collapsed) => {
                 let id = self
@@ -135,7 +165,6 @@ impl TodoApp {
                 }
             }
             ViewAction::CloseDetails => self.close_editor(window, cx),
-            ViewAction::OpenSource(id) => self.jump_to_source(id, cx),
             ViewAction::CalendarDate(date) => self.show_calendar_date(date, cx),
             ViewAction::CalendarMode(mode) => self.switch_calendar_mode(mode, cx),
             ViewAction::OpenDay(day) => {

@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::change::{
-    Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError, write_error,
+    BlockAt, BlockEdit, Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError,
+    write_error,
 };
 use super::task::{
     BlockFold, ChildBullet, OutlineEntry, Task, TaskId, editable_facts, editable_parts,
@@ -266,12 +267,17 @@ impl TaskStore {
                 .metadata
                 .journal_date()
                 .and_then(|day| NaiveDate::from_ymd_opt(day.year() as i32, day.month(), day.day()));
-            task.ancestors = page
-                .ancestors(preorder)
-                .into_iter()
+            let ancestors = page.ancestors(preorder);
+            task.ancestors = ancestors
+                .iter()
                 .map(|parent| parent_title(parent.block.text()).to_owned())
                 .collect();
+            task.ancestor_tasks = ancestors
+                .iter()
+                .map(|parent| identities.get(&parent.block.preorder()).cloned())
+                .collect();
             task.fold.collapsed = page.blocks()[preorder as usize].collapsed;
+            task.page_version = Some(page.version.clone());
             let mut pending: Vec<_> = page.children(preorder).collect();
             pending.reverse();
             let (mut children, mut outline) = (Vec::new(), Vec::new());
@@ -279,7 +285,8 @@ impl TaskStore {
                 let pos = child.block.preorder();
                 let id = identities.get(&pos).cloned();
                 let text = preview_text(&child.editable_text);
-                if text.is_some() || page.children(pos).next().is_some() {
+                let has_children = page.children(pos).next().is_some();
+                if text.is_some() || has_children {
                     let bullet = ChildBullet {
                         text: text.unwrap_or_default(),
                         level: child.block.depth() - task.block.depth(),
@@ -292,6 +299,8 @@ impl TaskStore {
                         task: id.clone(),
                         fold: BlockFold::new(child.block.selector().clone(), child.collapsed),
                         position: u64::from(pos) + 1,
+                        source: child.editable_text.clone(),
+                        has_children,
                     });
                 }
                 if id.is_none() {
@@ -377,6 +386,7 @@ impl TaskStore {
                 self.graph.set_block_collapsed(&block.selector, collapsed)?;
                 return Ok(None);
             }
+            Change::Block(edit) => return self.edit_block(task, edit).map(|()| None),
             Change::Undo(undo) => {
                 self.graph.commit_page(&PageCommit::new(
                     undo.after.page(),
@@ -480,6 +490,83 @@ impl TaskStore {
             }
             _ => None,
         })
+    }
+
+    fn edit_block(&mut self, task: &Task, edit: BlockEdit) -> Result<()> {
+        let live = self.graph.page_versions(task.page())?.into_value();
+        ensure!(
+            live.as_ref().is_some_and(|versions| {
+                let read = task.page_version.as_ref();
+                Some(versions.index()) == read && versions.disk() == read
+            }),
+            TaskEditError::Stale
+        );
+        let outline = task.outline();
+        let entry = |at: &BlockAt| {
+            outline
+                .get(at.index)
+                .filter(|entry| entry.source == at.text)
+                .ok_or(TaskEditError::Stale)
+        };
+        let line = |text: &str| {
+            ensure!(!text.contains(['\n', '\r']), TaskEditError::InvalidTitle);
+            Ok(())
+        };
+        match edit {
+            BlockEdit::Text(at, text) => {
+                self.graph.update_block(&entry(&at)?.fold.selector, &text)?;
+            }
+            BlockEdit::InsertAfter(at, text) => {
+                line(&text)?;
+                let anchor = entry(&at)?.fold.selector.clone();
+                self.graph
+                    .insert_block(MoveTarget::After(anchor), text.trim())?;
+            }
+            BlockEdit::Append(text) => {
+                line(&text)?;
+                self.graph.insert_block(
+                    MoveTarget::LastChildOf(task.block.selector().clone()),
+                    text.trim(),
+                )?;
+            }
+            BlockEdit::Remove(at) => {
+                let target = entry(&at)?;
+                ensure!(
+                    target.task.is_none() && !target.has_children,
+                    TaskEditError::Stale
+                );
+                self.graph.remove_block(&target.fold.selector)?;
+            }
+            BlockEdit::Indent(at) => {
+                let target = entry(&at)?;
+                let level = target.bullet.level;
+                let sibling = outline[..at.index]
+                    .iter()
+                    .rev()
+                    .take_while(|entry| entry.bullet.level >= level)
+                    .find(|entry| entry.bullet.level == level)
+                    .ok_or(TaskEditError::Stale)?;
+                self.graph.move_block(
+                    &target.fold.selector,
+                    MoveTarget::LastChildOf(sibling.fold.selector.clone()),
+                )?;
+            }
+            BlockEdit::Outdent(at) => {
+                let target = entry(&at)?;
+                let level = target.bullet.level;
+                ensure!(level > 1, TaskEditError::Stale);
+                let parent = outline[..at.index]
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.bullet.level < level)
+                    .ok_or(TaskEditError::Stale)?;
+                self.graph.move_block(
+                    &target.fold.selector,
+                    MoveTarget::After(parent.fold.selector.clone()),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn edit_title(&mut self, task: &Task, title: &str) -> Result<()> {

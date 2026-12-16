@@ -564,6 +564,7 @@ impl TodoApp {
             _ => None,
         };
         let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
+        let block_write = super::outliner::Queued::of(&change);
         let operation = cx.background_executor().spawn(async move {
             let (edited, error) = match store.edit(&target, change) {
                 Ok(undo) => (Some((target, undo)), None),
@@ -659,6 +660,9 @@ impl TodoApp {
                         app.error = Some(app.locale.error("error-refresh", error));
                     }
                     Err(_) => {}
+                }
+                if let Some(write) = &block_write {
+                    app.settle_block(before.id(), write, edit_error.is_some() && !written, cx);
                 }
             },
             cx,

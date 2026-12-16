@@ -2,13 +2,13 @@
 
 use gpui::{Context, Entity, Focusable, KeyDownEvent, Subscription, Window, prelude::*};
 use gpui_component::{
-    calendar::Date,
-    date_picker::{DatePickerEvent, DatePickerState, DateTime},
+    calendar::{CalendarEvent, CalendarState, Date},
     input::{InputEvent, TextareaState},
 };
 use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskId};
 
+use super::components::task::MetaField;
 use super::components::task::{RepeatEditorAction, repeat_target};
 
 /// The largest count the editor offers. Logseq's grammar accepts ten digits; a rhythm longer than
@@ -27,10 +27,18 @@ pub(super) enum AfterSave {
 pub(super) struct Editor {
     pub(super) task: TaskId,
     pub(super) input: Entity<TextareaState>,
-    pub(super) dates: [Entity<DatePickerState>; 2],
+    pub(super) dates: [Entity<CalendarState>; 2],
+    /// The planning field whose calendar is open under its chip.
+    pub(super) date_open: Option<PlanningKind>,
     pub(super) after_save: Option<AfterSave>,
     /// The repeat editor, open only while the reader is setting a rhythm by hand.
     pub(super) repeat: Option<RepeatDraft>,
+    /// The outline block being edited in place.
+    pub(super) block: Option<super::outliner::BlockDraft>,
+    /// Closed blocks whose last write has not landed yet.
+    pub(super) parked: Vec<super::outliner::BlockDraft>,
+    /// Empty fields the reader asked to see in the metadata line.
+    pub(super) revealed: Vec<MetaField>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,6 +92,7 @@ impl TodoApp {
         {
             return;
         }
+        self.close_block(cx);
         if self.busy() {
             if let Some(editor) = &mut self.editor {
                 editor.after_save = Some(AfterSave::Open(id));
@@ -119,20 +128,16 @@ impl TodoApp {
         let dates = [PlanningKind::Scheduled, PlanningKind::Deadline].map(|kind| {
             let day = self.tasks[index].date(kind);
             let picker = cx.new(|cx| {
-                let mut picker = DatePickerState::new(window, cx).date_format("%Y-%m-%d");
+                let mut picker = CalendarState::new(window, cx);
                 picker.set_date(Date::Single(day.map(to_civil)), window, cx);
                 picker
             });
             subscriptions.push(
                 cx.subscribe_in(&picker, window, move |app, _, event, _, cx| {
-                    if let DatePickerEvent::Change(DateTime::Single(day)) = event
-                        && let day = day.map(|day| from_civil(day.date()))
-                        && let Some(editor) = &app.editor
-                        && let Some(index) = app.task_index(&editor.task)
-                        && app.tasks[index].date(kind) != day
-                    {
-                        app.update_graph(Some((index, Change::Planning(kind, day))), cx);
-                    }
+                    let CalendarEvent::Selected(Date::Single(day)) = event else {
+                        return;
+                    };
+                    app.set_planned(kind, day.map(from_civil), cx);
                 }),
             );
             picker
@@ -144,9 +149,33 @@ impl TodoApp {
             dates,
             after_save: None,
             repeat: None,
+            block: None,
+            parked: Vec::new(),
+            revealed: Vec::new(),
+            date_open: None,
             _subscriptions: subscriptions,
         });
         self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Write a planning day picked under its chip and close that chip's calendar.
+    pub(super) fn set_planned(
+        &mut self,
+        kind: PlanningKind,
+        day: Option<chrono::NaiveDate>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        editor.date_open = None;
+        let task = editor.task.clone();
+        if let Some(index) = self.task_index(&task)
+            && self.tasks[index].date(kind) != day
+        {
+            self.update_graph(Some((index, Change::Planning(kind, day))), cx);
+        }
         cx.notify();
     }
 
@@ -227,6 +256,7 @@ impl TodoApp {
 
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_after_save = None;
+        self.close_block(cx);
         if self.save_editor(cx) {
             if let Some(editor) = &mut self.editor {
                 editor.after_save = Some(AfterSave::Close);
@@ -244,6 +274,10 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.block_key_down(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self
             .editor
             .as_ref()

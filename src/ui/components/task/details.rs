@@ -1,42 +1,58 @@
 use chrono::{Datelike, Days, NaiveDate};
 use gpui::{
     App, Div, Entity, EntityInputHandler, FocusHandle, Focusable, FontWeight, IntoElement,
-    MouseButton, RenderOnce, Window, div, prelude::*, px, relative, rgb,
+    MouseButton, RenderOnce, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
-    date_picker::{DatePicker, DatePickerState, DateRangePreset},
+    calendar::{Calendar, CalendarState},
     input::{RopeExt, Textarea, TextareaState},
+    menu::{DropdownMenu, PopupMenuItem},
+    popover::Popover,
 };
 use logseq_graph::document::{ContentSection, content_sections};
-use logseq_todo::tasks::{BlockFold, Cadence, RepeatUnit, Task, TaskId};
+use logseq_graph::domain::PlanningKind;
+use logseq_todo::tasks::{BlockFold, Cadence, DateKind, RepeatUnit, Task, TaskId};
 
 use super::TaskAction;
 use super::block_text::BlockText;
 use super::fold::FoldToggle;
-use super::marker::StatusCircle;
+use super::marker::StatusPill;
 use super::menu::{RepeatMenu, RepeatPickerEvent, priority_menu, repeat_menu, status_menu};
-use super::outline::{OutlineRow, TaskOutline};
+use super::meta::{TaskDate, TaskProgress, TaskRepeat};
+use super::outline::{BlockTarget, OutlineDraft, OutlineRow, TaskOutline};
 use super::priority::{priority_flag, priority_ghost};
-use super::source::TaskSource;
+use super::source::{Crumb, TaskSource};
 use crate::locale::Locale;
-use crate::ui::day::to_civil;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
+use crate::ui::widgets::glyph;
 
 #[derive(Clone)]
 pub(in crate::ui) enum TaskDetailsEvent {
     Edit(TaskAction),
     Close,
-    OpenSource,
     Select(TaskId),
+    EditBlock(TaskId, BlockTarget),
+    Reveal(MetaField),
+    OpenDate(Option<PlanningKind>),
+    SetDate(PlanningKind, Option<NaiveDate>),
     EditSubtask(TaskId, TaskAction),
     FoldBlock(BlockFold, bool),
     /// The repeat menu asked for the full editor.
     EditRepeat,
     /// One change inside the hand-written repeat editor.
     RepeatEditor(RepeatEditorAction),
+}
+
+/// A field of the metadata line, shown once it is set or the reader asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum MetaField {
+    Priority,
+    Planned,
+    Due,
+    Repeat,
 }
 
 /// A change the repeat editor asks for. The host owns the draft and the write.
@@ -77,18 +93,24 @@ fn next_occurrence(
     }
 }
 
-/// The full-width task zoom. The caller owns the draft, planning inputs and resolved outline.
+/// The task Zoom page. The caller owns the drafts, planning
+/// inputs and resolved outline.
 #[derive(IntoElement)]
 pub(in crate::ui) struct TaskDetails {
     pub task: Task,
-    /// The page or journal label for the source breadcrumb.
+    /// The page or journal label that starts the breadcrumb.
     pub page: String,
     pub view: String,
+    pub trail: Vec<Crumb>,
     pub outline: Vec<OutlineRow>,
+    pub draft: Option<OutlineDraft>,
+    pub revealed: Vec<MetaField>,
     pub progress: Option<(usize, usize)>,
     pub input: Entity<TextareaState>,
     /// SCHEDULED, then DEADLINE.
-    pub dates: [Entity<DatePickerState>; 2],
+    pub dates: [Entity<CalendarState>; 2],
+    pub date_open: Option<PlanningKind>,
+    pub due_soon_days: i64,
     /// The hand-written repetition being edited, when the reader opened that editor.
     pub repeat: Option<crate::ui::editor::RepeatDraft>,
     pub locale: Locale,
@@ -106,14 +128,6 @@ impl RenderOnce for TaskDetails {
         let focus = input.focus_handle(cx);
         let draft = (!focus.is_focused(window)).then(|| input.value());
         let preview = draft.as_deref().and_then(directive_preview);
-        let source = TaskSource {
-            view: self.view.clone(),
-            page: self.page.clone(),
-            ancestors: self.task.ancestors().to_vec(),
-            locale: self.locale,
-            palette: p,
-            on_open: self.on_event.map(|()| TaskDetailsEvent::OpenSource),
-        };
         // Fixed header: top bar plus the centered title/chips column. It never scrolls.
         let header = div()
             .w_full()
@@ -128,10 +142,14 @@ impl RenderOnce for TaskDetails {
                         .w_full()
                         .max_w(Tokens::DETAILS_COLUMN_WIDTH)
                         .px_6()
+                        .pt_1()
                         .pb_4()
-                        .child(div().ml(px(32.)).mb_2().child(source))
-                        .child(self.text(preview.map(|(headline, _)| headline), &focus))
-                        .child(div().ml(px(32.)).child(self.fields(window, cx)))
+                        .child(self.text(
+                            preview.map(|(headline, _)| headline),
+                            &focus,
+                            self.meta(window, cx),
+                            window,
+                        ))
                         .when_some(self.error.clone(), |el, error| {
                             el.child(
                                 div()
@@ -142,20 +160,8 @@ impl RenderOnce for TaskDetails {
                                     .child(error),
                             )
                         })
-                        .child(
-                            div()
-                                .ml(px(32.))
-                                .mt_1()
-                                .text_xs()
-                                .text_color(rgb(p.faint))
-                                .child(if self.busy {
-                                    self.locale.text("saving")
-                                } else {
-                                    self.locale.text("save-hint")
-                                }),
-                        )
                         .when_some(self.repeat, |el, draft| {
-                            el.child(div().ml(px(32.)).child(self.repeat_editor(draft)))
+                            el.child(div().ml(px(32.)).min_w_0().child(self.repeat_editor(draft)))
                         }),
                 ),
             );
@@ -194,9 +200,11 @@ impl RenderOnce for TaskDetails {
                             )
                         })
                         .when(!self.task.fold().collapsed(), |el| {
-                            el.child(div().ml(px(32.)).mt_3().child(TaskOutline {
+                            el.child(div().mt_3().child(TaskOutline {
                                 locale: self.locale,
                                 rows: std::mem::take(&mut self.outline),
+                                root: self.task.id().clone(),
+                                draft: self.draft.take(),
                                 busy: self.busy,
                                 palette: p,
                                 on_select: self.on_event.map(TaskDetailsEvent::Select),
@@ -206,6 +214,9 @@ impl RenderOnce for TaskDetails {
                                     }),
                                 on_fold: self.on_event.map(|(block, collapsed)| {
                                     TaskDetailsEvent::FoldBlock(block, collapsed)
+                                }),
+                                on_edit: self.on_event.map(|(owner, target)| {
+                                    TaskDetailsEvent::EditBlock(owner, target)
                                 }),
                             }))
                         }),
@@ -235,12 +246,14 @@ fn directive_preview(draft: &str) -> Option<(&str, &str)> {
 }
 
 impl TaskDetails {
+    /// The way out and the outline path: `← Page › … › parent`.
     fn header(&self) -> Div {
-        let lang = self.locale;
+        let (lang, p) = (self.locale, self.palette);
+        let back = format!("{} {}", lang.text("back-to-list"), self.view);
         div()
             .flex()
             .items_center()
-            .justify_between()
+            .gap_2()
             .h(px(52.))
             .px_5()
             .flex_shrink_0()
@@ -248,19 +261,49 @@ impl TaskDetails {
                 Button::new("close-details")
                     .small()
                     .ghost()
-                    .icon(Icon::empty().path("icons/chevron-left.svg"))
-                    .label(self.view.clone())
-                    .accessibility_label(lang.text("back-to-list"))
-                    .tooltip(lang.text("back-to-list"))
+                    .icon(Icon::empty().path("icons/arrow-left.svg"))
+                    .accessibility_label(back.clone())
+                    .tooltip(back)
                     .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
             )
-            // The source breadcrumb and the `o` shortcut are the ways back to Logseq; the header
-            // keeps only the way out, so the top bar stays quiet.
-            .child(div())
+            .child(div().flex_1().min_w_0().child(TaskSource {
+                page: self.page.clone(),
+                trail: self.trail.clone(),
+                locale: lang,
+                palette: p,
+                on_select: self.on_event.map(TaskDetailsEvent::Select),
+            }))
     }
 
-    fn text(&self, title: Option<&str>, focus: &FocusHandle) -> Div {
-        let (lang, p) = (self.locale, self.palette);
+    fn status_control(&self) -> impl IntoElement {
+        let lang = self.locale;
+        status_menu(
+            self.task.status,
+            Button::new("detail-status")
+                .xsmall()
+                .ghost()
+                .accessibility_label(format!(
+                    "{} {}",
+                    lang.text("status"),
+                    self.task.status.as_str()
+                ))
+                .child(StatusPill {
+                    status: self.task.status,
+                    before: None,
+                    enabled: false,
+                    palette: self.palette,
+                    on_change: self.on_event.map(TaskDetailsEvent::Edit),
+                })
+                .disabled(self.busy),
+            &self.on_event.map(TaskDetailsEvent::Edit),
+        )
+    }
+
+    fn text(&self, title: Option<&str>, focus: &FocusHandle, meta: Div, window: &Window) -> Div {
+        let lang = self.locale;
+        // The status pill and, under it on the field line, the progress share one centered column.
+        let slot = super::marker::StatusPill::width(window) + px(4.);
+        let progress = self.progress.filter(|(_, total)| *total > 0);
         let fold = self.task.fold().clone();
         div()
             .relative()
@@ -277,180 +320,192 @@ impl TaskDetails {
                 }))
             })
             .flex()
-            .items_start()
-            .gap(Tokens::SPACE_12)
-            .child(StatusCircle {
-                status: self.task.status,
-                priority: self.task.priority(),
-                before: None,
-                enabled: !self.busy,
-                palette: p,
-                on_change: self.on_event.map(TaskDetailsEvent::Edit),
-            })
+            .flex_col()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .when_some(title, |el, title| {
-                        let input = self.input.clone();
-                        let title_end = title.len();
-                        el.child(
-                            div()
-                                .id("zoom-title-preview")
-                                .debug_selector(|| "zoom-title-preview".into())
-                                .track_focus(focus)
-                                .tab_index(0)
-                                .cursor_text()
-                                .min_h(px(32.))
-                                .text_size(Tokens::TEXT_ZOOM_TITLE)
-                                .line_height(px(32.))
-                                .font_weight(FontWeight::BOLD)
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    input.update(cx, |input, cx| {
-                                        if title_end == 0 && !input.value().starts_with('\n') {
-                                            input.replace_text_in_range(
-                                                Some(0..0),
-                                                "\n",
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                        let end = input.text().offset_to_position(title_end);
-                                        input.set_cursor_position(end, window, cx);
-                                    });
+                    .flex()
+                    .items_start()
+                    .gap(Tokens::SPACE_12)
+                    .child(
+                        div()
+                            .w(slot)
+                            .flex_shrink_0()
+                            .flex()
+                            .justify_center()
+                            .mt(px(4.))
+                            .child(self.status_control()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .when_some(title, |el, title| {
+                                let input = self.input.clone();
+                                let title_end = title.len();
+                                el.child(
+                                    div()
+                                        .id("zoom-title-preview")
+                                        .debug_selector(|| "zoom-title-preview".into())
+                                        .track_focus(focus)
+                                        .tab_index(0)
+                                        .cursor_text()
+                                        .min_h(px(32.))
+                                        .text_size(Tokens::TEXT_ZOOM_TITLE)
+                                        .line_height(px(32.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                            input.update(cx, |input, cx| {
+                                                if title_end == 0
+                                                    && !input.value().starts_with('\n')
+                                                {
+                                                    input.replace_text_in_range(
+                                                        Some(0..0),
+                                                        "\n",
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                                let end =
+                                                    input.text().offset_to_position(title_end);
+                                                input.set_cursor_position(end, window, cx);
+                                            });
+                                        })
+                                        .child(title.to_owned()),
+                                )
+                            })
+                            .when(title.is_none(), |el| {
+                                el.child(
+                                    div().debug_selector(|| "zoom-title-editor".into()).child(
+                                        Textarea::new(&self.input)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .aria_label(lang.text("task-text"))
+                                            .px_0()
+                                            .py_0()
+                                            .text_size(Tokens::TEXT_ZOOM_TITLE)
+                                            .line_height(px(32.))
+                                            .font_weight(FontWeight::BOLD),
+                                    ),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(Tokens::SPACE_12)
+                    .child(
+                        div()
+                            .w(slot)
+                            .flex_shrink_0()
+                            .mt_1()
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when_some(progress, |el, (done, total)| {
+                                el.child(TaskProgress {
+                                    done,
+                                    total,
+                                    palette: self.palette,
                                 })
-                                .child(title.to_owned()),
-                        )
-                    })
-                    .when(title.is_none(), |el| {
-                        el.child(
-                            div().debug_selector(|| "zoom-title-editor".into()).child(
-                                Textarea::new(&self.input)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .aria_label(lang.text("task-text"))
-                                    .px_0()
-                                    .py_0()
-                                    .text_size(Tokens::TEXT_ZOOM_TITLE)
-                                    .line_height(px(32.))
-                                    .font_weight(FontWeight::BOLD),
-                            ),
-                        )
-                    }),
+                            }),
+                    )
+                    .child(div().flex_1().min_w_0().child(meta)),
             )
     }
 
-    /// One wrapping row of field chips: a muted label and its value.
-    fn fields(&self, window: &mut Window, cx: &mut App) -> Div {
+    /// The fields that are set, drawn with the list row's own pieces so a task reads the same in
+    /// both places; each piece opens its editor, and a menu shows an empty field.
+    fn meta(&self, window: &mut Window, cx: &mut App) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let on_change = self.on_event.map(TaskDetailsEvent::Edit);
-        let chip = || {
-            div()
-                .h(px(26.))
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .rounded_full()
-                .border_1()
-                .border_color(rgb(p.line))
-                .bg(rgb(p.panel))
-                .text_size(Tokens::TEXT_BODY_MEDIUM)
-        };
-        let field = |label: String| {
-            div()
-                .text_size(Tokens::TEXT_BODY)
-                .text_color(rgb(p.muted))
-                .child(label)
-        };
-        let priority_label = match self.task.priority() {
-            Some(priority) => format!("{} {}", lang.text("priority"), priority.as_str()),
-            None => format!("{}: {}", lang.text("priority"), lang.text("no-priority")),
-        };
-        let priority = match self.task.priority() {
-            Some(priority) => Button::new("detail-priority")
-                .small()
-                .ghost()
-                .child(priority_flag(priority, p)),
-            None => Button::new("detail-priority")
-                .small()
-                .ghost()
-                .child(priority_ghost(p)),
-        }
-        .accessibility_label(priority_label)
-        .disabled(self.busy);
-        div()
-            .mt_3()
+        let (kind, repeat) = super::repeat_target(&self.task);
+        let set = [
+            (MetaField::Priority, self.task.priority().is_some()),
+            (
+                MetaField::Planned,
+                self.task.date(PlanningKind::Scheduled).is_some(),
+            ),
+            (
+                MetaField::Due,
+                self.task.date(PlanningKind::Deadline).is_some(),
+            ),
+            (MetaField::Repeat, repeat.is_some()),
+        ];
+        let mut row = div()
+            .mt_1()
             .flex()
             .flex_wrap()
+            .min_w_0()
             .items_center()
-            .gap_2()
-            .debug_selector(|| "task-fields".into())
-            .child(
-                chip().child(field(lang.text("status"))).child(status_menu(
-                    self.task.status,
-                    Button::new("detail-status")
-                        .small()
-                        .ghost()
-                        .label(format!("{}  ▾", self.task.status.as_str()))
-                        .disabled(self.busy),
-                    &on_change,
-                )),
-            )
-            .child(
-                chip()
-                    .child(field(lang.text("priority")))
-                    .child(priority_menu(
-                        self.task.priority(),
-                        priority,
-                        usize::MAX,
-                        lang,
-                        &on_change,
-                        window,
-                        cx,
-                    )),
-            )
-            .child(
-                chip()
-                    .child(field(lang.text("scheduled-short")))
-                    .child(self.date_field(&self.dates[0])),
-            )
-            .child(
-                chip()
-                    .child(field(lang.text("deadline-short")))
-                    .child(self.date_field(&self.dates[1])),
-            )
-            .child(
-                chip()
-                    .child(field(lang.text("repeat")))
-                    .child(self.repeat_field(lang, p, window, cx)),
-            )
-            .when_some(self.progress, |el, (completed, total)| {
-                el.child(
-                    chip().child(field(lang.text("progress"))).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w(px(64.))
-                                    .h(px(4.))
-                                    .rounded_full()
-                                    .bg(rgb(p.line))
-                                    .child(
-                                        div()
-                                            .w(relative(completed as f32 / total as f32))
-                                            .h_full()
-                                            .rounded_full()
-                                            .bg(rgb(p.muted)),
-                                    ),
-                            )
-                            .child(format!("{completed}/{total}")),
-                    ),
-                )
-            })
+            .gap_x(px(2.))
+            .gap_y(px(2.))
+            .ml(px(-5.))
+            .text_size(Tokens::TEXT_SMALL)
+            .line_height(px(16.))
+            .text_color(rgb(p.muted))
+            .debug_selector(|| "task-fields".into());
+        let mut missing = Vec::new();
+        for (field, is_set) in set {
+            if !is_set && !self.revealed.contains(&field) {
+                missing.push(field);
+                continue;
+            }
+            row = row.child(match field {
+                MetaField::Priority => {
+                    let trigger = field_button("detail-priority")
+                        .map(|button| match self.task.priority() {
+                            Some(priority) => button.child(priority_flag(priority, p)),
+                            None => button.child(priority_ghost(p)),
+                        })
+                        .accessibility_label(lang.text("priority"))
+                        .disabled(self.busy);
+                    div()
+                        .child(priority_menu(
+                            self.task.priority(),
+                            trigger,
+                            usize::MAX,
+                            lang,
+                            &on_change,
+                            window,
+                            cx,
+                        ))
+                        .into_any_element()
+                }
+                MetaField::Planned => self.date_field(PlanningKind::Scheduled).into_any_element(),
+                MetaField::Due => self.date_field(PlanningKind::Deadline).into_any_element(),
+                MetaField::Repeat => self
+                    .repeat_field(kind, repeat, window, cx)
+                    .into_any_element(),
+            });
+        }
+        if missing.is_empty() {
+            return row;
+        }
+        let on_event = self.on_event.clone();
+        row.child(
+            Button::new("add-property")
+                .xsmall()
+                .ghost()
+                .label(lang.text("add-property"))
+                .disabled(self.busy)
+                .dropdown_menu(move |menu, _, _| {
+                    missing.iter().fold(menu, |menu, &field| {
+                        let name = match field {
+                            MetaField::Priority => "priority",
+                            MetaField::Planned => "scheduled-short",
+                            MetaField::Due => "deadline-short",
+                            MetaField::Repeat => "repeat",
+                        };
+                        menu.item(
+                            PopupMenuItem::new(lang.text(name))
+                                .on_click(on_event.listener(TaskDetailsEvent::Reveal(field))),
+                        )
+                    })
+                }),
+        )
     }
 
     /// The hand-written repeat editor: a count, a unit, and what a completion does.
@@ -499,6 +554,7 @@ impl TaskDetails {
                 )))
                 .debug_selector(move || format!("repeat-cadence-{}", cadence.as_str()))
                 .flex_1()
+                .min_w_0()
                 .p_2()
                 .rounded(Tokens::RADIUS_MD)
                 .border_1()
@@ -601,7 +657,7 @@ impl TaskDetails {
                     .text_color(rgb(p.muted))
                     .child(lang.text("repeat-cadence")),
             )
-            .child(div().flex().gap_2().children(cadences))
+            .child(div().flex().min_w_0().gap_2().children(cadences))
             .child(
                 div()
                     .mt_1()
@@ -664,8 +720,14 @@ impl TaskDetails {
     ///
     /// A task with no repetition offers the same chip with "None" in it, so the control is always
     /// in the same place — a reader who has never set one can still find where to.
-    fn repeat_field(&self, lang: Locale, p: Palette, window: &mut Window, cx: &mut App) -> Div {
-        let (kind, repeat) = super::repeat_target(&self.task);
+    fn repeat_field(
+        &self,
+        kind: logseq_graph::domain::PlanningKind,
+        repeat: Option<logseq_todo::tasks::Repeat>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let (lang, p) = (self.locale, self.palette);
         // Without a stamp there is nowhere to put a repetition, so the control explains that
         // instead of opening a menu whose every choice would fail.
         if repeat.is_none() && self.task.planned(kind).is_none() {
@@ -674,23 +736,54 @@ impl TaskDetails {
                 .text_color(rgb(p.faint))
                 .child(lang.text("repeat-needs-date"));
         }
+        // The list row's repeat, then the cadence it hides, so `++1w` and `.+1w` no longer read
+        // the same; a repetition on the deadline says so, since the row's tooltip is out of sight.
         let label = repeat.map_or_else(
             || lang.text("no-repeat"),
-            |repeat| lang.repeat_rhythm(repeat),
+            |repeat| {
+                format!(
+                    "{} · {}",
+                    lang.repeat_rhythm(repeat),
+                    lang.repeat_cadence(repeat.cadence)
+                )
+            },
         );
-        let trigger = Button::new("detail-repeat")
-            .small()
-            .ghost()
+        let token = self.task.repeater(kind).map(str::to_owned);
+        let trigger = field_button("detail-repeat")
             .accessibility_label(format!("{} {label}", lang.text("repeat")))
-            .child(
-                div()
+            .child(match repeat {
+                Some(repeat) => div()
                     .flex()
                     .items_center()
                     .gap(Tokens::SPACE_4)
-                    .text_color(rgb(if repeat.is_some() { p.ink } else { p.faint }))
-                    .child(label)
-                    .child(div().text_color(rgb(p.faint)).child("▾")),
-            )
+                    .child(TaskRepeat {
+                        repeat,
+                        token,
+                        locale: lang,
+                        palette: p,
+                    })
+                    .child(
+                        div()
+                            .px(px(3.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .text_size(px(10.5))
+                            .line_height(px(14.))
+                            .text_color(rgb(p.blue))
+                            .child(repeat.cadence.as_str()),
+                    )
+                    .when(kind == logseq_graph::domain::PlanningKind::Deadline, |el| {
+                        el.child(lang.text("deadline-short"))
+                    }),
+                None => div()
+                    .flex()
+                    .items_center()
+                    .gap(Tokens::SPACE_4)
+                    .text_color(rgb(p.faint))
+                    .child(glyph("icons/repeat.svg", 10., p.faint))
+                    .child(label),
+            })
             .disabled(self.busy);
         // The menu asks for the editor with its own event; the details pane forwards it to the
         // host, which owns the draft.
@@ -716,28 +809,118 @@ impl TaskDetails {
             ))
     }
 
-    fn date_field(&self, state: &Entity<DatePickerState>) -> Div {
-        let (lang, today) = (self.locale, self.today);
+    /// A planning day as the list row draws it; it opens a calendar with the usual shortcuts.
+    fn date_field(&self, kind: PlanningKind) -> impl IntoElement + use<> {
+        let (lang, p, today) = (self.locale, self.palette, self.today);
+        let (slot, key, icon) = match kind {
+            PlanningKind::Scheduled => (0, "scheduled-short", "icons/calendar.svg"),
+            PlanningKind::Deadline => (1, "deadline-short", "icons/flag.svg"),
+        };
+        let planned = self.task.planned(kind);
+        let spoken = match planned {
+            Some(planned) => format!("{} {}", lang.text(key), planned.day.format("%Y-%m-%d")),
+            None => format!("{} {}", lang.text(key), lang.text("no-date")),
+        };
+        let trigger = field_button(("detail-date", slot))
+            .accessibility_label(spoken)
+            .disabled(self.busy)
+            .map(|button| match planned {
+                Some(planned) => button.child(TaskDate {
+                    kind: match kind {
+                        PlanningKind::Scheduled => DateKind::Scheduled,
+                        PlanningKind::Deadline => DateKind::Deadline,
+                    },
+                    row: usize::MAX,
+                    date: planned.day,
+                    time: planned.time,
+                    matching_view: None,
+                    active: self.task.is_active(),
+                    today,
+                    due_soon_days: self.due_soon_days,
+                    locale: lang,
+                    palette: p,
+                }),
+                None => button.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(Tokens::SPACE_4)
+                        .text_color(rgb(p.faint))
+                        .child(glyph(icon, 10., p.faint))
+                        .child(format!("{} {}", lang.text(key), lang.text("no-date"))),
+                ),
+            });
         let next_week = today + Days::new(7 - u64::from(today.weekday().num_days_from_monday()));
         let presets = [
             (lang.text("today"), today),
             (lang.text("tomorrow"), today + Days::new(1)),
             (lang.text("next-week"), next_week),
         ];
-        div().min_w_0().child(
-            DatePicker::new(state)
-                .small()
-                .appearance(false)
-                .w(px(120.))
-                .placeholder(lang.text("no-date"))
-                .cleanable(true)
-                .disabled(self.busy)
-                .presets(
-                    presets
-                        .into_iter()
-                        .map(|(label, day)| DateRangePreset::single(label, to_civil(day)))
-                        .collect(),
-                ),
-        )
+        let calendar = self.dates[slot].clone();
+        let is_set = planned.is_some();
+        let on_event = self.on_event.clone();
+        let on_open = self.on_event.clone();
+        div()
+            .debug_selector(move || format!("date-field-{slot}"))
+            .child(
+                Popover::new(("detail-date-picker", slot))
+                    .trigger(trigger)
+                    .open(self.date_open == Some(kind))
+                    .on_open_change(move |open, window, cx| {
+                        on_open.emit(TaskDetailsEvent::OpenDate(open.then_some(kind)), window, cx);
+                    })
+                    .content(move |_, _, _| {
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .children(presets.iter().enumerate().map(
+                                        |(i, (label, day))| {
+                                            Button::new(("date-preset", i))
+                                                .small()
+                                                .ghost()
+                                                .label(label.clone())
+                                                .on_click(on_event.listener(
+                                                    TaskDetailsEvent::SetDate(kind, Some(*day)),
+                                                ))
+                                        },
+                                    ))
+                                    .when(is_set, |el| {
+                                        el.child(
+                                            Button::new("date-clear")
+                                                .small()
+                                                .ghost()
+                                                .label(lang.text("clear-date"))
+                                                .on_click(on_event.listener(
+                                                    TaskDetailsEvent::SetDate(kind, None),
+                                                )),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                Calendar::new(&calendar)
+                                    .small()
+                                    .border_0()
+                                    .rounded_none()
+                                    .p_0(),
+                            )
+                    }),
+            )
     }
+}
+
+/// The frame every metadata piece sits in: no chrome until hovered, so the piece itself looks
+/// exactly as it does in the list row.
+fn field_button(id: impl Into<gpui::ElementId>) -> Button {
+    Button::new(id)
+        .xsmall()
+        .ghost()
+        .compact()
+        .h(px(20.))
+        .px(px(5.))
 }
