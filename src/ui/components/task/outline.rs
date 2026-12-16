@@ -9,7 +9,7 @@ use super::TaskAction;
 use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront};
 use super::fold::FoldToggle;
-use super::marker::StatusPill;
+use super::marker::{StatusCircle, StatusPill};
 use super::open::OpenTask;
 use super::title::{rich_text, style_terminal_title};
 use crate::locale::Locale;
@@ -186,6 +186,15 @@ impl RenderOnce for TaskOutline {
                 Some(task) => {
                     let id = task.id().clone();
                     let change = on_change.map(move |action| (id.clone(), action));
+                    let marker = StatusCircle {
+                        status: task.status,
+                        priority: task.priority(),
+                        before: None,
+                        enabled: !busy,
+                        palette: p,
+                        on_change: change.clone(),
+                    }
+                    .into_any_element();
                     let title = match &input {
                         Some(input) => draft_editor(input),
                         None => div()
@@ -221,7 +230,7 @@ impl RenderOnce for TaskOutline {
                         })
                         .child(div().flex_1().min_w_0().child(title))
                         .into_any_element();
-                    (note_dot(p), body)
+                    (marker, body)
                 }
                 None => {
                     let body = match &input {
