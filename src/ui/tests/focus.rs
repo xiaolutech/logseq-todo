@@ -36,6 +36,26 @@ fn row_planning_calendar_can_pick_a_date_with_the_keyboard(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn focused_calendar_buttons_activate_with_enter(cx: &mut gpui::TestAppContext) {
+    let (graph, _view, mut window) =
+        open_rooted_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
+    tab_to_button(&mut window, "scheduled");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    tab_to_button(&mut window, "pick-date");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    tab_to_button(&mut window, "calendar-next-month");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-planning-calendar").is_some());
+    window.simulate_keystrokes("tab tab enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("SCHEDULED: <2027-01-02 Sat>"), "{page}");
+}
+
+#[gpui::test]
 fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
     cx: &mut gpui::TestAppContext,
 ) {
