@@ -8,7 +8,10 @@ use gpui_component::{
 };
 use logseq_graph::domain::Priority;
 
-use super::{TaskAction, menu::priority_menu};
+use super::{
+    TaskAction,
+    menu::{left_aligned_button_content, priority_menu},
+};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
@@ -21,6 +24,7 @@ pub(super) const PRIORITY_WIDTH: Pixels = px(24.);
 pub(super) fn priority_flag(priority: Priority, palette: Palette) -> impl IntoElement + use<> {
     let tone = palette.priority(priority);
     div()
+        .debug_selector(|| "priority-flag-content".into())
         .flex()
         .items_center()
         .justify_start()
@@ -37,6 +41,7 @@ pub(super) fn priority_flag(priority: Priority, palette: Palette) -> impl IntoEl
 /// column as `priority_flag`, so titles line up whether or not a task has a priority.
 pub(super) fn priority_ghost(palette: Palette) -> impl IntoElement + use<> {
     div()
+        .debug_selector(|| "priority-flag-content".into())
         .flex()
         .items_center()
         .justify_start()
@@ -66,8 +71,10 @@ impl RenderOnce for PriorityChip {
                 .h(px(20.))
                 .w(PRIORITY_WIDTH)
                 .px(px(0.))
-                .justify_start()
-                .child(priority_flag(self.priority, self.palette))
+                .child(left_aligned_button_content(priority_flag(
+                    self.priority,
+                    self.palette,
+                )))
                 .accessibility_label(format!(
                     "{} {}",
                     self.locale.text("priority"),
@@ -142,14 +149,13 @@ impl RenderOnce for PriorityGhostChip {
                 .h(px(20.))
                 .w(PRIORITY_WIDTH)
                 .px(px(0.))
-                .justify_start()
                 .opacity(if self.selected {
                     1.
                 } else {
                     resting_ghost(self.palette)
                 })
                 .group_hover(self.group, |style| style.opacity(1.))
-                .child(priority_ghost(self.palette))
+                .child(left_aligned_button_content(priority_ghost(self.palette)))
                 .accessibility_label(label)
                 .disabled(!self.enabled),
             self.key,

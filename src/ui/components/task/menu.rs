@@ -161,6 +161,15 @@ pub(super) fn menu_surface(palette: Palette) -> Div {
         .shadow_md()
 }
 
+pub(super) fn left_aligned_button_content(content: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_start()
+        .child(content)
+}
+
 fn menu_row(id: impl Into<ElementId>, current: bool, palette: Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -242,6 +251,7 @@ fn task_picker(
             let choose_on_enter = choose.clone();
             menu_surface(palette)
                 .id("task-picker-menu")
+                .debug_selector(|| "task-picker-surface".into())
                 .relative()
                 .left(-inset)
                 .track_focus(&focus)

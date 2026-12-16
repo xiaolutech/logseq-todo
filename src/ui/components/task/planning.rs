@@ -11,7 +11,7 @@ use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::DateKind;
 
 use super::{
-    menu::{MENU_GAP, MENU_ITEM_INSET, menu_surface},
+    menu::{MENU_GAP, MENU_ITEM_INSET, left_aligned_button_content, menu_surface},
     meta::TaskDate,
 };
 use crate::{
@@ -151,7 +151,7 @@ impl PlanningMenu {
                         let button = self
                             .row(label, self.current == Some(day), cx)
                             .debug_selector(move || format!("row-date-{label}"))
-                            .child(TaskDate {
+                            .child(left_aligned_button_content(TaskDate {
                                 kind: match self.kind {
                                     PlanningKind::Scheduled => DateKind::Scheduled,
                                     PlanningKind::Deadline => DateKind::Deadline,
@@ -166,7 +166,7 @@ impl PlanningMenu {
                                 locale: self.locale,
                                 palette: self.palette,
                                 preset: Some(label),
-                            });
+                            }));
                         date_choice(label.into(), button, &pick, Some(day))
                     }),
                 )
@@ -174,7 +174,10 @@ impl PlanningMenu {
                     "pick-date".into(),
                     self.row("pick-date", false, cx)
                         .debug_selector(|| "row-date-pick".into())
-                        .child(date_label(glyph_name, pick_date, self.palette)),
+                        .child(left_aligned_button_content(
+                            date_label(glyph_name, pick_date, self.palette)
+                                .debug_selector(|| "date-option-pick".into()),
+                        )),
                     &open_calendar,
                     (),
                 ))
@@ -183,14 +186,15 @@ impl PlanningMenu {
                         "clear-date".into(),
                         self.row("clear-date", false, cx)
                             .debug_selector(|| "row-date-clear".into())
-                            .child(
+                            .child(left_aligned_button_content(
                                 date_label(glyph_name, clear, self.palette)
+                                    .debug_selector(|| "date-option-clear".into())
                                     .pr(px(4.))
                                     .border_1()
                                     .border_dashed()
                                     .border_color(rgb(self.palette.faint))
                                     .rounded(Tokens::RADIUS_SM),
-                            ),
+                            )),
                         &pick,
                         None,
                     ))
@@ -215,7 +219,6 @@ impl PlanningMenu {
             .w_full()
             .h(px(28.))
             .px(px(8.))
-            .justify_start()
             .rounded(Tokens::RADIUS_SM)
     }
 

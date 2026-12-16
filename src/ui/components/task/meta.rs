@@ -396,8 +396,11 @@ impl RenderOnce for TaskDate {
                 .py(px(1.))
                 .rounded(Tokens::RADIUS_MD);
         }
-        chip.when(self.matching_view.is_some(), |chip| {
-            chip.debug_selector(move || format!("view-date-{kind}"))
+        let matching_view = self.matching_view.is_some();
+        chip.debug_selector(move || match self.preset {
+            Some(preset) => format!("date-option-{preset}"),
+            None if matching_view => format!("view-date-{kind}"),
+            None => format!("date-tag-{kind}"),
         })
         .child(glyph(icon, 10., tone))
         .child(format!("{prefix} {label}"))
