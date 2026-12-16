@@ -335,6 +335,8 @@ impl TodoApp {
                         fresh,
                     });
                 }
+                // Logseq drops the spaces around a bullet's text, so the saved text matches it.
+                let text = text.trim().to_owned();
                 if text == anchor {
                     return Some(Committed {
                         index,
