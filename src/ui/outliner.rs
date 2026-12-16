@@ -9,7 +9,7 @@ use gpui::{
     prelude::*,
 };
 use gpui_component::input::{InputEvent, RopeExt, TextareaState};
-use logseq_todo::tasks::{BlockAt, BlockEdit, Change, OutlineEntry, TaskId};
+use logseq_todo::tasks::{BlockAt, BlockEdit, Change, OutlineEntry, Task, TaskId};
 
 use super::TodoApp;
 use super::components::task::{BlockTarget, OUTLINE_BLOCK_CONTEXT, OutlineDraft};
@@ -599,6 +599,63 @@ impl TodoApp {
             .is_some_and(|draft| draft.fresh)
     }
 
+    /// Whether a parked draft still waits on a write, other than `except`'s.
+    pub(super) fn drafts_waiting(&self, except: Option<(&TaskId, &Queued)>) -> bool {
+        self.editor.as_ref().is_some_and(|editor| {
+            editor.parked.iter().any(|draft| {
+                draft.queued.as_ref().is_some_and(|pending| {
+                    except.is_none_or(|(id, write)| &pending.id != id || &pending.write != write)
+                })
+            })
+        })
+    }
+
+    /// A title write gave an idless subtask a new id: its drafts follow it.
+    pub(super) fn retarget_block_drafts(&mut self, from: &TaskId, to: &TaskId) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        for draft in editor.block.iter_mut().chain(editor.parked.iter_mut()) {
+            if draft.task.as_ref() == Some(from) {
+                draft.task = Some(to.clone());
+            }
+        }
+    }
+
+    /// Logseq changed the subtask the open block retitles. Its title is written against what it
+    /// reads now, so the block closes and typed text is offered for copying instead.
+    pub(super) fn close_stale_task_block(&mut self, tasks: &[Task], cx: &Context<Self>) {
+        let Some(draft) = self
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.block.as_ref())
+        else {
+            return;
+        };
+        let Some(id) = &draft.task else {
+            return;
+        };
+        let Some(previous) = self.tasks.iter().find(|task| task.id() == id) else {
+            return;
+        };
+        if tasks
+            .iter()
+            .find(|task| task.id() == id)
+            .is_some_and(|task| previous.same_text(task))
+        {
+            return;
+        }
+        let typed = draft.input.read(cx).value().trim().to_owned();
+        let unsaved = typed != previous.editable_text();
+        self.drop_block();
+        if unsaved {
+            self.external_draft = Some(match self.external_draft.take() {
+                Some(held) => format!("{held}\n{typed}"),
+                None => typed,
+            });
+        }
+    }
+
     /// Close the editor without writing what it holds.
     fn drop_block(&mut self) {
         if let Some(editor) = &mut self.editor {
@@ -609,5 +666,9 @@ impl TodoApp {
 
 /// A new block is one line: Logseq writes a pasted line break as a block of its own.
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }

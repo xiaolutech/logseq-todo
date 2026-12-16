@@ -257,7 +257,8 @@ impl TodoApp {
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_after_save = None;
         self.close_block(cx);
-        if self.save_editor(cx) {
+        // A refused block write reopens its draft, so the Zoom stays until its writes land.
+        if self.save_editor(cx) || self.drafts_waiting(None) {
             if let Some(editor) = &mut self.editor {
                 editor.after_save = Some(AfterSave::Close);
             }
