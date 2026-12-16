@@ -153,7 +153,6 @@ impl RenderOnce for StatusPill {
         let pill = div()
             .id("row-status")
             .debug_selector(|| "task-status-pill".into())
-            .mt(Tokens::SPACE_4)
             .w(Self::width(window))
             .flex_shrink_0()
             .h(px(17.))

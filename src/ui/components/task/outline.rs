@@ -221,13 +221,13 @@ impl RenderOnce for TaskOutline {
                         .flex()
                         .items_start()
                         .gap(Tokens::SPACE_8)
-                        .child(StatusPill {
+                        .child(div().mt(Tokens::SPACE_4).flex_shrink_0().child(StatusPill {
                             status: task.status,
                             before: None,
                             enabled: !busy,
                             palette: p,
                             on_change: change,
-                        })
+                        }))
                         .child(div().flex_1().min_w_0().child(title))
                         .into_any_element();
                     (marker, body)

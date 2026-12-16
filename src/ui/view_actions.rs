@@ -73,6 +73,7 @@ impl From<TaskAction> for Change {
             TaskAction::Complete => Self::Complete,
             TaskAction::Status(status) => Self::Status(status),
             TaskAction::Priority(priority) => Self::Priority(priority),
+            TaskAction::Planning(kind, day) => Self::Planning(kind, day),
             TaskAction::Repeat(kind, repeat) => Self::Repeat(
                 kind,
                 repeat.map(|(cadence, count, unit)| Repeat::new(cadence, count, unit)),
