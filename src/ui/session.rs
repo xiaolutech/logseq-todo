@@ -735,7 +735,7 @@ impl TodoApp {
         }
         self.tasks = tasks;
         // A title edit rewrites an idless task's text, so it gets a new id.
-        if let Some(after) = edited_id.as_ref().filter(|id| *id != target.id()) {
+        if edit_ok && let Some(after) = edited_id.as_ref().filter(|id| *id != target.id()) {
             self.retarget_block_drafts(target.id(), after);
         }
         if let Some(editor) = &mut self.editor
