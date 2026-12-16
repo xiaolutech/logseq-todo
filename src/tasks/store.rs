@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -26,22 +25,6 @@ use super::task::{
     parent_title, preview_text,
 };
 use super::view::status_group;
-
-fn reopen_marker(root: &Path) -> TaskMarker {
-    let Ok(config) = fs::read_to_string(root.join("logseq/config.edn")) else {
-        return TaskMarker::Todo;
-    };
-    if umol_edn::read_string(&config).ok().is_some_and(|config| {
-        config
-            .get_keyword("preferred-workflow")
-            .and_then(|value| value.as_keyword())
-            .is_some_and(|workflow| workflow.as_str().eq_ignore_ascii_case("now"))
-    }) {
-        TaskMarker::Later
-    } else {
-        TaskMarker::Todo
-    }
-}
 
 const URL_COMPONENT: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -121,6 +104,13 @@ impl TaskStore {
 
     pub fn set_preferred_workflow(&self, workflow: PreferredWorkflow) -> Result<()> {
         Ok(self.graph.set_preferred_workflow(workflow)?)
+    }
+
+    fn reopen_marker(&self) -> Result<TaskMarker> {
+        Ok(match self.preferred_workflow()? {
+            PreferredWorkflow::Now => TaskMarker::Later,
+            PreferredWorkflow::Todo => TaskMarker::Todo,
+        })
     }
 
     pub fn skipped_pages(&self) -> impl Iterator<Item = &Path> {
@@ -358,12 +348,12 @@ impl TaskStore {
                 return Ok(None);
             }
             Change::Complete if status_group(task.status) == TaskMarker::Canceled => {
-                TaskEdit::SetMarker(reopen_marker(&self.root))
+                TaskEdit::SetMarker(self.reopen_marker()?)
             }
             // An explicit DONE is also a completion, not a raw marker rewrite.
             Change::Complete | Change::Status(TaskMarker::Done) => TaskEdit::ToggleDone {
                 reopen_as: if task.status == TaskMarker::Done {
-                    reopen_marker(&self.root)
+                    self.reopen_marker()?
                 } else {
                     TaskMarker::Todo
                 },

@@ -897,12 +897,13 @@ fn completing_closes_the_clock_and_unchecking_respects_preferred_workflow() {
     assert!(content.contains("CLOCK: [2000-01-01 Sat 00:00:00]--["));
     assert!(content.contains("] =>  "));
     assert!(!content.contains("* State"));
+    let logseq = store.root().join("logseq");
+    fs::create_dir(&logseq).unwrap();
+    fs::write(logseq.join("config.edn"), "{:preferred-workflow :todo}").unwrap();
     store.edit(&done, Change::Complete).unwrap();
     let todo = store.list(date(1), false).unwrap().remove(0);
     assert_eq!(todo.status, TaskMarker::Todo);
     store.edit(&todo, Change::Complete).unwrap();
-    let logseq = store.root().join("logseq");
-    fs::create_dir(&logseq).unwrap();
     fs::write(
         logseq.join("config.edn"),
         "{:nested {:preferred-workflow :todo}\n :preferred-workflow :now}",
@@ -917,6 +918,44 @@ fn completing_closes_the_clock_and_unchecking_respects_preferred_workflow() {
     assert_eq!(
         fs::read_to_string(file).unwrap(),
         content.replacen("DONE", "LATER", 1)
+    );
+}
+
+#[test]
+fn reopening_uses_the_graph_workflow() {
+    let (_tmp, mut store, file) = fixture();
+    let logseq = store.root().join("logseq");
+    fs::create_dir(&logseq).unwrap();
+    let mut markers = Vec::new();
+    for (config, workflow) in [
+        ("{}", PreferredWorkflow::Now),
+        (r#"{:preferred-workflow "now"}"#, PreferredWorkflow::Now),
+        ("{:preferred-workflow :now}", PreferredWorkflow::Now),
+        ("{:preferred-workflow :todo}", PreferredWorkflow::Todo),
+    ] {
+        fs::write(logseq.join("config.edn"), config).unwrap();
+        assert_eq!(store.preferred_workflow().unwrap(), workflow);
+        fs::write(&file, "- DONE Finished\n- CANCELED Canceled\n").unwrap();
+        for task in store.list(date(1), true).unwrap() {
+            store.edit(&task, Change::Complete).unwrap();
+        }
+        markers.push(
+            store
+                .list(date(1), false)
+                .unwrap()
+                .into_iter()
+                .map(|task| task.status)
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(
+        markers,
+        [
+            [TaskMarker::Later; 2],
+            [TaskMarker::Later; 2],
+            [TaskMarker::Later; 2],
+            [TaskMarker::Todo; 2],
+        ]
     );
 }
 
