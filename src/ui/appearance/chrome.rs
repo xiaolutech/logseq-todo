@@ -162,12 +162,13 @@ impl TodoApp {
             .px_3()
             .py_1()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .rounded(px(6.))
             .bg(rgb(p.blue_tint))
             .text_color(rgb(p.blue_ink))
-            .child(div().flex_1().child(message))
+            .child(div().flex_1().min_w(px(160.)).child(message))
     }
 
     pub(super) fn page_label(&self, task: &Task) -> String {

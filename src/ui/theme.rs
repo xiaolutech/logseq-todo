@@ -182,6 +182,11 @@ impl Tokens {
     pub const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
     /// Left inset of the title bar drag region, to leave room for window controls.
     pub const TITLEBAR_LEFT_INSET: gpui::Pixels = gpui::px(80.);
+    /// From this window width the Zoom opens beside the list instead of over it: the sidebar, a
+    /// list of `ZOOM_LIST_MIN_WIDTH` and a pane wide enough for its field line.
+    pub const ZOOM_PANE_MIN_WIDTH: gpui::Pixels = gpui::px(1180.);
+    /// Narrowest the list gets beside the Zoom pane before a nested row's words stop fitting.
+    pub const ZOOM_LIST_MIN_WIDTH: gpui::Pixels = gpui::px(460.);
     /// Narrow viewport breakpoint: below it, tasks indent less.
     pub const NARROW_VIEWPORT_WIDTH: gpui::Pixels = gpui::px(1040.);
     /// Narrow column used by the calendar filter area and the opening-graph path hint.

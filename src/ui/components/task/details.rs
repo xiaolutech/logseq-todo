@@ -94,7 +94,7 @@ fn next_occurrence(
     }
 }
 
-/// The task Zoom page. The caller owns the drafts, planning
+/// The task Zoom, a whole page or a pane beside the list. The caller owns the drafts, planning
 /// inputs and resolved outline.
 #[derive(IntoElement)]
 pub(in crate::ui) struct TaskDetails {
@@ -104,6 +104,8 @@ pub(in crate::ui) struct TaskDetails {
     pub page: String,
     pub view: String,
     pub trail: Vec<Crumb>,
+    /// Shown beside the list, which stays the way back, so the header offers only a close.
+    pub pane: bool,
     pub outline: Vec<OutlineRow>,
     pub draft: Option<OutlineDraft>,
     pub revealed: Vec<MetaField>,
@@ -247,7 +249,7 @@ fn directive_preview(draft: &str) -> Option<(&str, &str)> {
 }
 
 impl TaskDetails {
-    /// The way out and the outline path: `← Page › … › parent`.
+    /// The way out and the outline path: `← Page › … › parent`, or the path and a close in a pane.
     fn header(&self) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let back = format!("{} {}", lang.text("back-to-list"), self.view);
@@ -258,15 +260,17 @@ impl TaskDetails {
             .h(px(52.))
             .px_5()
             .flex_shrink_0()
-            .child(
-                Button::new("close-details")
-                    .small()
-                    .ghost()
-                    .icon(Icon::empty().path("icons/arrow-left.svg"))
-                    .accessibility_label(back.clone())
-                    .tooltip(back)
-                    .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
-            )
+            .when(!self.pane, |el| {
+                el.child(
+                    Button::new("close-details")
+                        .small()
+                        .ghost()
+                        .icon(Icon::empty().path("icons/arrow-left.svg"))
+                        .accessibility_label(back.clone())
+                        .tooltip(back)
+                        .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
+                )
+            })
             .child(div().flex_1().min_w_0().child(TaskSource {
                 page: self.page.clone(),
                 trail: self.trail.clone(),
@@ -274,6 +278,17 @@ impl TaskDetails {
                 palette: p,
                 on_select: self.on_event.map(TaskDetailsEvent::Select),
             }))
+            .when(self.pane, |el| {
+                el.child(
+                    Button::new("close-details")
+                        .small()
+                        .ghost()
+                        .icon(Icon::empty().path("icons/close.svg"))
+                        .accessibility_label(lang.text("back-to-list"))
+                        .tooltip(lang.text("back-to-list"))
+                        .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
+                )
+            })
     }
 
     fn status_control(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {

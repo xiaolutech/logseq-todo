@@ -776,13 +776,14 @@ fn switching_tasks_with_an_unsaved_title_saves_and_opens_the_clicked_task(
 }
 
 #[gpui::test]
-fn zoom_task_ancestors_are_crumbs_that_zoom_in(cx: &mut gpui::TestAppContext) {
+fn wide_zoom_opens_beside_the_list_and_task_ancestors_zoom_in(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 
     let (_graph, view, mut window) = open_rooted_graph(
         cx,
         "- DOING Parent\n  - A note\n    - TODO Child\n      - Detail\n",
     );
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
             let child = app
@@ -794,6 +795,13 @@ fn zoom_task_ancestors_are_crumbs_that_zoom_in(cx: &mut gpui::TestAppContext) {
         });
     });
     window.run_until_parked();
+    let list = window
+        .debug_bounds("task-list-viewport")
+        .expect("the list stays");
+    let pane = window
+        .debug_bounds("zoom-pane")
+        .expect("the zoom opens in a pane");
+    assert!(list.right() <= pane.left(), "{list:?} {pane:?}");
     assert!(window.debug_bounds("task-trail-page").is_some());
     let parent = window
         .debug_bounds("task-trail-task")
@@ -809,6 +817,31 @@ fn zoom_task_ancestors_are_crumbs_that_zoom_in(cx: &mut gpui::TestAppContext) {
             "a crumb does not move the list's selection"
         );
     });
+    window.simulate_keystrokes("j");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.selected.as_ref(),
+            Some(&app.editor.as_ref().unwrap().task),
+            "beside the list, the Zoom follows the list's selection"
+        );
+    });
+    window.simulate_resize(gpui::size(
+        crate::ui::theme::Tokens::ZOOM_PANE_MIN_WIDTH,
+        px(800.),
+    ));
+    window.run_until_parked();
+    let list = window.debug_bounds("task-list-viewport").unwrap();
+    assert!(window.debug_bounds("zoom-pane").is_some());
+    assert!(
+        list.size.width >= crate::ui::theme::Tokens::ZOOM_LIST_MIN_WIDTH,
+        "the list keeps room for its rows at the narrowest pane width: {list:?}"
+    );
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.run_until_parked();
+    assert!(window.debug_bounds("zoom-pane").is_none());
+    assert!(window.debug_bounds("task-list-viewport").is_none());
 }
 
 #[gpui::test]

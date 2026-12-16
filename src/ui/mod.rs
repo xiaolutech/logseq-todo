@@ -673,12 +673,20 @@ impl TodoApp {
         if self.search_focused(window, cx) {
             return;
         }
-        if self.editor.is_some() {
+        let pane = self.editor.is_some();
+        if pane {
             if key.key == "escape" {
                 self.close_editor(window, cx);
                 cx.stop_propagation();
+                return;
             }
-            return;
+            // Beside the list, the list keeps its arrows and the Zoom follows the selection.
+            if !matches!(key.key.as_str(), "j" | "k" | "down" | "up")
+                || !self.zoom_in_pane(window)
+                || self.zoom_typing(window, cx)
+            {
+                return;
+            }
         }
         if key.modifiers.control || key.modifiers.platform || key.modifiers.alt {
             return;
@@ -725,6 +733,9 @@ impl TodoApp {
                     "j" | "k" | "down" | "up" => {
                         self.selected = Some(self.tasks[index].id().clone());
                         self.list.scroll_to_reveal_item(rows[position].1);
+                        if pane {
+                            self.show_editor(index, window, cx);
+                        }
                         cx.notify();
                     }
                     "e" | "enter" => self.show_editor(index, window, cx),
