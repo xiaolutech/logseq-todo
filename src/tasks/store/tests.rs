@@ -1320,6 +1320,35 @@ fn outliner_edits_refuse_hidden_children_and_outside_changes() {
 }
 
 #[test]
+fn outliner_text_edit_keeps_the_block_properties() {
+    use crate::tasks::{BlockAt, BlockEdit};
+
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        &file,
+        "- DOING Parent\n  - Note\n    source:: [[Book]]\n    collapsed:: true\n    - Child\n",
+    )
+    .unwrap();
+    store.list(date(1), true).unwrap();
+    let tasks = store.list(date(1), false).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    let at = BlockAt {
+        index: 0,
+        text: "Note".to_owned(),
+    };
+    store
+        .edit(
+            parent,
+            Change::Block(BlockEdit::Text(at, "Note  with  spaces".to_owned())),
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- DOING Parent\n  - Note  with  spaces\n    source:: [[Book]]\n    collapsed:: true\n    - Child\n"
+    );
+}
+
+#[test]
 fn outliner_edits_write_notes_under_the_task() {
     use crate::tasks::{BlockAt, BlockEdit};
 
