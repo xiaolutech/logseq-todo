@@ -514,7 +514,19 @@ impl TaskStore {
         };
         match edit {
             BlockEdit::Text(at, text) => {
-                self.graph.update_block(&entry(&at)?.fold.selector, &text)?;
+                // The page operation replaces the editable text and keeps every property line.
+                let selector = entry(&at)?.fold.selector.clone();
+                let snapshot = self
+                    .current_snapshot(task.page(), &selector)?
+                    .context(TaskEditError::Stale)?;
+                self.graph.commit_page(&PageCommit::new(
+                    snapshot.page(),
+                    snapshot.version().clone(),
+                    vec![PageOperation::EditText {
+                        block: snapshot.root().child_path().to_vec(),
+                        text,
+                    }],
+                ))?;
             }
             BlockEdit::InsertAfter(at, text) => {
                 line(&text)?;
