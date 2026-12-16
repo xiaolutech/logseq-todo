@@ -17,6 +17,20 @@ fn tab_to_button(window: &mut gpui::VisualTestContext, id: &'static str) {
 }
 
 #[gpui::test]
+fn row_planning_calendar_can_pick_a_date_with_the_keyboard(cx: &mut gpui::TestAppContext) {
+    let (graph, _view, mut window) =
+        open_rooted_graph(cx, "- TODO Keyboard task\n  SCHEDULED: <2026-12-01 Tue>\n");
+    tab_to_button(&mut window, "scheduled");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(window.debug_bounds("row-planning-menu").is_some());
+    window.simulate_keystrokes("tab tab tab tab right right enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("SCHEDULED: <2026-12-03 Thu>"), "{page}");
+}
+
+#[gpui::test]
 fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
     cx: &mut gpui::TestAppContext,
 ) {

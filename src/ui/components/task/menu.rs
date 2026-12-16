@@ -137,6 +137,7 @@ pub(super) fn planning_menu(
                 |window, cx| {
                     let calendar = cx.new(|cx| {
                         let mut calendar = CalendarState::new(window, cx);
+                        calendar.focus_handle = calendar.focus_handle.tab_stop(true);
                         calendar.set_date(Date::Single(current.map(to_civil)), window, cx);
                         calendar
                     });
