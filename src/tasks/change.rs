@@ -19,6 +19,33 @@ pub enum Change {
     Title(String),
     FoldBlock(BlockFold, bool),
     Undo(Box<StatusUndo>),
+    /// Edit the task's outline the way an outliner does.
+    Block(BlockEdit),
+}
+
+/// A block of a task's outline, named by its index in [`super::Task::outline`] and the text that
+/// index was read with, so a write never lands on a block that moved into its place meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockAt {
+    pub index: usize,
+    pub text: String,
+}
+
+/// One outliner edit under a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlockEdit {
+    /// Replace the block's own text, keeping its children and identity.
+    Text(BlockAt, String),
+    /// Add a block as the next sibling of another one.
+    InsertAfter(BlockAt, String),
+    /// Add a block as the task's last child.
+    Append(String),
+    /// Delete a block that has no children.
+    Remove(BlockAt),
+    /// Make the block the last child of its previous sibling.
+    Indent(BlockAt),
+    /// Make the block the next sibling of its parent, which must not be the task itself.
+    Outdent(BlockAt),
 }
 
 /// Enough state to restore a status change that Logseq answered with a follow-up write.

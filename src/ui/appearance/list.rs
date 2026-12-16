@@ -12,6 +12,7 @@ use logseq_todo::{
 };
 
 use super::super::day::to_civil;
+use super::super::outliner::{BlockKey, DeleteBlock, IndentBlock, NewBlock, OutdentBlock};
 use super::super::{Group, Surface, TodoApp};
 use super::{Entry, MACOS_TITLEBAR};
 use crate::ui::theme::{Palette, Tokens};
@@ -404,8 +405,22 @@ impl Render for TodoApp {
                 Surface::Settings => self.settings_page(p, cx).into_any_element(),
                 Surface::ReleaseNotes => self.release_notes_page(p, cx).into_any_element(),
             }
-        } else if let Some(editor) = &self.editor {
-            self.details(editor, p, cx)
+        } else if self.editor.is_some() {
+            if self.external_draft.is_some() {
+                let error = self
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| self.locale.text("error-stale-task"));
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().px_6().child(self.error_banner(error, p, cx)))
+                    .child(div().flex_1().min_h_0().child(self.details(p, cx)))
+                    .into_any_element()
+            } else {
+                self.details(p, cx)
+            }
         } else if self.view == View::Calendar {
             self.entries.clear();
             self.calendar(p, cx).into_any_element()
@@ -422,6 +437,18 @@ impl Render for TodoApp {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::search_key_down))
             .capture_key_down(cx.listener(Self::editor_key_down))
+            .on_action(cx.listener(|app, _: &NewBlock, window, cx| {
+                app.block_action(BlockKey::Enter, window, cx)
+            }))
+            .on_action(cx.listener(|app, _: &IndentBlock, window, cx| {
+                app.block_action(BlockKey::Indent, window, cx)
+            }))
+            .on_action(cx.listener(|app, _: &OutdentBlock, window, cx| {
+                app.block_action(BlockKey::Outdent, window, cx)
+            }))
+            .on_action(cx.listener(|app, _: &DeleteBlock, window, cx| {
+                app.block_action(BlockKey::Backspace, window, cx)
+            }))
             .capture_key_down(cx.listener(Self::surface_key_down))
             .on_key_down(cx.listener(Self::key_down))
             .relative()

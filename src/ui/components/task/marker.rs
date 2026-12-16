@@ -119,7 +119,7 @@ pub(super) struct StatusPill {
 impl StatusPill {
     const PADDING: Pixels = Tokens::SPACE_4;
 
-    fn width(window: &Window) -> Pixels {
+    pub(super) fn width(window: &Window) -> Pixels {
         let mut text = window.text_style();
         text.font_weight = FontWeight::SEMIBOLD;
         TaskMarker::ALL

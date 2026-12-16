@@ -149,7 +149,7 @@ impl TodoApp {
             })
     }
 
-    fn error_banner(&self, error: String, p: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn error_banner(&self, error: String, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
         div()
             .mt_2()

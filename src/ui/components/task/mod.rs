@@ -43,11 +43,12 @@ pub(in crate::ui) use block_text::BlockText;
 #[cfg(test)]
 pub(in crate::ui) use block_text::{Piece, pieces};
 pub(in crate::ui) use children::{ChildPreview, PreviewLine, PreviewTask};
-pub(in crate::ui) use details::{RepeatEditorAction, TaskDetails, TaskDetailsEvent};
+pub(in crate::ui) use details::{MetaField, RepeatEditorAction, TaskDetails, TaskDetailsEvent};
 #[cfg(test)]
 pub(in crate::ui) use menu::task_menu_item;
-pub(in crate::ui) use outline::OutlineRow;
+pub(in crate::ui) use outline::{BlockTarget, OUTLINE_BLOCK_CONTEXT, OutlineDraft, OutlineRow};
 pub(in crate::ui) use row::{RowMotion, TaskRow, TaskRowEvent};
+pub(in crate::ui) use source::Crumb;
 
 /// Bind the task-specific keys (the compact priority picker). Called once at startup.
 pub(in crate::ui) fn init(cx: &mut gpui::App) {

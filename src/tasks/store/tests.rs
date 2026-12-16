@@ -1232,3 +1232,140 @@ fn completing_a_repeating_task_advances_it_and_completing_it_again_advances_once
         assert!(fs::read_to_string(&file).unwrap().contains(stamp));
     }
 }
+
+#[test]
+fn outliner_edits_survive_changes_to_other_pages() {
+    use crate::tasks::{BlockAt, BlockEdit};
+
+    let (_tmp, mut store, file) = fixture();
+    fs::write(&file, "- DOING Parent\n  - Note\n").unwrap();
+    store.list(date(1), true).unwrap();
+    fs::write(file.with_file_name("Other.md"), "- TODO Elsewhere\n").unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    let at = BlockAt {
+        index: 0,
+        text: "Note".to_owned(),
+    };
+    store
+        .edit(
+            parent,
+            Change::Block(BlockEdit::Text(at, "Mine".to_owned())),
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- DOING Parent\n  - Mine\n"
+    );
+
+    let tasks = store.list(date(1), true).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    fs::write(file.with_file_name("Other.md"), "- TODO Elsewhere, again\n").unwrap();
+    fs::write(&file, "- DOING Parent\n  - Mine, from Logseq\n").unwrap();
+    let at = BlockAt {
+        index: 0,
+        text: "Mine".to_owned(),
+    };
+    assert!(
+        store
+            .edit(
+                parent,
+                Change::Block(BlockEdit::Text(at, "Again".to_owned()))
+            )
+            .is_err(),
+        "a change on disk not yet indexed is not overwritten"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- DOING Parent\n  - Mine, from Logseq\n"
+    );
+}
+
+#[test]
+fn outliner_edits_refuse_hidden_children_and_outside_changes() {
+    use crate::tasks::{BlockAt, BlockEdit};
+
+    let (_tmp, mut store, file) = fixture();
+    fs::write(&file, "- DOING Parent\n  - Note\n    -\n  - Other\n").unwrap();
+    let tasks = store.list(date(1), true).unwrap();
+    let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+    let at = |index, text: &str| BlockAt {
+        index,
+        text: text.to_owned(),
+    };
+    assert!(
+        store
+            .edit(parent, Change::Block(BlockEdit::Remove(at(0, "Note"))))
+            .is_err(),
+        "a note whose children are hidden from the outline is not deleted"
+    );
+    fs::write(
+        &file,
+        "- DOING Parent\n  - Note\n    -\n  - Other, from Logseq\n",
+    )
+    .unwrap();
+    assert!(
+        store
+            .edit(
+                parent,
+                Change::Block(BlockEdit::Text(at(1, "Other"), "Mine".to_owned()))
+            )
+            .is_err(),
+        "a page changed since it was read is not overwritten"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- DOING Parent\n  - Note\n    -\n  - Other, from Logseq\n"
+    );
+}
+
+#[test]
+fn outliner_edits_write_notes_under_the_task() {
+    use crate::tasks::{BlockAt, BlockEdit};
+
+    let (_tmp, mut store, file) = fixture();
+    fs::write(
+        &file,
+        "- DOING Parent\n  - First\n    id:: 6571b3d2-0000-4000-8000-000000000001\n  - Second\n",
+    )
+    .unwrap();
+    store.list(date(1), true).unwrap();
+    let mut edit = |edit: BlockEdit| {
+        let tasks = store.list(date(1), false).unwrap();
+        let parent = tasks.iter().find(|task| task.title == "Parent").unwrap();
+        store.edit(parent, Change::Block(edit))
+    };
+    let at = |index, text: &str| BlockAt {
+        index,
+        text: text.to_owned(),
+    };
+    edit(BlockEdit::Text(at(0, "First"), "First, edited".to_owned())).unwrap();
+    edit(BlockEdit::InsertAfter(
+        at(0, "First, edited"),
+        "Between".to_owned(),
+    ))
+    .unwrap();
+    edit(BlockEdit::Indent(at(1, "Between"))).unwrap();
+    edit(BlockEdit::Append("TODO Last".to_owned())).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- DOING Parent\n  - First, edited\n    id:: 6571b3d2-0000-4000-8000-000000000001\n    - Between\n  - Second\n  - TODO Last\n"
+    );
+    assert!(
+        edit(BlockEdit::Remove(at(0, "First, edited"))).is_err(),
+        "a block with children is not deleted by an empty backspace"
+    );
+    assert!(
+        edit(BlockEdit::Text(at(2, "Changed meanwhile"), "x".to_owned())).is_err(),
+        "a block read with other text is stale"
+    );
+    edit(BlockEdit::Outdent(at(1, "Between"))).unwrap();
+    edit(BlockEdit::Remove(at(1, "Between"))).unwrap();
+    assert!(edit(BlockEdit::Outdent(at(1, "Second"))).is_err());
+    let tasks = store.list(date(1), false).unwrap();
+    assert!(tasks.iter().any(|task| task.title == "Last"));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- DOING Parent\n  - First, edited\n    id:: 6571b3d2-0000-4000-8000-000000000001\n  - Second\n  - TODO Last\n"
+    );
+}

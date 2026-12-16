@@ -12,7 +12,7 @@ use super::bullet::{Bullet, BulletFront, STEP};
 use super::children::ChildPreview;
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
-use super::meta::TaskMeta;
+use super::meta::{TaskMeta, TaskProgress};
 use super::open::OpenTask;
 use super::priority::{PRIORITY_WIDTH, PriorityChip, PriorityGhostChip};
 use super::title::TaskTitle;
@@ -96,15 +96,14 @@ impl RenderOnce for TaskRow {
         let repeat_token = [PlanningKind::Scheduled, PlanningKind::Deadline]
             .into_iter()
             .find_map(|kind| task.repeater(kind).map(str::to_owned));
+        let progress = self.progress.filter(|(_, total)| *total > 0);
         let has_meta = scheduled.is_some()
             || deadline.is_some()
             || self.view_date.is_some()
             || repeat.is_some()
-            || self.progress.is_some_and(|(_, total)| total > 0)
             || self.activity_time.is_some();
         let meta = TaskMeta {
             row: self.index,
-            progress: self.progress,
             scheduled,
             deadline,
             view: self.view,
@@ -164,23 +163,50 @@ impl RenderOnce for TaskRow {
                     locale: self.locale,
                     palette: p,
                 })
-            })
-            .when(has_meta, |el| {
-                el.child(div().debug_selector(|| "task-metadata".into()).child(meta))
             });
+        // Progress sits under the status pill on the metadata line, so both columns share a row.
+        let meta_line = (has_meta || progress.is_some()).then(|| {
+            div()
+                .flex()
+                .items_start()
+                .gap(Tokens::SPACE_8)
+                .child(
+                    div()
+                        .w(StatusPill::width(window))
+                        .flex_shrink_0()
+                        .when_some(progress, |el, (done, total)| {
+                            el.child(TaskProgress {
+                                done,
+                                total,
+                                palette: p,
+                            })
+                        }),
+                )
+                .child(div().w(PRIORITY_WIDTH).flex_shrink_0())
+                .child(div().flex_1().min_w_0().when(has_meta, |el| {
+                    el.debug_selector(|| "task-metadata".into()).child(meta)
+                }))
+        });
         let body = div()
             .flex()
-            .items_start()
-            .gap(Tokens::SPACE_8)
-            .child(StatusPill {
-                status: task.status,
-                before,
-                enabled: self.editable,
-                palette: p,
-                on_change: activate.clone(),
-            })
-            .child(priority_slot)
-            .child(content);
+            .flex_col()
+            .gap(Tokens::SPACE_2)
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(Tokens::SPACE_8)
+                    .child(StatusPill {
+                        status: task.status,
+                        before,
+                        enabled: self.editable,
+                        palette: p,
+                        on_change: activate.clone(),
+                    })
+                    .child(priority_slot)
+                    .child(content),
+            )
+            .children(meta_line);
         let row = div()
             .id(("task", self.index))
             .debug_selector(move || format!("task-row-{}", self.index))

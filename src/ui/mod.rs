@@ -11,6 +11,7 @@ mod events;
 mod filter;
 mod mcp_endpoint;
 mod motion;
+mod outliner;
 mod session;
 mod theme;
 mod updates;
@@ -407,6 +408,7 @@ impl TodoApp {
         if self.quit_after_save {
             return;
         }
+        self.close_block(cx);
         self.quit_after_save = true;
         self.pump(cx);
     }
@@ -745,6 +747,7 @@ impl TodoApp {
 /// widgets; this adds the task controls layered on top.
 pub(crate) fn init(cx: &mut App) {
     components::task::init(cx);
+    outliner::init(cx);
     #[cfg(any(test, target_os = "macos"))]
     app_menu::init(cx);
 }

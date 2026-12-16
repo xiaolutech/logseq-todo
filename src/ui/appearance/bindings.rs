@@ -6,13 +6,14 @@ use logseq_todo::{
     tasks::{Task, TaskId, View},
 };
 
+use super::super::TodoApp;
 use super::super::components::task::{
-    ChildPreview, OutlineRow, PreviewLine, PreviewTask, RowMotion, TaskDetails, TaskDetailsEvent,
-    TaskRow, TaskRowEvent,
+    ChildPreview, Crumb, OutlineRow, PreviewLine, PreviewTask, RowMotion, TaskDetails,
+    TaskDetailsEvent, TaskRow, TaskRowEvent,
 };
 use super::super::events::EventHandler;
+use super::super::outliner::BlockDraft;
 use super::super::view_actions::EditRepeat;
-use super::super::{Editor, TodoApp};
 use super::{list::PreviewGroup, page_label};
 use crate::locale::Locale;
 use crate::ui::components::calendar::{Calendar, CalendarEntry, CalendarEvent};
@@ -131,25 +132,41 @@ impl TodoApp {
         })
     }
 
-    pub(super) fn details(
-        &self,
-        editor: &Editor,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn details(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(editor) = self.editor.as_ref() else {
+            return div().id("task-details-missing").into_any_element();
+        };
         let Some(index) = self.task_index(&editor.task) else {
             return div().id("task-details-missing").into_any_element();
         };
         let task = &self.tasks[index];
         let id = task.id().clone();
+        let lookup = task_lookup(&self.tasks);
+        let trail = task
+            .ancestors()
+            .iter()
+            .zip(task.ancestor_tasks())
+            .map(|(text, ancestor)| Crumb {
+                text: text.clone(),
+                task: ancestor
+                    .as_ref()
+                    .and_then(|ancestor| lookup.get(ancestor))
+                    .map(|task| (task.id().clone(), task.status)),
+            })
+            .collect();
         TaskDetails {
             task: task.clone(),
             page: page_label(task, self.locale),
             view: self.locale.view(self.view),
+            trail,
             outline: outline_rows(task, &self.tasks),
+            draft: editor.block.as_ref().map(BlockDraft::view),
+            revealed: editor.revealed.clone(),
             progress: task_hierarchy(&self.tasks, &[index])[&index].progress,
             input: editor.input.clone(),
             dates: editor.dates.clone(),
+            date_open: editor.date_open,
+            due_soon_days: self.horizon().due_soon(),
             repeat: editor.repeat,
             locale: self.locale,
             today: self.today,
@@ -159,8 +176,11 @@ impl TodoApp {
             on_event: self.view_actions(cx).map(move |event| match event {
                 TaskDetailsEvent::Edit(change) => ViewAction::EditTask(id.clone(), change),
                 TaskDetailsEvent::Close => ViewAction::CloseDetails,
-                TaskDetailsEvent::OpenSource => ViewAction::OpenSource(id.clone()),
-                TaskDetailsEvent::Select(task) => ViewAction::SelectTask(task),
+                TaskDetailsEvent::Select(task) => ViewAction::ZoomInto(task),
+                TaskDetailsEvent::EditBlock(owner, target) => ViewAction::EditBlock(owner, target),
+                TaskDetailsEvent::Reveal(field) => ViewAction::RevealField(field),
+                TaskDetailsEvent::OpenDate(kind) => ViewAction::OpenDate(kind),
+                TaskDetailsEvent::SetDate(kind, day) => ViewAction::SetDate(kind, day),
                 TaskDetailsEvent::EditSubtask(task, action) => ViewAction::EditTask(task, action),
                 TaskDetailsEvent::FoldBlock(block, collapsed) => {
                     ViewAction::FoldBlock(id.clone(), block, collapsed)
@@ -298,11 +318,12 @@ fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
     let mut pending = task
         .outline()
         .iter()
+        .enumerate()
         .rev()
-        .map(|entry| (entry, 0))
+        .map(|(index, entry)| (task.id(), index, entry, 0))
         .collect::<Vec<_>>();
     let mut rows = Vec::new();
-    while let Some((entry, offset)) = pending.pop() {
+    while let Some((owner, index, entry, offset)) = pending.pop() {
         let task = entry.task().and_then(|id| tasks.get(id)).copied();
         let level = offset + entry.bullet().level();
         rows.push(OutlineRow {
@@ -311,9 +332,17 @@ fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
             task: task.cloned(),
             fold: entry.fold().clone(),
             expanded: None,
+            owner: owner.clone(),
+            entry: index,
         });
         if let Some(task) = task {
-            pending.extend(task.outline().iter().rev().map(|entry| (entry, level)));
+            pending.extend(
+                task.outline()
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(index, entry)| (task.id(), index, entry, level)),
+            );
         }
     }
     for index in 0..rows.len().saturating_sub(1) {

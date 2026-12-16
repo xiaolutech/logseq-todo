@@ -65,6 +65,7 @@ fn zoom_outline_steps_in_like_the_list(cx: &mut gpui::TestAppContext) {
 fn zoom_notes_fold_but_offer_no_detail_of_their_own(cx: &mut gpui::TestAppContext) {
     let (_graph, _view, mut window) =
         open_rooted_graph(cx, "- DOING Parent\n  - A note\n    - A detail\n");
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
     window.simulate_keystrokes("j e");
     window.run_until_parked();
     assert!(
@@ -225,6 +226,7 @@ fn explicit_open_buttons_drill_through_nested_task_zoom(cx: &mut gpui::TestAppCo
         .map(|level| format!("{}- DOING Level {level}\n", "  ".repeat(level)))
         .collect();
     let (_graph, view, mut window) = open_rooted_graph(cx, &source);
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
     for level in 0..12 {
         let open = window.update(|window, _| {
             gpui_base::test_support::find_all(window, &[], &"open-task".into())
@@ -473,6 +475,7 @@ fn zoom_replaces_the_list_and_escape_saves_before_returning(cx: &mut gpui::TestA
         cx,
         "- DOING Parent\n  - Note before\n  - TODO Child\n    - Nested note\n",
     );
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
     window.simulate_keystrokes("j e");
     window.run_until_parked();
     let zoom = window
@@ -769,5 +772,212 @@ fn switching_tasks_with_an_unsaved_title_saves_and_opens_the_clicked_task(
             app.editor.as_ref().map(|editor| &editor.task),
             Some(&child_id)
         );
+    });
+}
+
+#[gpui::test]
+fn zoom_task_ancestors_are_crumbs_that_zoom_in(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - A note\n    - TODO Child\n      - Detail\n",
+    );
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let child = app
+                .tasks
+                .iter()
+                .position(|task| task.title == "Child")
+                .unwrap();
+            app.show_editor(child, window, cx);
+        });
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-trail-page").is_some());
+    let parent = window
+        .debug_bounds("task-trail-task")
+        .expect("the parent task is a crumb that zooms");
+    window.simulate_click(parent.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let zoomed = &app.editor.as_ref().unwrap().task;
+        assert_eq!(app.tasks[app.task_index(zoomed).unwrap()].title, "Parent");
+        assert!(
+            app.selected.is_none(),
+            "a crumb does not move the list's selection"
+        );
+    });
+}
+
+#[gpui::test]
+fn zoom_outline_edits_blocks_in_place(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Parent\n  - First\n");
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let add = window.debug_bounds("outline-add-block").unwrap();
+    window.simulate_click(add.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_input("Second");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.simulate_input("Third");
+    window.simulate_keystrokes("tab");
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING Parent\n  - First\n  - Second\n    - Third\n"
+    );
+    let first = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_click(first.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("First, edited", window, cx));
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    let third = window.debug_bounds("outline-row-2").unwrap();
+    window.simulate_click(third.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("", window, cx));
+    });
+    window.simulate_keystrokes("backspace");
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING Parent\n  - First, edited\n  - Second\n"
+    );
+}
+
+#[gpui::test]
+fn a_refused_block_write_keeps_the_typed_text(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Parent\n  - First\n");
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let first = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_click(first.center(), Modifiers::default());
+    window.run_until_parked();
+    let draft = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            view.read(cx)
+                .editor
+                .as_ref()
+                .unwrap()
+                .block
+                .as_ref()
+                .map(|draft| draft.input.read(cx).value().to_string())
+        })
+    };
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("Mine", window, cx));
+    });
+    let outside = "- DOING Parent\n  - First, from Logseq\n";
+    std::fs::write(page_path(&graph), outside).unwrap();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), outside);
+    assert_eq!(
+        draft(&mut window).as_deref(),
+        Some("Mine"),
+        "the draft reopens"
+    );
+    window.update(|_, cx| assert!(view.read(cx).error.is_some(), "the refusal is shown"));
+}
+
+#[gpui::test]
+fn a_refused_subtask_title_is_offered_for_copying(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Parent\n  - TODO Child\n");
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let child = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_click(child.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("Mine", window, cx));
+    });
+    let outside = "- DOING Parent\n  - TODO Child, from Logseq\n";
+    std::fs::write(page_path(&graph), outside).unwrap();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), outside);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.external_draft.as_deref(), Some("Mine"));
+        assert!(
+            app.editor.as_ref().unwrap().block.is_none(),
+            "no draft left to resubmit"
+        );
+    });
+    let copy = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"copy-draft".into())
+            .expect("the full-page Zoom offers the draft")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(copy, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("Mine")
+        );
+        assert!(view.read(cx).external_draft.is_none());
     });
 }

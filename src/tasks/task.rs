@@ -65,6 +65,8 @@ pub struct Task {
     pub(super) block: QueryBlock,
     pub(super) journal_date: Option<NaiveDate>,
     pub(super) ancestors: Arc<[String]>,
+    pub(super) ancestor_tasks: Arc<[Option<TaskId>]>,
+    pub(super) page_version: Option<logseq_graph::domain::PageVersion>,
     pub(super) children: Arc<[ChildBullet]>,
     pub(super) outline: Arc<[OutlineEntry]>,
     directives: String,
@@ -125,6 +127,8 @@ pub struct OutlineEntry {
     pub(super) task: Option<TaskId>,
     pub(super) fold: BlockFold,
     pub(super) position: u64,
+    pub(super) source: String,
+    pub(super) has_children: bool,
 }
 
 impl OutlineEntry {
@@ -142,6 +146,16 @@ impl OutlineEntry {
 
     pub fn task(&self) -> Option<&TaskId> {
         self.task.as_ref()
+    }
+
+    /// The block's own editable text, without property lines.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Whether the block has children on disk, including ones the outline does not show.
+    pub fn has_children(&self) -> bool {
+        self.has_children
     }
 }
 
@@ -281,6 +295,11 @@ impl Task {
 
     pub fn ancestors(&self) -> &[String] {
         &self.ancestors
+    }
+
+    /// The task each of [`Self::ancestors`] is, when it is one.
+    pub fn ancestor_tasks(&self) -> &[Option<TaskId>] {
+        &self.ancestor_tasks
     }
 
     /// The nested bullets shown under this task, in page order and up to the deepest level.
@@ -446,6 +465,8 @@ impl Task {
             block,
             journal_date: None,
             ancestors: Arc::default(),
+            ancestor_tasks: Arc::default(),
+            page_version: None,
             children: Arc::default(),
             outline: Arc::default(),
             directives,
