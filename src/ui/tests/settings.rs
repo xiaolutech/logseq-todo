@@ -174,6 +174,77 @@ fn a_view_in_the_rail_leaves_the_settings_page(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn waiting_setting_adds_a_view_below_today_and_restores_today_when_disabled(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_graph, app, mut window) = open_rooted_graph(
+        cx,
+        "- WAITING No date\n- WAITING Distant\n  SCHEDULED: <2030-01-01 Tue>\n- DOING Not waiting\n",
+    );
+    let click = |window: &mut gpui::VisualTestContext, selector| {
+        let target = window.debug_bounds(selector).unwrap();
+        window.simulate_click(target.center(), gpui::Modifiers::default());
+        window.run_until_parked();
+    };
+    let open_settings = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| app.update(cx, |app, cx| app.open_settings(window, cx)));
+        window.run_until_parked();
+    };
+    assert!(window.debug_bounds("Waiting").is_none());
+    open_settings(&mut window);
+    click(&mut window, "settings-show-waiting");
+    let today = window.debug_bounds("Today").unwrap();
+    let waiting = window.debug_bounds("Waiting").unwrap();
+    let upcoming = window.debug_bounds("Upcoming").unwrap();
+    assert!(today.top() < waiting.top() && waiting.top() < upcoming.top());
+    click(&mut window, "Waiting");
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert_eq!(app.view, View::Waiting);
+        assert_eq!(app.view_count(View::Waiting), 2);
+        assert_eq!(
+            app.groups()
+                .iter()
+                .map(|(_, indices)| indices.len())
+                .sum::<usize>(),
+            2
+        );
+    });
+    open_settings(&mut window);
+    click(&mut window, "settings-show-waiting");
+    assert!(window.debug_bounds("Waiting").is_none());
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| assert_eq!(app.read(cx).view, View::Today));
+}
+
+#[gpui::test]
+fn workflow_setting_reads_and_writes_the_open_graph_config(cx: &mut gpui::TestAppContext) {
+    use crate::ui::{watch::FileChanges, workflow::Workflow};
+
+    let (graph, app, mut window) = open_rooted_graph(cx, "- TODO Task\n");
+    let config_dir = graph.path().join("graph/logseq");
+    std::fs::create_dir(&config_dir).unwrap();
+    let config = config_dir.join("config.edn");
+    std::fs::write(&config, "{:preferred-workflow :todo}").unwrap();
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.refresh(FileChanges::everything(), cx);
+            app.open_settings(window, cx);
+        })
+    });
+    window.run_until_parked();
+    window.update(|_, cx| assert!(app.read(cx).workflow == Workflow::Todo));
+    let now = window.debug_bounds("settings-workflow-now").unwrap();
+    window.simulate_click(now.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| assert!(app.read(cx).workflow == Workflow::Now));
+    assert_eq!(
+        std::fs::read_to_string(config).unwrap(),
+        "{:preferred-workflow :now}"
+    );
+}
+
+#[gpui::test]
 fn a_failed_write_is_said_on_the_page_and_can_be_dismissed(cx: &mut gpui::TestAppContext) {
     let (app, mut window) = settings_page(cx);
 

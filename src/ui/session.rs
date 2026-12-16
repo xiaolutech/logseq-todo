@@ -105,6 +105,33 @@ impl TodoApp {
                     self.in_flight = true;
                     self.spawn_refresh(store, changes, cx);
                 }
+                Command::SetWorkflow(workflow) => {
+                    let Some(store) = self.store.take() else {
+                        continue;
+                    };
+                    self.in_flight = true;
+                    let generation = self.graph_generation;
+                    let operation = cx.background_executor().spawn(async move {
+                        let result = store.set_preferred_workflow(workflow.into());
+                        (store, result)
+                    });
+                    Self::finish_worker(
+                        operation,
+                        false,
+                        move |app, result, _| {
+                            if generation == app.graph_generation {
+                                match result {
+                                    Ok(()) => app.workflow = workflow,
+                                    Err(error) => {
+                                        app.error =
+                                            Some(app.locale.error("error-save-workflow", error))
+                                    }
+                                }
+                            }
+                        },
+                        cx,
+                    );
+                }
                 Command::LoadCards if self.config.cards_enabled => {
                     let Some(store) = self.store.take() else {
                         continue;
@@ -300,7 +327,8 @@ impl TodoApp {
             let mut store = TaskStore::open(&path)?;
             let tasks = store.list(today, false)?;
             let activity = Activity::open(store.root());
-            Ok::<_, anyhow::Error>((store, tasks, activity, watcher))
+            let workflow = store.preferred_workflow();
+            Ok::<_, anyhow::Error>((store, tasks, activity, watcher, workflow))
         });
         cx.spawn(async move |this, cx| {
             let result = operation.await;
@@ -308,7 +336,7 @@ impl TodoApp {
                 app.in_flight = false;
                 app.opening = None;
                 match result {
-                    Ok((store, tasks, activity, watcher)) => {
+                    Ok((store, tasks, activity, watcher, workflow)) => {
                         app.watcher = None;
                         let root = store.root().to_owned();
                         match watcher {
@@ -325,6 +353,8 @@ impl TodoApp {
                         app.root = Some(store.root().to_owned());
                         app.skipped_pages = store.skipped_pages().map(Path::to_owned).collect();
                         app.store = Some(store);
+                        app.workflow = Default::default();
+                        app.apply_workflow(workflow);
                         if app.config.cards_enabled && !app.quit_after_save {
                             command::enqueue(&mut app.pending, Command::LoadCards);
                         }
@@ -498,6 +528,23 @@ impl TodoApp {
         self.enqueue(Command::Refresh(changes), cx);
     }
 
+    pub(super) fn set_workflow(
+        &mut self,
+        workflow: super::workflow::Workflow,
+        cx: &mut Context<Self>,
+    ) {
+        if self.root.is_some() && self.opening.is_none() {
+            self.enqueue(Command::SetWorkflow(workflow), cx);
+        }
+    }
+
+    fn apply_workflow(&mut self, result: anyhow::Result<logseq_graph::source::PreferredWorkflow>) {
+        match result {
+            Ok(workflow) => self.workflow = workflow.into(),
+            Err(error) => self.error = Some(self.locale.error("error-read-workflow", error)),
+        }
+    }
+
     fn spawn_refresh(
         &mut self,
         mut store: TaskStore,
@@ -511,16 +558,20 @@ impl TodoApp {
             } else {
                 store.reload_paths(today, &changes.paths.into_iter().collect::<Vec<_>>())
             };
-            (store, tasks)
+            let workflow = changes.full.then(|| store.preferred_workflow());
+            (store, (tasks, workflow))
         });
         Self::finish_worker(
             operation,
             true,
-            |app, tasks, cx| {
+            |app, (tasks, workflow), cx| {
                 match tasks {
                     Ok(Some(tasks)) => app.apply_external(tasks, cx),
                     Ok(None) => {}
                     Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
+                }
+                if let Some(workflow) = workflow {
+                    app.apply_workflow(workflow);
                 }
                 if app.config.cards_enabled && !app.quit_after_save {
                     command::enqueue(&mut app.pending, Command::LoadCards);

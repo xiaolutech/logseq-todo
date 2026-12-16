@@ -105,13 +105,13 @@ impl RenderOnce for StatusCircle {
     }
 }
 
-/// The plain Logseq marker (`TODO`, `DOING`, ...); clicking toggles between TODO and DOING.
+/// The plain Logseq marker (`TODO`, `DOING`, ...); clicking can toggle its workflow pair.
 /// `before` animates the tone change from a previous status.
 #[derive(IntoElement)]
 pub(super) struct StatusPill {
     pub status: TaskMarker,
     pub before: Option<TaskMarker>,
-    pub enabled: bool,
+    pub next: Option<TaskMarker>,
     pub palette: Palette,
     pub on_change: EventHandler<TaskAction>,
 }
@@ -179,7 +179,7 @@ impl RenderOnce for StatusPill {
                     .whitespace_nowrap()
                     .child(status.as_str()),
             )
-            .when_some(work_status(status).filter(|_| self.enabled), |el, next| {
+            .when_some(self.next, |el, next| {
                 el.cursor_pointer()
                     .hover(move |el| el.bg(rgb(p.hover)))
                     .on_click(self.on_change.stopping_listener(TaskAction::Status(next)))

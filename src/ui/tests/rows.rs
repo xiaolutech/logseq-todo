@@ -1075,6 +1075,13 @@ fn row_hover_actions_edit_the_task_without_opening_details(cx: &mut gpui::TestAp
         cx,
         "- DOING Report\n  SCHEDULED: <2026-12-01 Tue> DEADLINE: <2026-12-01 Tue>\n",
     );
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.workflow = super::super::workflow::Workflow::Todo;
+            app.config.show_waiting = true;
+            cx.notify();
+        })
+    });
     let click = |window: &mut gpui::VisualTestContext, selector| {
         let target = window.debug_bounds(selector).unwrap();
         window.simulate_click(target.center(), Modifiers::default());

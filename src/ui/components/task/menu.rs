@@ -10,10 +10,7 @@ use gpui_component::{
     popover::{Popover, PopoverState},
 };
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
-use logseq_todo::{
-    presentation::STATUS_ORDER,
-    tasks::{Cadence, Repeat, RepeatUnit, status_group},
-};
+use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit, status_group};
 
 use super::TaskAction;
 use super::marker::StatusPill;
@@ -22,6 +19,7 @@ use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
+use crate::ui::workflow::StatusOptions;
 
 const TASK_PICKER_CONTEXT: &str = "TaskPicker";
 const MENU_PADDING: Pixels = px(5.);
@@ -73,7 +71,7 @@ pub(super) enum StatusMenuAnchor {
 pub(super) fn status_menu(
     status: TaskMarker,
     trigger: Button,
-    placement: StatusMenuAnchor,
+    (placement, options): (StatusMenuAnchor, StatusOptions),
     palette: Palette,
     on_change: &EventHandler<TaskAction>,
     window: &mut Window,
@@ -83,10 +81,9 @@ pub(super) fn status_menu(
         StatusMenuAnchor::Row(key) => (key, false),
         StatusMenuAnchor::Detail => (usize::MAX, true),
     };
-    let markers: Vec<_> = STATUS_ORDER
-        .into_iter()
-        .filter(|marker| detail || *marker != TaskMarker::Canceled)
-        .collect();
+    let markers = options
+        .workflow
+        .choices(status, options.show_waiting, detail);
     let selected = markers
         .iter()
         .position(|marker| *marker == status_group(status));
@@ -103,7 +100,7 @@ pub(super) fn status_menu(
                     .child(StatusPill {
                         status: marker,
                         before: None,
-                        enabled: false,
+                        next: None,
                         palette,
                         on_change: change.clone(),
                     })
