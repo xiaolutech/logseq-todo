@@ -164,8 +164,6 @@ impl TodoApp {
             revealed: editor.revealed.clone(),
             progress: task_hierarchy(&self.tasks, &[index])[&index].progress,
             input: editor.input.clone(),
-            dates: editor.dates.clone(),
-            date_open: editor.date_open,
             due_soon_days: self.horizon().due_soon(),
             repeat: editor.repeat,
             locale: self.locale,
@@ -179,7 +177,6 @@ impl TodoApp {
                 TaskDetailsEvent::Select(task) => ViewAction::ZoomInto(task),
                 TaskDetailsEvent::EditBlock(owner, target) => ViewAction::EditBlock(owner, target),
                 TaskDetailsEvent::Reveal(field) => ViewAction::RevealField(field),
-                TaskDetailsEvent::OpenDate(kind) => ViewAction::OpenDate(kind),
                 TaskDetailsEvent::SetDate(kind, day) => ViewAction::SetDate(kind, day),
                 TaskDetailsEvent::EditSubtask(task, action) => ViewAction::EditTask(task, action),
                 TaskDetailsEvent::FoldBlock(block, collapsed) => {

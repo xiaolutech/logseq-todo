@@ -2,12 +2,21 @@ use chrono::{DateTime, Local, NaiveDate};
 use gpui::{
     App, ElementId, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb, rgba,
 };
-use gpui_component::tooltip::Tooltip;
+use gpui_component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    tooltip::Tooltip,
+};
 use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{DateKind, Planned, Repeat, View};
 
-use super::marker::StatusPill;
+use super::{
+    TaskAction,
+    marker::StatusPill,
+    planning::{DateAnchor, PlanningMenu},
+};
 use crate::locale::Locale;
+use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
 use crate::ui::widgets::glyph;
 
@@ -36,10 +45,11 @@ pub(super) struct TaskMeta {
     pub due_soon_days: i64,
     pub locale: Locale,
     pub palette: Palette,
+    pub on_change: Option<EventHandler<TaskAction>>,
 }
 
 impl RenderOnce for TaskMeta {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.palette;
         let activity_time = self
             .activity_time
@@ -81,7 +91,7 @@ impl RenderOnce for TaskMeta {
                 .into_iter()
                 .filter_map(|(kind, stamp)| {
                     let (date, time) = stamp?;
-                    Some(TaskDate {
+                    let tag = TaskDate {
                         kind,
                         row: self.row,
                         date,
@@ -92,7 +102,49 @@ impl RenderOnce for TaskMeta {
                         due_soon_days: self.due_soon_days,
                         locale: self.locale,
                         palette: p,
-                    })
+                        preset: None,
+                    };
+                    let (key, planning) = match kind {
+                        DateKind::Scheduled => ("row-scheduled-tag", PlanningKind::Scheduled),
+                        DateKind::Deadline => ("row-deadline-tag", PlanningKind::Deadline),
+                        DateKind::Written => return Some(tag.into_any_element()),
+                    };
+                    if let Some(on_change) = &self.on_change {
+                        let trigger = Button::new(key)
+                            .xsmall()
+                            .ghost()
+                            .compact()
+                            .h(px(18.))
+                            .px_0()
+                            .accessibility_label(self.locale.planned_date(planning, date, time))
+                            .child(tag);
+                        Some(
+                            div()
+                                .id(key)
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    PlanningMenu {
+                                        id: (key, self.row).into(),
+                                        kind: planning,
+                                        current: Some(date),
+                                        today: self.today,
+                                        locale: self.locale,
+                                        palette: p,
+                                        on_change: on_change
+                                            .map(move |day| TaskAction::Planning(planning, day)),
+                                    }
+                                    .attach(
+                                        trigger,
+                                        DateAnchor::Tag(px(0.)),
+                                        window,
+                                        cx,
+                                    ),
+                                )
+                                .into_any_element(),
+                        )
+                    } else {
+                        Some(tag.into_any_element())
+                    }
                 }),
             )
             .when_some(self.repeat, |el, repeat| {
@@ -216,6 +268,7 @@ pub(super) struct TaskDate {
     pub due_soon_days: i64,
     pub locale: Locale,
     pub palette: Palette,
+    pub preset: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,7 +368,11 @@ impl RenderOnce for TaskDate {
             None => tooltip,
         };
         let prefix = self.locale.text(prefix);
-        let label = relative.unwrap_or_else(|| self.locale.task_date(self.date, self.today));
+        let label = self
+            .preset
+            .map(|key| self.locale.text(key))
+            .or(relative)
+            .unwrap_or_else(|| self.locale.task_date(self.date, self.today));
         let mut chip = div()
             .id(ElementId::Name(
                 format!("task-date-{}-{kind}", self.row).into(),

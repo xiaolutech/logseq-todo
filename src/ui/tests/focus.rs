@@ -24,7 +24,12 @@ fn row_planning_calendar_can_pick_a_date_with_the_keyboard(cx: &mut gpui::TestAp
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     assert!(window.debug_bounds("row-planning-menu").is_some());
-    window.simulate_keystrokes("tab tab tab tab right right enter");
+    assert!(window.debug_bounds("task-planning-calendar").is_none());
+    tab_to_button(&mut window, "pick-date");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-planning-calendar").is_some());
+    window.simulate_keystrokes("right right enter");
     window.run_until_parked();
     let page = std::fs::read_to_string(page_path(&graph)).unwrap();
     assert!(page.contains("SCHEDULED: <2026-12-03 Thu>"), "{page}");

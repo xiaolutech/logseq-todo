@@ -290,7 +290,6 @@ impl TodoApp {
             }
         }
         self.tasks = tasks;
-        self.sync_dates = true;
     }
 
     fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -688,7 +687,6 @@ impl TodoApp {
         block_write: Option<&super::outliner::Queued>,
         cx: &mut Context<Self>,
     ) {
-        self.sync_dates = true;
         if edit_ok && !self.list_expansion.is_empty() {
             // Own writes preserve positions, even when folding a nested task changes its id.
             self.list_expansion = std::mem::take(&mut self.list_expansion)
@@ -831,7 +829,6 @@ impl TodoApp {
             }
         }
         self.tasks = tasks;
-        self.sync_dates = true;
         self.external_anchor = Some((offset, anchor));
     }
 

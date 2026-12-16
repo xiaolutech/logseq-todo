@@ -4,14 +4,13 @@ use gpui::{
     AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Render, WeakEntity, Window,
     deferred, div, list, prelude::*, px, rgb,
 };
-use gpui_component::{InteractiveElementExt as _, calendar::Date};
-use logseq_graph::domain::{PlanningKind, TaskMarker};
+use gpui_component::InteractiveElementExt as _;
+use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
     presentation::{PreviewLine, TaskHierarchy, nest_task_groups, row_previews, task_hierarchy},
     tasks::{Task, View},
 };
 
-use super::super::day::to_civil;
 use super::super::outliner::{BlockKey, DeleteBlock, IndentBlock, NewBlock, OutdentBlock};
 use super::super::{Group, Surface, TodoApp};
 use super::{Entry, MACOS_TITLEBAR};
@@ -42,23 +41,6 @@ impl TodoApp {
             editor
                 .input
                 .update(cx, |input, cx| input.set_value(title, window, cx));
-        }
-        if std::mem::take(&mut self.sync_dates)
-            && let Some((editor, index)) = self.editor.as_ref().zip(index)
-        {
-            let task = &self.tasks[index];
-            for (picker, kind) in editor
-                .dates
-                .iter()
-                .zip([PlanningKind::Scheduled, PlanningKind::Deadline])
-            {
-                let day = Date::Single(task.date(kind).map(to_civil));
-                picker.update(cx, |picker, cx| {
-                    if picker.date() != day {
-                        picker.set_date(day, window, cx);
-                    }
-                });
-            }
         }
     }
 

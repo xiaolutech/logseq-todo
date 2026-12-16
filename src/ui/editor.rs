@@ -1,10 +1,7 @@
 //! The task zoom's draft and planning inputs.
 
 use gpui::{Context, Entity, Focusable, KeyDownEvent, Subscription, Window, prelude::*};
-use gpui_component::{
-    calendar::{CalendarEvent, CalendarState, Date},
-    input::{InputEvent, TextareaState},
-};
+use gpui_component::input::{InputEvent, TextareaState};
 use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskId};
 
@@ -16,7 +13,6 @@ use super::components::task::{RepeatEditorAction, repeat_target};
 const MAX_REPEAT_COUNT: u32 = 999;
 
 use super::TodoApp;
-use super::day::{from_civil, to_civil};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AfterSave {
@@ -27,9 +23,6 @@ pub(super) enum AfterSave {
 pub(super) struct Editor {
     pub(super) task: TaskId,
     pub(super) input: Entity<TextareaState>,
-    pub(super) dates: [Entity<CalendarState>; 2],
-    /// The planning field whose calendar is open under its chip.
-    pub(super) date_open: Option<PlanningKind>,
     pub(super) after_save: Option<AfterSave>,
     /// The repeat editor, open only while the reader is setting a rhythm by hand.
     pub(super) repeat: Option<RepeatDraft>,
@@ -113,7 +106,7 @@ impl TodoApp {
                 .soft_wrap(true)
                 .default_value(title)
         });
-        let mut subscriptions = vec![
+        let subscriptions = vec![
             // Auto-grow geometry must reflow the zoom even before the title receives focus.
             cx.observe(&input, |_, _, cx| cx.notify()),
             cx.subscribe_in(&input, window, |app, _, event, _, cx| match event {
@@ -125,34 +118,15 @@ impl TodoApp {
                 _ => {}
             }),
         ];
-        let dates = [PlanningKind::Scheduled, PlanningKind::Deadline].map(|kind| {
-            let day = self.tasks[index].date(kind);
-            let picker = cx.new(|cx| {
-                let mut picker = CalendarState::new(window, cx);
-                picker.set_date(Date::Single(day.map(to_civil)), window, cx);
-                picker
-            });
-            subscriptions.push(
-                cx.subscribe_in(&picker, window, move |app, _, event, _, cx| {
-                    let CalendarEvent::Selected(Date::Single(day)) = event else {
-                        return;
-                    };
-                    app.set_planned(kind, day.map(from_civil), cx);
-                }),
-            );
-            picker
-        });
         self.open_after_save = None;
         self.editor = Some(Editor {
             task: id,
             input,
-            dates,
             after_save: None,
             repeat: None,
             block: None,
             parked: Vec::new(),
             revealed: Vec::new(),
-            date_open: None,
             _subscriptions: subscriptions,
         });
         self.focus.focus(window, cx);
@@ -169,7 +143,6 @@ impl TodoApp {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        editor.date_open = None;
         let task = editor.task.clone();
         if let Some(index) = self.task_index(&task)
             && self.tasks[index].date(kind) != day

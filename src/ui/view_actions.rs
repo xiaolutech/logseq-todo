@@ -31,7 +31,6 @@ pub(super) enum ViewAction {
     EditBlock(TaskId, BlockTarget),
     RevealField(MetaField),
     /// Open or close the calendar under one planning chip of the Zoom.
-    OpenDate(Option<PlanningKind>),
     SetDate(PlanningKind, Option<NaiveDate>),
     ExpandListSubtasks(TaskId, bool),
     FoldBlock(TaskId, BlockFold, bool),
@@ -127,14 +126,6 @@ impl TodoApp {
                     && !editor.revealed.contains(&field)
                 {
                     editor.revealed.push(field);
-                    cx.notify();
-                }
-            }
-            ViewAction::OpenDate(kind) => {
-                if let Some(editor) = &mut self.editor
-                    && editor.date_open != kind
-                {
-                    editor.date_open = kind;
                     cx.notify();
                 }
             }

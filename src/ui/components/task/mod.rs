@@ -12,6 +12,7 @@ mod menu;
 mod meta;
 mod open;
 mod outline;
+mod planning;
 mod priority;
 mod row;
 mod source;
@@ -54,6 +55,7 @@ pub(in crate::ui) use source::Crumb;
 /// Bind the task-specific keys (the compact priority picker). Called once at startup.
 pub(in crate::ui) fn init(cx: &mut gpui::App) {
     menu::init(cx);
+    planning::init(cx);
 }
 
 /// An edit a task control asks for; the caller decides which task it applies to.

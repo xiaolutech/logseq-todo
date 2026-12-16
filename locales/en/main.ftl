@@ -154,6 +154,7 @@ scheduled-label = SCHEDULED
 deadline-label = DEADLINE
 written = Written here
 clear-date = Clear
+pick-date = Pick date…
 no-date = No date
 repeat = Repeat
 no-repeat = None
