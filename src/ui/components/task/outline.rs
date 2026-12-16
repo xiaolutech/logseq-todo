@@ -15,6 +15,7 @@ use super::title::{rich_text, style_terminal_title};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
+use crate::ui::workflow::Workflow;
 
 /// One source-ordered block, resolved by the composition boundary, not by the view.
 pub(in crate::ui) struct OutlineRow {
@@ -86,6 +87,7 @@ pub(super) struct TaskOutline {
     pub root: TaskId,
     pub draft: Option<OutlineDraft>,
     pub busy: bool,
+    pub workflow: Workflow,
     pub locale: Locale,
     pub palette: Palette,
     pub on_select: EventHandler<TaskId>,
@@ -101,6 +103,7 @@ impl RenderOnce for TaskOutline {
             root,
             draft,
             busy,
+            workflow,
             locale,
             palette: p,
             on_select,
@@ -224,7 +227,7 @@ impl RenderOnce for TaskOutline {
                         .child(div().mt(Tokens::SPACE_4).flex_shrink_0().child(StatusPill {
                             status: task.status,
                             before: None,
-                            enabled: !busy,
+                            next: workflow.toggle(task.status).filter(|_| !busy),
                             palette: p,
                             on_change: change,
                         }))

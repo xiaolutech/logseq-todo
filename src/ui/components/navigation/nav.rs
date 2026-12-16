@@ -29,6 +29,7 @@ impl RenderOnce for NavItem {
         let NavEntry { view, count } = self.entry;
         let icon = match view {
             View::Today => "icons/sun.svg",
+            View::Waiting => "icons/clock.svg",
             View::Upcoming => "icons/calendar.svg",
             View::Anytime => "icons/inbox.svg",
             View::Someday => "icons/archive.svg",

@@ -27,6 +27,7 @@ use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
 use crate::ui::theme::{Palette, Tokens};
 use crate::ui::widgets::{ease_out, glyph};
+use crate::ui::workflow::StatusOptions;
 
 /// A status change the row animates: from `before`, optionally collapsing a row that leaves.
 #[derive(Clone, Copy)]
@@ -55,6 +56,7 @@ pub(in crate::ui) struct TaskRow {
     pub task: Task,
     pub motion: Option<RowMotion>,
     pub editable: bool,
+    pub status_options: StatusOptions,
     pub selected: bool,
     pub compact: bool,
     pub depth: usize,
@@ -202,13 +204,19 @@ impl RenderOnce for TaskRow {
                     .flex()
                     .items_start()
                     .gap(Tokens::SPACE_8)
-                    .child(div().mt(Tokens::SPACE_4).flex_shrink_0().child(StatusPill {
-                        status: task.status,
-                        before,
-                        enabled: self.editable,
-                        palette: p,
-                        on_change: activate.clone(),
-                    }))
+                    .child(
+                        div().mt(Tokens::SPACE_4).flex_shrink_0().child(StatusPill {
+                            status: task.status,
+                            before,
+                            next: self
+                                .status_options
+                                .workflow
+                                .toggle(task.status)
+                                .filter(|_| self.editable),
+                            palette: p,
+                            on_change: activate.clone(),
+                        }),
+                    )
                     .child(priority_slot)
                     .child(content)
                     .when(self.editable, |el| {
@@ -338,7 +346,7 @@ impl TaskRow {
                     .child(status_menu(
                         self.task.status,
                         button("status", "icons/status.svg"),
-                        StatusMenuAnchor::Row(self.index),
+                        (StatusMenuAnchor::Row(self.index), self.status_options),
                         p,
                         &edit,
                         window,

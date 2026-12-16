@@ -21,8 +21,16 @@ use crate::ui::components::navigation::{NavEntry, SearchBar, Shortcut, Sidebar, 
 use crate::ui::components::task::TaskAction;
 use crate::ui::theme::Palette;
 use crate::ui::view_actions::ViewAction;
+use crate::ui::workflow::StatusOptions;
 
 impl TodoApp {
+    fn status_options(&self) -> StatusOptions {
+        StatusOptions {
+            workflow: self.workflow,
+            show_waiting: self.config.show_waiting,
+        }
+    }
+
     pub(super) fn task_row(
         &self,
         index: usize,
@@ -44,6 +52,7 @@ impl TodoApp {
                 height: motion.height,
             }),
             editable: self.row_editable(task),
+            status_options: self.status_options(),
             selected: self.selected.as_ref() == Some(task.id()),
             compact: self.compact,
             depth: hierarchy.depth,
@@ -156,6 +165,7 @@ impl TodoApp {
             .collect();
         TaskDetails {
             task: task.clone(),
+            status_options: self.status_options(),
             page: page_label(task, self.locale),
             view: self.locale.view(self.view),
             trail,
@@ -218,7 +228,18 @@ impl TodoApp {
             palette: p,
             selected: self.surface.is_none().then_some(self.view),
             graph: self.opening.as_ref().or(self.root.as_ref()).cloned(),
-            views: View::PLAN_ROWS.into_iter().map(count).collect(),
+            views: View::PLAN_ROWS
+                .into_iter()
+                .flat_map(|view| {
+                    [
+                        Some(view),
+                        (view == View::Today && self.config.show_waiting).then_some(View::Waiting),
+                    ]
+                    .into_iter()
+                    .flatten()
+                })
+                .map(count)
+                .collect(),
             overdue: self.view_count(View::Overdue),
             cards: self
                 .config

@@ -12,7 +12,7 @@ use logseq_graph::domain::{
     page_name_key,
 };
 use logseq_graph::engine::{Freshness, Graph, MoveTarget, OpenOptions, WriteError};
-use logseq_graph::source::SourceError;
+use logseq_graph::source::{PreferredWorkflow, SourceError};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -113,6 +113,14 @@ impl TaskStore {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn preferred_workflow(&self) -> Result<PreferredWorkflow> {
+        Ok(self.graph.preferred_workflow()?)
+    }
+
+    pub fn set_preferred_workflow(&self, workflow: PreferredWorkflow) -> Result<()> {
+        Ok(self.graph.set_preferred_workflow(workflow)?)
     }
 
     pub fn skipped_pages(&self) -> impl Iterator<Item = &Path> {

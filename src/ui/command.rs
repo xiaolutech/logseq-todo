@@ -7,6 +7,7 @@ use logseq_todo::mcp::Request;
 use logseq_todo::tasks::{Card, Change, TaskId};
 
 use super::watch::FileChanges;
+use super::workflow::Workflow;
 
 /// One unit of work for the graph worker.
 ///
@@ -24,6 +25,7 @@ pub(super) enum Command {
     Jump(TaskId),
     /// Reload the graph after external file changes.
     Refresh(FileChanges),
+    SetWorkflow(Workflow),
     LoadCards,
     ReviewCard {
         card: Card,
@@ -74,6 +76,7 @@ pub(super) fn enqueue(pending: &mut VecDeque<Command>, command: Command) -> bool
             }
         }
         Command::Edit { .. }
+        | Command::SetWorkflow(_)
         | Command::Jump(_)
         | Command::Mcp { .. }
         | Command::ReviewCard { .. } => pending.push_back(command),

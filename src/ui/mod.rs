@@ -19,6 +19,7 @@ mod view;
 mod view_actions;
 mod watch;
 mod widgets;
+mod workflow;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -61,6 +62,7 @@ pub struct TodoApp {
     /// The graph being read, shown while its first listing is still in flight.
     opening: Option<PathBuf>,
     graph_generation: u64,
+    workflow: workflow::Workflow,
     tasks: Vec<Task>,
     view: View,
     /// The page standing in for the task views, if any: pages replace the content, not the window.
@@ -294,6 +296,7 @@ impl TodoApp {
             root: None,
             opening: None,
             graph_generation: 0,
+            workflow: workflow::Workflow::default(),
             tasks: Vec::new(),
             view,
             surface: None,

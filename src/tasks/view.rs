@@ -62,6 +62,7 @@ pub fn status_group(marker: TaskMarker) -> TaskMarker {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum View {
     Today,
+    Waiting,
     Overdue,
     Upcoming,
     Anytime,
@@ -85,6 +86,7 @@ impl View {
     pub fn label(self) -> &'static str {
         match self {
             Self::Today => "Today",
+            Self::Waiting => "Waiting",
             Self::Overdue => "Overdue",
             Self::Upcoming => "Upcoming",
             Self::Anytime => "Anytime",
@@ -118,6 +120,9 @@ impl View {
     ) -> bool {
         if let Self::Status(marker) = self {
             return status_group(marker) == status_group(status);
+        }
+        if self == Self::Waiting {
+            return status_group(status) == TaskMarker::Waiting;
         }
         if self == Self::Completed {
             return !active(status);
@@ -180,7 +185,9 @@ impl View {
             Self::Overdue => days < 0,
             Self::Upcoming => (1..=horizon.upcoming()).contains(&days),
             Self::Someday => days > horizon.upcoming(),
-            Self::Anytime | Self::Completed | Self::Calendar | Self::Status(_) => false,
+            Self::Waiting | Self::Anytime | Self::Completed | Self::Calendar | Self::Status(_) => {
+                false
+            }
         }
     }
 }

@@ -28,6 +28,7 @@ use crate::ui::updates::Status;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::ui::updates::{restart_action, restart_copy};
 use crate::ui::widgets::glyph;
+use crate::ui::workflow::Workflow;
 use crate::update::VERSION;
 
 /// What a choice does when it is picked.
@@ -653,6 +654,7 @@ impl TodoApp {
         // The two windows the planning views look through, stated as the days they are: the hint
         // repeats the count the views actually use, so a value held to its limit says so.
         let horizon = self.horizon();
+        let workflow = self.workflow_settings(p, cx);
         let views = self.settings_section(
             "settings-views",
             vec![
@@ -780,6 +782,7 @@ impl TodoApp {
                                 .gap(px(10.))
                                 .when_some(error, |el, error| el.child(error))
                                 .child(appearance)
+                                .child(workflow)
                                 .child(views)
                                 .child(behaviour)
                                 .child(cards)
@@ -834,6 +837,88 @@ impl TodoApp {
             rows.extend(self.mcp_advanced_rows(p, cx));
         }
         self.settings_section("settings-mcp", rows, p)
+    }
+
+    fn workflow_settings(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        let app = cx.entity().downgrade();
+        let choices = [
+            (Workflow::Todo, "todo", "settings-workflow-todo"),
+            (Workflow::Now, "now", "settings-workflow-now"),
+        ]
+        .into_iter()
+        .map(|(workflow, key, label)| {
+            Self::choice(
+                app.clone(),
+                key,
+                workflow == self.workflow,
+                lang.text(label),
+                move |app, _, cx| app.set_workflow(workflow, cx),
+            )
+        })
+        .collect();
+        let has_graph = self.root.is_some() && self.opening.is_none();
+        let workflow = if has_graph {
+            let value = logseq_graph::source::PreferredWorkflow::from(self.workflow);
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(self.choices("settings-workflow", choices, p))
+                .child(
+                    div()
+                        .text_size(Tokens::TEXT_SMALL)
+                        .text_color(rgb(p.muted))
+                        .child(format!(":preferred-workflow :{}", value.as_str())),
+                )
+        } else {
+            div()
+                .text_size(Tokens::TEXT_SMALL)
+                .text_color(rgb(p.muted))
+                .child(lang.text("settings-workflow-no-graph"))
+        };
+        let waiting = self.config.show_waiting;
+        let toggle = Button::new("settings-show-waiting")
+            .debug_selector(|| "settings-show-waiting".into())
+            .small()
+            .when(waiting, |button| button.primary())
+            .when(!waiting, |button| button.ghost())
+            .label(lang.text(if waiting {
+                "settings-on"
+            } else {
+                "settings-off"
+            }))
+            .on_click(cx.listener(|app, _, window, cx| {
+                let waiting = app.config.show_waiting;
+                app.save_config(
+                    |config| config.show_waiting = !waiting,
+                    "error-save-settings",
+                );
+                if waiting && app.view == logseq_todo::tasks::View::Waiting {
+                    let surface = app.surface;
+                    app.switch_view(logseq_todo::tasks::View::Today, window, cx);
+                    app.surface = surface;
+                }
+                cx.notify();
+            }));
+        self.settings_section(
+            "settings-workflow",
+            vec![
+                self.settings_row(
+                    lang.text("settings-workflow"),
+                    Some(lang.text("settings-workflow-hint")),
+                    workflow,
+                    p,
+                ),
+                self.settings_row(
+                    lang.text("settings-show-waiting"),
+                    Some(lang.text("settings-show-waiting-hint")),
+                    toggle,
+                    p,
+                ),
+            ],
+            p,
+        )
     }
 
     fn mcp_advanced_rows(&self, p: Palette, cx: &mut Context<Self>) -> [Div; 5] {

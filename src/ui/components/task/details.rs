@@ -29,6 +29,7 @@ use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
 use crate::ui::widgets::glyph;
+use crate::ui::workflow::StatusOptions;
 
 #[derive(Clone)]
 pub(in crate::ui) enum TaskDetailsEvent {
@@ -98,6 +99,7 @@ fn next_occurrence(
 #[derive(IntoElement)]
 pub(in crate::ui) struct TaskDetails {
     pub task: Task,
+    pub status_options: StatusOptions,
     /// The page or journal label that starts the breadcrumb.
     pub page: String,
     pub view: String,
@@ -204,6 +206,7 @@ impl RenderOnce for TaskDetails {
                                 root: self.task.id().clone(),
                                 draft: self.draft.take(),
                                 busy: self.busy,
+                                workflow: self.status_options.workflow,
                                 palette: p,
                                 on_select: self.on_event.map(TaskDetailsEvent::Select),
                                 on_change:
@@ -291,12 +294,12 @@ impl TaskDetails {
                 .child(StatusPill {
                     status: self.task.status,
                     before: None,
-                    enabled: false,
+                    next: None,
                     palette: self.palette,
                     on_change: self.on_event.map(TaskDetailsEvent::Edit),
                 })
                 .disabled(self.busy),
-            StatusMenuAnchor::Detail,
+            (StatusMenuAnchor::Detail, self.status_options),
             self.palette,
             &self.on_event.map(TaskDetailsEvent::Edit),
             window,

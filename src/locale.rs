@@ -253,6 +253,7 @@ impl Locale {
     pub fn view(self, view: View) -> String {
         match view {
             View::Today => self.text("today"),
+            View::Waiting => self.text("waiting-view"),
             View::Overdue => self.text("overdue"),
             View::Upcoming => self.text("upcoming"),
             View::Anytime => self.text("anytime"),
