@@ -72,7 +72,13 @@ impl TodoApp {
                 Command::Edit { id, change } => {
                     let Some(index) = self.task_index(&id) else {
                         // The task is gone: a refresh removed it, or a title edit rewrote an
-                        // idless task's id.
+                        // idless task's id. Its block draft reopens instead of waiting forever.
+                        if let Some(write) = super::outliner::Queued::of(&change) {
+                            self.settle_block(&id, &write, true, cx);
+                            if let Some(editor) = &mut self.editor {
+                                editor.after_save = None;
+                            }
+                        }
                         continue;
                     };
                     let Some(store) = self.store.take() else {
