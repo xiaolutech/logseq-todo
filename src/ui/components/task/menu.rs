@@ -1,13 +1,14 @@
 use chrono::{Days, NaiveDate};
 use gpui::{
-    Anchor, App, Div, Entity, FocusHandle, KeyBinding, Role, Stateful, Window, actions, div,
-    prelude::*, px, rgb,
+    Anchor, AnyElement, App, Div, ElementId, Entity, FocusHandle, KeyBinding, Pixels, Role,
+    Stateful, Window, actions, div, prelude::*, px, rgb,
 };
+#[cfg(test)]
+use gpui_component::menu::PopupMenuItem;
 use gpui_component::{
-    Side, Sizable as _, Theme,
+    Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     calendar::{Calendar, CalendarEvent, CalendarState, Date},
-    menu::{DropdownMenu, PopupMenuItem},
     popover::{Popover, PopoverState},
 };
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
@@ -18,20 +19,24 @@ use logseq_todo::{
 
 use super::TaskAction;
 use super::marker::StatusPill;
-use super::priority::priority_flag;
+use super::priority::{priority_flag, priority_ghost};
 use crate::locale::Locale;
 use crate::ui::day::{from_civil, to_civil};
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix};
 use crate::ui::widgets::glyph;
 
-const PRIORITY_PICKER_CONTEXT: &str = "PriorityPicker";
+const TASK_PICKER_CONTEXT: &str = "TaskPicker";
+const MENU_PADDING: Pixels = px(5.);
+const MENU_ROW_PADDING: Pixels = px(8.);
+const MENU_ITEM_INSET: Pixels = px(14.);
+const MENU_GAP: Pixels = px(4.);
 
 const PRIORITIES: [Option<Priority>; 4] = [
-    None,
     Some(Priority::A),
     Some(Priority::B),
     Some(Priority::C),
+    None,
 ];
 
 actions!(priority_picker, [MoveUp, MoveDown, Choose]);
@@ -42,9 +47,9 @@ const REPEAT_PICKER_CONTEXT: &str = "RepeatPicker";
 /// `gpui_component::init`.
 pub(in crate::ui) fn init(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("up", MoveUp, Some(PRIORITY_PICKER_CONTEXT)),
-        KeyBinding::new("down", MoveDown, Some(PRIORITY_PICKER_CONTEXT)),
-        KeyBinding::new("enter", Choose, Some(PRIORITY_PICKER_CONTEXT)),
+        KeyBinding::new("up", MoveUp, Some(TASK_PICKER_CONTEXT)),
+        KeyBinding::new("down", MoveDown, Some(TASK_PICKER_CONTEXT)),
+        KeyBinding::new("enter", Choose, Some(TASK_PICKER_CONTEXT)),
         KeyBinding::new("up", MoveUp, Some(REPEAT_PICKER_CONTEXT)),
         KeyBinding::new("down", MoveDown, Some(REPEAT_PICKER_CONTEXT)),
         KeyBinding::new("enter", Choose, Some(REPEAT_PICKER_CONTEXT)),
@@ -63,43 +68,70 @@ pub(in crate::ui) fn task_menu_item(
         .on_click(on_change.listener(change))
 }
 
+pub(super) enum StatusMenuAnchor {
+    Row(usize),
+    Detail,
+}
+
 pub(super) fn status_menu(
     status: TaskMarker,
     trigger: Button,
+    placement: StatusMenuAnchor,
     palette: Palette,
-    detail: bool,
     on_change: &EventHandler<TaskAction>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let on_change = on_change.clone();
-    let anchor = if detail {
-        Anchor::TopLeft
-    } else {
-        Anchor::TopRight
+    let (key, detail) = match placement {
+        StatusMenuAnchor::Row(key) => (key, false),
+        StatusMenuAnchor::Detail => (usize::MAX, true),
     };
-    trigger.dropdown_menu_with_anchor(anchor, move |menu, _, _| {
-        STATUS_ORDER
-            .into_iter()
-            .filter(|marker| detail || *marker != TaskMarker::Canceled)
-            .fold(menu.check_side(Side::Right), |menu, marker| {
-                let change = on_change.clone();
-                menu.item(
-                    PopupMenuItem::element(move |_, _| {
-                        div()
-                            .debug_selector(move || format!("status-choice-{}", marker.as_str()))
-                            .child(StatusPill {
-                                status: marker,
-                                before: None,
-                                enabled: false,
-                                palette,
-                                on_change: change.clone(),
-                            })
+    let markers: Vec<_> = STATUS_ORDER
+        .into_iter()
+        .filter(|marker| detail || *marker != TaskMarker::Canceled)
+        .collect();
+    let selected = markers
+        .iter()
+        .position(|marker| *marker == status_group(status));
+    let change = on_change.clone();
+    let choices = move || {
+        markers
+            .iter()
+            .copied()
+            .map(|marker| MenuChoice {
+                label: marker.as_str().into(),
+                action: TaskAction::Status(marker),
+                content: div()
+                    .debug_selector(move || format!("status-choice-{}", marker.as_str()))
+                    .child(StatusPill {
+                        status: marker,
+                        before: None,
+                        enabled: false,
+                        palette,
+                        on_change: change.clone(),
                     })
-                    .accessibility_label(marker.as_str())
-                    .checked(status_group(status) == marker)
-                    .on_click(on_change.listener(TaskAction::Status(marker))),
-                )
+                    .into_any_element(),
             })
-    })
+            .collect()
+    };
+    task_picker(
+        Picker {
+            id: ("status-picker", key).into(),
+            anchor: if detail {
+                Anchor::TopLeft
+            } else {
+                Anchor::TopRight
+            },
+            inset: if detail { MENU_ITEM_INSET } else { px(0.) },
+            palette,
+            selected,
+            choices,
+        },
+        trigger,
+        on_change,
+        window,
+        cx,
+    )
 }
 
 pub(super) fn planning_menu(
@@ -193,17 +225,147 @@ pub(super) fn planning_menu(
         })
 }
 
-/// Keyboard selection and focus for one compact picker.
-struct PriorityPickerState {
-    selected: usize,
+struct PickerState {
+    cursor: usize,
     focus: FocusHandle,
 }
 
-fn index_of(priority: Option<Priority>) -> usize {
-    PRIORITIES
-        .iter()
-        .position(|choice| *choice == priority)
-        .unwrap_or(0)
+struct MenuChoice {
+    label: String,
+    action: TaskAction,
+    content: AnyElement,
+}
+
+struct Picker<C> {
+    id: ElementId,
+    anchor: Anchor,
+    inset: Pixels,
+    palette: Palette,
+    selected: Option<usize>,
+    choices: C,
+}
+
+fn menu_surface(palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .p(MENU_PADDING)
+        .rounded(Tokens::RADIUS_LG)
+        .border_1()
+        .border_color(rgb(palette.line))
+        .bg(rgb(palette.canvas))
+        .shadow_md()
+}
+
+fn menu_row(id: impl Into<ElementId>, current: bool, palette: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(28.))
+        .w_full()
+        .flex()
+        .items_center()
+        .px(MENU_ROW_PADDING)
+        .rounded(Tokens::RADIUS_SM)
+        .when(current, |el| el.bg(rgb(palette.selected)))
+        .hover(move |style| {
+            style.bg(if current {
+                mix(palette.selected, palette.blue, 0.06)
+            } else {
+                rgb(palette.hover)
+            })
+        })
+        .cursor_pointer()
+}
+
+fn task_picker(
+    picker: Picker<impl Fn() -> Vec<MenuChoice> + 'static>,
+    trigger: Button,
+    on_change: &EventHandler<TaskAction>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Popover {
+    let Picker {
+        id,
+        anchor,
+        inset,
+        palette,
+        selected,
+        choices,
+    } = picker;
+    let initial = selected.unwrap_or(0);
+    let state_key = ElementId::NamedChild(id.clone().into(), "cursor".into());
+    let state = window.use_keyed_state(state_key, cx, move |_, cx| PickerState {
+        cursor: initial,
+        focus: cx.focus_handle(),
+    });
+    let focus = state.read(cx).focus.clone();
+    let state_for_open = state.clone();
+    let on_change = on_change.clone();
+    Popover::new(id)
+        .trigger(trigger)
+        .anchor(anchor)
+        .offset(MENU_GAP)
+        .appearance(false)
+        .track_focus(&focus)
+        .on_open_change(move |open, _, cx| {
+            if *open {
+                state_for_open.update(cx, |state, _| state.cursor = initial);
+            }
+        })
+        .content(move |_, _, cx| {
+            let choices = choices();
+            let count = choices.len();
+            let cursor = state.read(cx).cursor.min(count.saturating_sub(1));
+            let action = choices.get(cursor).map(|choice| choice.action);
+            let popover = cx.entity();
+            let choose = {
+                let popover = popover.clone();
+                let on_change = on_change.clone();
+                move |action, window: &mut Window, cx: &mut App| {
+                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                    on_change.emit(action, window, cx);
+                }
+            };
+            let navigate = {
+                let popover = popover.clone();
+                let state = state.clone();
+                move |step, cx: &mut App| {
+                    state.update(cx, |state, _| state.cursor = (state.cursor + step) % count);
+                    popover.update(cx, |_, cx| cx.notify());
+                }
+            };
+            let navigate_up = navigate.clone();
+            let choose_on_enter = choose.clone();
+            menu_surface(palette)
+                .id("task-picker-menu")
+                .relative()
+                .left(-inset)
+                .track_focus(&focus)
+                .key_context(TASK_PICKER_CONTEXT)
+                .on_action(move |_: &MoveUp, _, cx| navigate_up(count - 1, cx))
+                .on_action(move |_: &MoveDown, _, cx| navigate(1, cx))
+                .on_action(move |_: &Choose, window, cx| {
+                    if let Some(action) = action {
+                        choose_on_enter(action, window, cx);
+                    }
+                })
+                .children(choices.into_iter().enumerate().map(|(index, choice)| {
+                    let choose = choose.clone();
+                    menu_row(
+                        ("task-picker-item", index),
+                        selected == Some(index),
+                        palette,
+                    )
+                    .when(cursor == index && selected != Some(index), |el| {
+                        el.bg(rgb(palette.hover))
+                    })
+                    .role(Role::MenuItem)
+                    .aria_label(choice.label)
+                    .on_click(move |_, window, cx| choose(choice.action, window, cx))
+                    .child(choice.content)
+                }))
+        })
 }
 
 fn choice_label(priority: Option<Priority>, locale: Locale) -> String {
@@ -217,10 +379,6 @@ fn choice_label(priority: Option<Priority>, locale: Locale) -> String {
     }
 }
 
-/// Opens A/B/C and "no priority" from `trigger` as a compact picker: the row's own flag marker,
-/// no check column, and a tinted selection. It is a `Popover` rather than a `PopupMenu` because
-/// the menu surface enforces a 128px minimum width, which leaves a wide empty strip after a
-/// one-letter marker.
 pub(super) fn priority_menu(
     priority: Option<Priority>,
     trigger: Button,
@@ -230,122 +388,46 @@ pub(super) fn priority_menu(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let on_change = on_change.clone();
-    let selected_index = index_of(priority);
-    let state = window.use_keyed_state(("priority-picker", key), cx, move |_, cx| {
-        PriorityPickerState {
-            selected: selected_index,
-            focus: cx.focus_handle(),
-        }
-    });
-    let focus = state.read(cx).focus.clone();
-    let state_for_open = state.clone();
-
-    Popover::new(("priority-picker", key))
-        .trigger(trigger)
-        .appearance(false)
-        .track_focus(&focus)
-        .on_open_change(move |open, _, cx| {
-            if *open {
-                state_for_open.update(cx, |state, cx| {
-                    state.selected = selected_index;
-                    cx.notify();
-                });
-            }
-        })
-        .content(move |_, _, cx| {
-            let palette = Palette::new(Theme::global(cx).is_dark());
-            let selected = state.read(cx).selected;
-            let popover = cx.entity();
-            let on_change = on_change.clone();
-            let state_for_choose = state.clone();
-            let popover_for_choose = popover.clone();
-            let on_change_for_choose = on_change.clone();
-
-            div()
-                .id("priority-picker-menu")
-                .debug_selector(|| "priority-picker-menu".into())
-                .w(px(43.))
-                .p(px(3.))
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .rounded(Tokens::RADIUS_LG)
-                .border_1()
-                .border_color(rgb(palette.line))
-                .bg(rgb(palette.canvas))
-                .shadow_md()
-                .track_focus(&focus)
-                .key_context(PRIORITY_PICKER_CONTEXT)
-                .on_action({
-                    let state = state.clone();
-                    let popover = popover.clone();
-                    move |_: &MoveUp, _, cx| {
-                        state.update(cx, |state, _| {
-                            state.selected =
-                                (state.selected + PRIORITIES.len() - 1) % PRIORITIES.len();
-                        });
-                        popover.update(cx, |_, cx| cx.notify());
-                    }
-                })
-                .on_action({
-                    let state = state.clone();
-                    let popover = popover.clone();
-                    move |_: &MoveDown, _, cx| {
-                        state.update(cx, |state, _| {
-                            state.selected = (state.selected + 1) % PRIORITIES.len();
-                        });
-                        popover.update(cx, |_, cx| cx.notify());
-                    }
-                })
-                .on_action(move |_: &Choose, window, cx| {
-                    let choice =
-                        PRIORITIES[state_for_choose.read(cx).selected.min(PRIORITIES.len() - 1)];
-                    on_change_for_choose.emit(TaskAction::Priority(choice), window, cx);
-                    popover_for_choose.update(cx, |state, cx| state.dismiss(window, cx));
-                })
-                .children(PRIORITIES.into_iter().enumerate().map(|(index, choice)| {
-                    let is_selected = index == selected;
-                    let tone = choice.map_or(palette.faint, |priority| palette.priority(priority));
-                    let popover = popover.clone();
-                    let on_change = on_change.clone();
-                    let label = choice_label(choice, locale);
-
-                    div()
-                        .id(("priority-choice", index))
-                        .debug_selector(move || format!("priority-choice-{index}"))
-                        .role(Role::MenuItem)
-                        .aria_label(label)
-                        .h(px(26.))
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.))
-                        .px(Tokens::SPACE_6)
-                        .rounded(Tokens::RADIUS_SM)
-                        .when(is_selected, |el| el.bg(mix(palette.canvas, tone, 0.13)))
-                        .when(!is_selected, |el| {
-                            el.hover(|style| style.bg(rgb(palette.hover)))
-                        })
-                        .cursor_pointer()
-                        .on_click(move |_, window, cx| {
-                            on_change.emit(TaskAction::Priority(choice), window, cx);
-                            popover.update(cx, |state, cx| state.dismiss(window, cx));
-                        })
-                        .child(match choice {
-                            Some(priority) => priority_flag(priority, palette).into_any_element(),
-                            None => div()
-                                .flex()
-                                .items_center()
-                                .gap(Tokens::SPACE_2)
-                                .text_size(Tokens::TEXT_SMALL)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(palette.faint))
-                                .child("–")
-                                .into_any_element(),
-                        })
-                }))
-        })
+    let palette = Palette::new(Theme::global(cx).is_dark());
+    let choices = move || {
+        PRIORITIES
+            .into_iter()
+            .map(|choice| MenuChoice {
+                label: choice_label(choice, locale),
+                action: TaskAction::Priority(choice),
+                content: div()
+                    .debug_selector(move || {
+                        choice.map_or_else(
+                            || "priority-choice-none".into(),
+                            |priority| format!("priority-choice-{}", priority.as_str()),
+                        )
+                    })
+                    .child(match choice {
+                        Some(priority) => priority_flag(priority, palette).into_any_element(),
+                        None => priority_ghost(palette).into_any_element(),
+                    })
+                    .into_any_element(),
+            })
+            .collect()
+    };
+    task_picker(
+        Picker {
+            id: ("priority-picker", key).into(),
+            anchor: Anchor::TopLeft,
+            inset: if key == usize::MAX {
+                MENU_ITEM_INSET - px(5.)
+            } else {
+                MENU_ITEM_INSET
+            },
+            palette,
+            selected: PRIORITIES.iter().position(|choice| *choice == priority),
+            choices,
+        },
+        trigger,
+        on_change,
+        window,
+        cx,
+    )
 }
 
 /// The rhythms the menu offers before "custom": one step of each calendar unit Logseq has.

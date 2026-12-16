@@ -33,7 +33,7 @@ pub(super) fn priority_flag(priority: Priority, palette: Palette) -> impl IntoEl
         .child(priority.as_str())
 }
 
-/// The placeholder for a task with no priority: a dashed flag and a dash. It keeps the same
+/// The placeholder for a task with no priority: a dashed flag. Its trigger keeps the same
 /// column as `priority_flag`, so titles line up whether or not a task has a priority.
 pub(super) fn priority_ghost(palette: Palette) -> impl IntoElement + use<> {
     div()
@@ -41,12 +41,7 @@ pub(super) fn priority_ghost(palette: Palette) -> impl IntoElement + use<> {
         .items_center()
         .justify_start()
         .flex_shrink_0()
-        .gap(px(2.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(palette.faint))
         .child(glyph("icons/flag-ghost.svg", 10., palette.faint))
-        .child("–")
 }
 
 /// The flag that leads a task's title; it opens the priority menu.
@@ -71,6 +66,7 @@ impl RenderOnce for PriorityChip {
                 .h(px(20.))
                 .w(PRIORITY_WIDTH)
                 .px(px(0.))
+                .justify_start()
                 .child(priority_flag(self.priority, self.palette))
                 .accessibility_label(format!(
                     "{} {}",
@@ -146,6 +142,7 @@ impl RenderOnce for PriorityGhostChip {
                 .h(px(20.))
                 .w(PRIORITY_WIDTH)
                 .px(px(0.))
+                .justify_start()
                 .opacity(if self.selected {
                     1.
                 } else {
