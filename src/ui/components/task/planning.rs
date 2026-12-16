@@ -167,11 +167,11 @@ impl PlanningMenu {
                                 palette: self.palette,
                                 preset: Some(label),
                             });
-                        date_choice(label, button, &pick, Some(day))
+                        date_choice(label.into(), button, &pick, Some(day))
                     }),
                 )
                 .child(date_choice(
-                    "pick-date",
+                    "pick-date".into(),
                     self.row("pick-date", false, cx)
                         .debug_selector(|| "row-date-pick".into())
                         .child(date_label(glyph_name, pick_date, self.palette)),
@@ -180,7 +180,7 @@ impl PlanningMenu {
                 ))
                 .when(self.current.is_some(), |body| {
                     body.child(date_choice(
-                        "clear-date",
+                        "clear-date".into(),
                         self.row("clear-date", false, cx)
                             .debug_selector(|| "row-date-clear".into())
                             .child(
@@ -253,7 +253,18 @@ impl PlanningMenu {
             } else {
                 "calendar-next-month"
             };
-            Button::new(key)
+            let change_month = EventHandler::new(move |(), _, cx| {
+                state.update(cx, |state, cx| {
+                    let target = if previous {
+                        day.checked_sub_months(Months::new(1))
+                    } else {
+                        day.checked_add_months(Months::new(1))
+                    };
+                    state.day = Some(target.unwrap_or(day));
+                    cx.notify();
+                });
+            });
+            let button = Button::new(key)
                 .xsmall()
                 .ghost()
                 .size(px(28.))
@@ -266,18 +277,8 @@ impl PlanningMenu {
                     },
                     14.,
                     p.muted,
-                ))
-                .on_click(move |_, _, cx| {
-                    state.update(cx, |state, cx| {
-                        let target = if previous {
-                            day.checked_sub_months(Months::new(1))
-                        } else {
-                            day.checked_add_months(Months::new(1))
-                        };
-                        state.day = Some(target.unwrap_or(day));
-                        cx.notify();
-                    });
-                })
+                ));
+            date_choice(key.into(), button, &change_month, ())
         };
         let previous_day = navigate(-1);
         let next_day = navigate(1);
@@ -339,7 +340,8 @@ impl PlanningMenu {
                             .items_center()
                             .justify_center()
                             .when_some(date, |el, date| {
-                                el.child(
+                                el.child(date_choice(
+                                    ("calendar-day-choice", date.day() as usize).into(),
                                     Button::new(("calendar-day", date.day() as usize))
                                         .xsmall()
                                         .ghost()
@@ -351,9 +353,10 @@ impl PlanningMenu {
                                         .when(date == today, |el| {
                                             el.border_1().border_color(rgb(p.blue))
                                         })
-                                        .when(focused && date == day, |el| el.bg(rgb(p.blue_tint)))
-                                        .on_click(pick.listener(Some(date))),
-                                )
+                                        .when(focused && date == day, |el| el.bg(rgb(p.blue_tint))),
+                                    &pick,
+                                    Some(date),
+                                ))
                             })
                     }))
                 })
@@ -362,16 +365,13 @@ impl PlanningMenu {
 }
 
 fn date_choice<T: Clone + 'static>(
-    id: &'static str,
+    id: ElementId,
     button: Button,
     handler: &EventHandler<T>,
     value: T,
 ) -> impl IntoElement + use<T> {
     div()
-        .id(ElementId::NamedChild(
-            ElementId::from("date-choice").into(),
-            id.into(),
-        ))
+        .id(ElementId::NamedChild(id.into(), "date-choice".into()))
         .key_context(DATE_CHOICE_CONTEXT)
         .on_action(handler.listener::<ActivateDateChoice>(value.clone()))
         .child(button.on_click(handler.listener(value)))
