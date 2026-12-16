@@ -739,6 +739,7 @@ impl TodoApp {
                 self.sync_title = None;
             }
         }
+        self.close_stale_task_block(&tasks, edit_ok.then(|| target.id()), cx);
         self.tasks = tasks;
         // A title edit rewrites an idless task's text, so it gets a new id.
         if edit_ok && let Some(after) = edited_id.as_ref().filter(|id| *id != target.id()) {
@@ -804,7 +805,7 @@ impl TodoApp {
                 let (index, section) = entry.anchor()?;
                 Some((self.tasks.get(index)?.id().clone(), section))
             });
-        self.close_stale_task_block(&tasks, cx);
+        self.close_stale_task_block(&tasks, None, cx);
         if let Some(editor) = &self.editor
             && let Some(previous) = self.tasks.iter().find(|task| task.id() == &editor.task)
         {

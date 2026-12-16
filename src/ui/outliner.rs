@@ -632,8 +632,14 @@ impl TodoApp {
     }
 
     /// Logseq changed the subtask the open block retitles. Its title is written against what it
-    /// reads now, so the block closes and typed text is offered for copying instead.
-    pub(super) fn close_stale_task_block(&mut self, tasks: &[Task], cx: &Context<Self>) {
+    /// reads now, so the block closes and typed text is offered for copying instead. `written` is
+    /// a task whose change was this app's own write.
+    pub(super) fn close_stale_task_block(
+        &mut self,
+        tasks: &[Task],
+        written: Option<&TaskId>,
+        cx: &Context<Self>,
+    ) {
         let Some(draft) = self
             .editor
             .as_ref()
@@ -641,7 +647,7 @@ impl TodoApp {
         else {
             return;
         };
-        let Some(id) = &draft.task else {
+        let Some(id) = draft.task.as_ref().filter(|id| Some(*id) != written) else {
             return;
         };
         let Some(previous) = self.tasks.iter().find(|task| task.id() == id) else {
