@@ -633,6 +633,7 @@ impl TodoApp {
                             edited,
                             edit_error.is_none() || written,
                             saving_title.is_some(),
+                            block_write.as_ref(),
                             cx,
                         );
                         let title_queued = app.editor.as_ref().is_some_and(|editor| {
@@ -670,6 +671,7 @@ impl TodoApp {
     }
 
     /// Applies one completed edit: activity, animation, undo toast and editor bookkeeping.
+    #[allow(clippy::too_many_arguments)]
     fn apply_edit(
         &mut self,
         tasks: Vec<Task>,
@@ -677,6 +679,7 @@ impl TodoApp {
         edited: Option<(Task, Option<StatusUndo>)>,
         edit_ok: bool,
         title_edit: bool,
+        block_write: Option<&super::outliner::Queued>,
         cx: &mut Context<Self>,
     ) {
         self.sync_dates = true;
@@ -732,6 +735,9 @@ impl TodoApp {
         }
         self.tasks = tasks;
         // A title edit rewrites an idless task's text, so it gets a new id.
+        if let Some(after) = edited_id.as_ref().filter(|id| *id != target.id()) {
+            self.retarget_block_drafts(target.id(), after);
+        }
         if let Some(editor) = &mut self.editor
             && *target.id() == editor.task
             && let Some(after) = edited_id
@@ -755,6 +761,7 @@ impl TodoApp {
                     editor.after_save = None;
                 }
             } else if let Some(editor) = &self.editor
+                && !self.drafts_waiting(block_write.map(|write| (target.id(), write)))
                 && self.task_index(&editor.task).is_some_and(|index| {
                     editor.input.read(cx).value().trim() == self.tasks[index].editable_text()
                 })
@@ -791,6 +798,7 @@ impl TodoApp {
                 let (index, section) = entry.anchor()?;
                 Some((self.tasks.get(index)?.id().clone(), section))
             });
+        self.close_stale_task_block(&tasks, cx);
         if let Some(editor) = &self.editor
             && let Some(previous) = self.tasks.iter().find(|task| task.id() == &editor.task)
         {
