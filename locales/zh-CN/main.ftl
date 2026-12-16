@@ -148,6 +148,7 @@ scheduled-label = 计划
 deadline-label = 截止
 written = 写于日记
 clear-date = 清除
+pick-date = 选择日期…
 no-date = 无日期
 repeat = 重复
 no-repeat = 无

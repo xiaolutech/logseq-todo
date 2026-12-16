@@ -1,4 +1,4 @@
-use chrono::{Datelike, Days, NaiveDate};
+use chrono::{Days, NaiveDate};
 use gpui::{
     App, Div, Entity, EntityInputHandler, FocusHandle, Focusable, FontWeight, IntoElement,
     MouseButton, RenderOnce, Window, div, prelude::*, px, rgb,
@@ -6,10 +6,8 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
-    calendar::{Calendar, CalendarState},
     input::{RopeExt, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
-    popover::Popover,
 };
 use logseq_graph::document::{ContentSection, content_sections};
 use logseq_graph::domain::PlanningKind;
@@ -19,9 +17,12 @@ use super::TaskAction;
 use super::block_text::BlockText;
 use super::fold::FoldToggle;
 use super::marker::StatusPill;
-use super::menu::{RepeatMenu, RepeatPickerEvent, priority_menu, repeat_menu, status_menu};
+use super::menu::{
+    RepeatMenu, RepeatPickerEvent, StatusMenuAnchor, priority_menu, repeat_menu, status_menu,
+};
 use super::meta::{TaskDate, TaskProgress, TaskRepeat};
 use super::outline::{BlockTarget, OutlineDraft, OutlineRow, TaskOutline};
+use super::planning::{DateAnchor, PlanningMenu};
 use super::priority::{priority_flag, priority_ghost};
 use super::source::{Crumb, TaskSource};
 use crate::locale::Locale;
@@ -36,7 +37,6 @@ pub(in crate::ui) enum TaskDetailsEvent {
     Select(TaskId),
     EditBlock(TaskId, BlockTarget),
     Reveal(MetaField),
-    OpenDate(Option<PlanningKind>),
     SetDate(PlanningKind, Option<NaiveDate>),
     EditSubtask(TaskId, TaskAction),
     FoldBlock(BlockFold, bool),
@@ -107,9 +107,6 @@ pub(in crate::ui) struct TaskDetails {
     pub revealed: Vec<MetaField>,
     pub progress: Option<(usize, usize)>,
     pub input: Entity<TextareaState>,
-    /// SCHEDULED, then DEADLINE.
-    pub dates: [Entity<CalendarState>; 2],
-    pub date_open: Option<PlanningKind>,
     pub due_soon_days: i64,
     /// The hand-written repetition being edited, when the reader opened that editor.
     pub repeat: Option<crate::ui::editor::RepeatDraft>,
@@ -299,7 +296,7 @@ impl TaskDetails {
                     on_change: self.on_event.map(TaskDetailsEvent::Edit),
                 })
                 .disabled(self.busy),
-            super::menu::StatusMenuAnchor::Detail,
+            StatusMenuAnchor::Detail,
             self.palette,
             &self.on_event.map(TaskDetailsEvent::Edit),
             window,
@@ -489,8 +486,12 @@ impl TaskDetails {
                         ))
                         .into_any_element()
                 }
-                MetaField::Planned => self.date_field(PlanningKind::Scheduled).into_any_element(),
-                MetaField::Due => self.date_field(PlanningKind::Deadline).into_any_element(),
+                MetaField::Planned => self
+                    .date_field(PlanningKind::Scheduled, window, cx)
+                    .into_any_element(),
+                MetaField::Due => self
+                    .date_field(PlanningKind::Deadline, window, cx)
+                    .into_any_element(),
                 MetaField::Repeat => self
                     .repeat_field(kind, repeat, window, cx)
                     .into_any_element(),
@@ -825,11 +826,16 @@ impl TaskDetails {
     }
 
     /// A planning day as the list row draws it; it opens a calendar with the usual shortcuts.
-    fn date_field(&self, kind: PlanningKind) -> impl IntoElement + use<> {
+    fn date_field(
+        &self,
+        kind: PlanningKind,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement + use<> {
         let (lang, p, today) = (self.locale, self.palette, self.today);
         let (slot, key, icon) = match kind {
-            PlanningKind::Scheduled => (0, "scheduled-short", "icons/calendar.svg"),
-            PlanningKind::Deadline => (1, "deadline-short", "icons/flag.svg"),
+            PlanningKind::Scheduled => (0usize, "scheduled-short", "icons/calendar.svg"),
+            PlanningKind::Deadline => (1usize, "deadline-short", "icons/flag.svg"),
         };
         let planned = self.task.planned(kind);
         let spoken = match planned {
@@ -854,6 +860,7 @@ impl TaskDetails {
                     due_soon_days: self.due_soon_days,
                     locale: lang,
                     palette: p,
+                    preset: None,
                 }),
                 None => button.child(
                     div()
@@ -865,66 +872,21 @@ impl TaskDetails {
                         .child(format!("{} {}", lang.text(key), lang.text("no-date"))),
                 ),
             });
-        let next_week = today + Days::new(7 - u64::from(today.weekday().num_days_from_monday()));
-        let presets = [
-            (lang.text("today"), today),
-            (lang.text("tomorrow"), today + Days::new(1)),
-            (lang.text("next-week"), next_week),
-        ];
-        let calendar = self.dates[slot].clone();
-        let is_set = planned.is_some();
-        let on_event = self.on_event.clone();
-        let on_open = self.on_event.clone();
         div()
             .debug_selector(move || format!("date-field-{slot}"))
             .child(
-                Popover::new(("detail-date-picker", slot))
-                    .trigger(trigger)
-                    .open(self.date_open == Some(kind))
-                    .on_open_change(move |open, window, cx| {
-                        on_open.emit(TaskDetailsEvent::OpenDate(open.then_some(kind)), window, cx);
-                    })
-                    .content(move |_, _, _| {
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .children(presets.iter().enumerate().map(
-                                        |(i, (label, day))| {
-                                            Button::new(("date-preset", i))
-                                                .small()
-                                                .ghost()
-                                                .label(label.clone())
-                                                .on_click(on_event.listener(
-                                                    TaskDetailsEvent::SetDate(kind, Some(*day)),
-                                                ))
-                                        },
-                                    ))
-                                    .when(is_set, |el| {
-                                        el.child(
-                                            Button::new("date-clear")
-                                                .small()
-                                                .ghost()
-                                                .label(lang.text("clear-date"))
-                                                .on_click(on_event.listener(
-                                                    TaskDetailsEvent::SetDate(kind, None),
-                                                )),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                Calendar::new(&calendar)
-                                    .small()
-                                    .border_0()
-                                    .rounded_none()
-                                    .p_0(),
-                            )
-                    }),
+                PlanningMenu {
+                    id: ("detail-date-picker", slot).into(),
+                    kind,
+                    current: planned.map(|stamp| stamp.day),
+                    today,
+                    locale: lang,
+                    palette: p,
+                    on_change: self
+                        .on_event
+                        .map(move |day| TaskDetailsEvent::SetDate(kind, day)),
+                }
+                .attach(trigger, DateAnchor::Tag(px(5.)), window, cx),
             )
     }
 }

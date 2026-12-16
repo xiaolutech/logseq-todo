@@ -16,9 +16,10 @@ use super::bullet::{Bullet, BulletFront, STEP};
 use super::children::ChildPreview;
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
-use super::menu::{planning_menu, status_menu};
+use super::menu::{StatusMenuAnchor, status_menu};
 use super::meta::{TaskMeta, TaskProgress};
 use super::open::OpenTask;
+use super::planning::{DateAnchor, PlanningMenu};
 use super::priority::{PRIORITY_WIDTH, PriorityChip, PriorityGhostChip};
 use super::title::TaskTitle;
 use crate::locale::Locale;
@@ -120,6 +121,7 @@ impl RenderOnce for TaskRow {
             due_soon_days: self.due_soon_days,
             locale: self.locale,
             palette: p,
+            on_change: self.editable.then(|| self.on_event.map(TaskRowEvent::Edit)),
         };
         let group: SharedString = format!("bullet-{}", self.index).into();
         let priority_slot = div()
@@ -311,14 +313,23 @@ impl TaskRow {
                 .map(|(kind, key, icon)| {
                     div()
                         .debug_selector(move || format!("row-action-{key}"))
-                        .child(planning_menu(
-                            button(key, icon),
-                            kind,
-                            self.task.date(kind),
-                            self.today,
-                            lang,
-                            edit.clone(),
-                        ))
+                        .child(
+                            PlanningMenu {
+                                id: (key, self.index).into(),
+                                kind,
+                                current: self.task.date(kind),
+                                today: self.today,
+                                locale: lang,
+                                palette: p,
+                                on_change: edit.map(move |day| TaskAction::Planning(kind, day)),
+                            }
+                            .attach(
+                                button(key, icon),
+                                DateAnchor::Icon,
+                                window,
+                                cx,
+                            ),
+                        )
                 }),
             )
             .child(
@@ -327,7 +338,7 @@ impl TaskRow {
                     .child(status_menu(
                         self.task.status,
                         button("status", "icons/status.svg"),
-                        super::menu::StatusMenuAnchor::Row(self.index),
+                        StatusMenuAnchor::Row(self.index),
                         p,
                         &edit,
                         window,
