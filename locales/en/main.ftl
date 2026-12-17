@@ -375,3 +375,4 @@ move-draft = Next draft
 move-draft-hint = Show the other held draft.
 draft-kept-without-saving = This title holds your draft. Save with Cmd/Ctrl+Enter, or Esc to leave it here.
 watch-reconnect = Refresh & Reconnect
+shortcut-focus-search = Focus search

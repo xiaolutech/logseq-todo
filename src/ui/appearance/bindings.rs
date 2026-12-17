@@ -203,14 +203,18 @@ impl TodoApp {
         .into_any_element()
     }
 
-    pub(super) fn search_bar(&self, p: Palette) -> SearchBar {
+    pub(super) fn search_bar(&self, p: Palette, cx: &Context<Self>) -> SearchBar {
+        let active = self.filters.is_active();
         SearchBar {
             input: self.filters.input.clone(),
             palette: p,
-            scope: self
-                .filters
-                .is_active()
-                .then(|| SharedString::from(self.locale.view(self.view))),
+            scope: active.then(|| SharedString::from(self.locale.view(self.view))),
+            clear: active.then(|| {
+                (
+                    SharedString::from(self.locale.text("shortcut-clear-search")),
+                    self.view_actions(cx).map(|()| ViewAction::ClearSearch),
+                )
+            }),
         }
     }
 
@@ -323,7 +327,7 @@ impl TodoApp {
                 selected: self.editor.as_ref().map(|editor| editor.task.clone()),
                 completable: !self.busy(),
                 days: has_graph.then(|| Arc::new(days)),
-                filter: has_graph.then(|| self.search_bar(p).into_any_element()),
+                filter: has_graph.then(|| self.search_bar(p, cx).into_any_element()),
                 notices,
                 palette: p,
                 events,
@@ -382,6 +386,11 @@ fn outline_rows(task: &Task, tasks: &[Task]) -> Vec<OutlineRow> {
 
 /// The keys `TodoApp::key_down` binds, in legend order.
 fn shortcuts(lang: Locale) -> Vec<Shortcut> {
+    let focus_search = if cfg!(target_os = "macos") {
+        "⌘F"
+    } else {
+        "Ctrl+F"
+    };
     [
         ("j/k ↑↓", lang.text("shortcut-move")),
         ("x", lang.text("shortcut-complete")),
@@ -391,10 +400,36 @@ fn shortcuts(lang: Locale) -> Vec<Shortcut> {
         ("1–5", lang.text("shortcut-view")),
         ("c", lang.view(View::Calendar)),
         ("/", lang.text("shortcut-search")),
+        (focus_search, lang.text("shortcut-focus-search")),
         ("Esc", lang.text("shortcut-clear-search")),
         ("d", lang.text("settings-density")),
     ]
     .into_iter()
     .map(|(keys, label)| Shortcut { keys, label })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_legend_lists_the_focus_search_key() {
+        let lang = Locale::resolve(None);
+        let legend = shortcuts(lang);
+        let keys = if cfg!(target_os = "macos") {
+            "⌘F"
+        } else {
+            "Ctrl+F"
+        };
+        assert!(
+            legend.iter().any(|shortcut| shortcut.keys == keys
+                && shortcut.label == lang.text("shortcut-focus-search")),
+            "{:?}",
+            legend
+                .iter()
+                .map(|shortcut| (shortcut.keys, shortcut.label.clone()))
+                .collect::<Vec<_>>()
+        );
+    }
 }

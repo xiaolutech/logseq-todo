@@ -679,6 +679,292 @@ fn an_active_filter_keeps_naming_the_view_it_filters(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn arrow_down_enters_search_results_and_enter_opens_the_selected_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    let filtered = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            app.entries
+                .iter()
+                .filter_map(|entry| entry.task_index())
+                .map(|index| app.tasks[index].id().clone())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    let rows = filtered(&mut window);
+    assert_eq!(
+        rows.len(),
+        2,
+        "the query filters the list to its two matches"
+    );
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert!(app.selected.is_none());
+        assert!(!app.focus.is_focused(window));
+    });
+
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.filters.input.read(cx).value().as_ref(),
+            "report",
+            "entering the results keeps the query"
+        );
+        assert_eq!(app.selected.as_ref(), Some(&rows[0]));
+        assert!(!app.search_focused(window, cx));
+        assert!(app.focus.is_focused(window));
+    });
+
+    window.simulate_keystrokes("down");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected.as_ref(), Some(&rows[1]));
+    });
+
+    window.simulate_keystrokes("up");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected.as_ref(), Some(&rows[0]));
+    });
+
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.editor.as_ref().map(|editor| editor.task.clone()),
+            Some(rows[0].clone())
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert_eq!(app.view, View::Today);
+    });
+}
+
+#[gpui::test]
+fn enter_from_the_search_box_opens_the_first_match(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    let first = window.update(|_, cx| {
+        let app = view.read(cx);
+        let index = app
+            .entries
+            .iter()
+            .find_map(|entry| entry.task_index())
+            .expect("the query has a match");
+        app.tasks[index].id().clone()
+    });
+
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.editor.as_ref().map(|editor| editor.task.clone()),
+            Some(first)
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+    });
+}
+
+#[gpui::test]
+fn typing_after_moving_into_search_results_returns_to_the_search_box(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+    });
+
+    window.simulate_keystrokes("space a");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.search_focused(window, cx),
+            "typing returns the keyboard to the search box"
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report a");
+        assert!(
+            app.selected.is_none(),
+            "refining the query clears the old selection"
+        );
+        assert!(app.editor.is_none());
+    });
+
+    // Even a letter that is a list command elsewhere refines the query while a result is
+    // selected, rather than acting on the row.
+    let statuses = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .map(|task| task.status)
+            .collect::<Vec<_>>()
+    });
+    window.simulate_keystrokes("down x");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report ax");
+        assert_eq!(
+            app.tasks.iter().map(|task| task.status).collect::<Vec<_>>(),
+            statuses,
+            "typing x refines the query instead of completing the row"
+        );
+    });
+}
+
+#[gpui::test]
+fn an_active_filter_kept_across_a_view_switch_stays_visible_and_clears_from_its_button(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, point, size};
+    use logseq_graph::domain::TaskMarker;
+
+    let (_tmp, view, mut window) = open_graph_in(
+        cx,
+        locale("en"),
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone().into_element()
+        });
+    };
+
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Doing), window, cx)
+        })
+    });
+    draw(&mut window);
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.filters.is_active());
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert!(!app.search_focused(window, cx));
+        assert!(app.focus.is_focused(window));
+    });
+    assert!(window.debug_bounds("search-scope-DOING").is_some());
+    let clear = window
+        .debug_bounds("search-clear")
+        .expect("the active filter offers a clear control");
+    let field = window
+        .debug_bounds("toolbar-search")
+        .expect("the search field");
+    assert!(
+        clear.left() >= field.right(),
+        "the clear control sits beside the field: {clear:?} beside {field:?}"
+    );
+
+    // A view shortcut still wins while no result row is selected; the query stays across it.
+    window.simulate_keystrokes("c");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.view, View::Calendar);
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+    });
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Doing), window, cx)
+        })
+    });
+    draw(&mut window);
+
+    // Arrow keys still move the selection through the filtered rows; a typed letter then returns
+    // to the box and refines the query.
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.selected.as_ref(),
+            app.entries
+                .iter()
+                .find_map(|entry| entry.task_index())
+                .map(|index| app.tasks[index].id())
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert!(app.focus.is_focused(window));
+    });
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "reports");
+    });
+
+    draw(&mut window);
+    let clear = window.debug_bounds("search-clear").expect("still filtered");
+    window.simulate_click(clear.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(!app.filters.is_active());
+        assert!(app.filters.input.read(cx).value().is_empty());
+        assert_eq!(app.view, View::Status(TaskMarker::Doing));
+        assert_eq!(app.entries.iter().filter_map(|e| e.task_index()).count(), 3);
+        assert!(app.search_focused(window, cx));
+    });
+    draw(&mut window);
+    assert!(window.debug_bounds("search-clear").is_none());
+    assert!(window.debug_bounds("search-scope-DOING").is_none());
+}
+
+#[gpui::test]
+fn ctrl_or_cmd_f_focuses_the_search_box_from_the_list(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) =
+        open_rooted_graph(cx, "- DOING Alpha report\n- DOING Beta report\n");
+    window.simulate_keystrokes("j");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+    });
+
+    for keys in ["ctrl-f", "cmd-f"] {
+        window.simulate_keystrokes(keys);
+        window.update(|window, cx| {
+            let app = view.read(cx);
+            assert!(app.search_focused(window, cx), "after {keys}");
+            assert!(app.filters.input.read(cx).value().is_empty());
+        });
+        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            assert!(
+                view.read(cx).focus.is_focused(window),
+                "escape leaves the empty field after {keys}"
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{ListOffset, point, px, size};
 
