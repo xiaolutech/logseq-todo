@@ -141,7 +141,7 @@ impl TodoApp {
         })
     }
 
-    pub(super) fn details(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn details(&self, pane: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(editor) = self.editor.as_ref() else {
             return div().id("task-details-missing").into_any_element();
         };
@@ -169,6 +169,7 @@ impl TodoApp {
             page: page_label(task, self.locale),
             view: self.locale.view(self.view),
             trail,
+            pane,
             outline: outline_rows(task, &self.tasks),
             draft: editor.block.as_ref().map(BlockDraft::view),
             revealed: editor.revealed.clone(),

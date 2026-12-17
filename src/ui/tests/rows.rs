@@ -886,6 +886,7 @@ fn task_rows_preview_nested_bullets_under_their_task(cx: &mut gpui::TestAppConte
 fn logseq_directives_render_in_both_task_outlines(cx: &mut gpui::TestAppContext) {
     let source = include_str!("../../../fixtures/begin-blocks/pages/Directive blocks.md");
     let (graph, view, mut window) = open_rooted_graph(cx, source);
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             app.locale = Locale::available()

@@ -388,7 +388,34 @@ impl Render for TodoApp {
                 Surface::ReleaseNotes => self.release_notes_page(p, cx).into_any_element(),
             }
         } else if self.editor.is_some() {
-            if self.external_draft.is_some() {
+            let width = window.viewport_size().width;
+            if self.zoom_in_pane(window) {
+                let room = width - Tokens::SIDEBAR_WIDTH;
+                let pane = (room * 0.55)
+                    .min(room - Tokens::ZOOM_LIST_MIN_WIDTH)
+                    .min(px(760.));
+                div()
+                    .size_full()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.task_list(p, cx)),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "zoom-pane".into())
+                            .w(pane)
+                            .h_full()
+                            .flex_shrink_0()
+                            .border_l_1()
+                            .border_color(rgb(p.line))
+                            .child(self.details(true, p, cx)),
+                    )
+                    .into_any_element()
+            } else if self.external_draft.is_some() {
                 let error = self
                     .error
                     .clone()
@@ -398,10 +425,10 @@ impl Render for TodoApp {
                     .flex()
                     .flex_col()
                     .child(div().px_6().child(self.error_banner(error, p, cx)))
-                    .child(div().flex_1().min_h_0().child(self.details(p, cx)))
+                    .child(div().flex_1().min_h_0().child(self.details(false, p, cx)))
                     .into_any_element()
             } else {
-                self.details(p, cx)
+                self.details(false, p, cx)
             }
         } else if self.view == View::Calendar {
             self.entries.clear();

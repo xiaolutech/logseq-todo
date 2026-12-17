@@ -3,7 +3,7 @@
 use gpui::{Context, Entity, Focusable, KeyDownEvent, Subscription, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskId};
+use logseq_todo::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskId, View};
 
 use super::components::task::MetaField;
 use super::components::task::{RepeatEditorAction, repeat_target};
@@ -13,6 +13,7 @@ use super::components::task::{RepeatEditorAction, repeat_target};
 const MAX_REPEAT_COUNT: u32 = 999;
 
 use super::TodoApp;
+use super::theme::Tokens;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AfterSave {
@@ -240,6 +241,22 @@ impl TodoApp {
         self.editor = None;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Wide enough that the Zoom opens beside the list instead of over it.
+    pub(super) fn zoom_in_pane(&self, window: &Window) -> bool {
+        self.view != View::Calendar && window.viewport_size().width >= Tokens::ZOOM_PANE_MIN_WIDTH
+    }
+
+    /// The Zoom's title or one of its blocks has the keyboard.
+    pub(super) fn zoom_typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.editor.as_ref().is_some_and(|editor| {
+            editor.input.read(cx).focus_handle(cx).is_focused(window)
+                || editor
+                    .block
+                    .as_ref()
+                    .is_some_and(|draft| draft.input.read(cx).focus_handle(cx).is_focused(window))
+        })
     }
 
     pub(super) fn editor_key_down(
