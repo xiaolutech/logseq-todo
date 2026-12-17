@@ -122,7 +122,12 @@ pub struct TodoApp {
     entries: Vec<appearance::Entry>,
     watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
-    external_draft: Option<RecoveredDraft>,
+    recovered_drafts: Vec<RecoveredDraft>,
+    /// The next sequence number a queued edit is tagged with, so a completion can be traced
+    /// back to the draft it resolved.
+    next_edit: u64,
+    /// The draft's task the notice is acting on while several are held.
+    draft_shown: Option<TaskId>,
     skipped_pages: Vec<PathBuf>,
     sync_title: Option<PendingTitleSync>,
     open_after_save: Option<TaskId>,
@@ -145,6 +150,10 @@ struct RecoveredDraft {
     graph: PathBuf,
     task: TaskId,
     text: String,
+    /// The sequence number of the title write that was refused. The draft belongs to one write,
+    /// so a later write for the same task — an inline edit that succeeded, a retry that failed —
+    /// is never mistaken for it.
+    edit: u64,
 }
 
 impl TodoApp {
@@ -363,7 +372,9 @@ impl TodoApp {
             entries: Vec::new(),
             watcher: None,
             external_anchor: None,
-            external_draft: None,
+            recovered_drafts: Vec::new(),
+            next_edit: 0,
+            draft_shown: None,
             skipped_pages: Vec::new(),
             sync_title: None,
             open_after_save: None,
@@ -408,11 +419,11 @@ impl TodoApp {
 
     /// Commit any open editor draft and wait for in-flight graph work before quitting.
     ///
-    /// If saving fails or a conflicting draft is still waiting to be copied, the quit is cancelled
-    /// so the draft remains on screen.
+    /// If saving fails or a conflicting draft is still held, the quit is cancelled so the draft
+    /// remains on screen.
     #[cfg(any(test, target_os = "macos"))]
     pub(super) fn request_quit(&mut self, cx: &mut Context<Self>) {
-        if self.external_draft.is_some() {
+        if !self.recovered_drafts.is_empty() {
             if self.surface.take().is_some() {
                 cx.notify();
             }

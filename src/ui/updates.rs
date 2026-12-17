@@ -223,7 +223,7 @@ impl TodoApp {
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn can_restart_update(&self) -> bool {
-        !self.busy() && self.editor.is_none() && self.external_draft.is_none()
+        !self.busy() && self.editor.is_none() && self.recovered_drafts.is_empty()
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]

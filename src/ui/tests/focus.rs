@@ -73,7 +73,7 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
             window.update(|_, cx| {
                 view.update(cx, |app, cx| {
                     if matches!(action, "copy-draft" | "dismiss-draft") {
-                        app.external_draft = Some(draft_for_first_task(app, "unsaved draft"));
+                        app.recovered_drafts = vec![draft_for_first_task(app, "unsaved draft")];
                     } else {
                         app.error = Some("Refresh failed".to_owned());
                     }
@@ -95,7 +95,7 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
             let app = view.read(cx);
             assert_eq!(app.tasks[0].status, logseq_graph::domain::TaskMarker::Todo);
             assert_eq!(
-                app.external_draft.is_some(),
+                !app.recovered_drafts.is_empty(),
                 action == "copy-draft",
                 "after {action}"
             );
@@ -143,7 +143,7 @@ fn clicking_copy_draft_keeps_the_draft_and_the_search_input_focused(cx: &mut gpu
     let (_tmp, view, mut window) = open_graph(cx, "- TODO Keyboard task\n");
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
-            app.external_draft = Some(draft_for_first_task(app, "unsaved draft"));
+            app.recovered_drafts = vec![draft_for_first_task(app, "unsaved draft")];
             app.focus_search(window, cx);
             cx.notify();
         });
@@ -161,7 +161,9 @@ fn clicking_copy_draft_keeps_the_draft_and_the_search_input_focused(cx: &mut gpu
         window.update(|window, cx| {
             let app = view.read(cx);
             assert_eq!(
-                app.external_draft.as_ref().map(|draft| draft.text.as_str()),
+                app.recovered_drafts
+                    .first()
+                    .map(|draft| draft.text.as_str()),
                 Some("unsaved draft"),
                 "copy {copy} leaves the draft in place"
             );

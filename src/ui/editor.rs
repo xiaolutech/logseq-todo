@@ -80,7 +80,7 @@ impl TodoApp {
         let Some(id) = self.tasks.get(index).map(|task| task.id().clone()) else {
             return;
         };
-        if self.external_draft.is_some()
+        if self.held_draft_of(&id).is_some()
             || self.editor.as_ref().is_some_and(|editor| editor.task == id)
         {
             return;
@@ -92,7 +92,7 @@ impl TodoApp {
             }
             return;
         }
-        if self.save_editor(cx) {
+        if self.save_editor(false, cx) {
             if let Some(editor) = &mut self.editor {
                 editor.after_save = Some(AfterSave::Open(id));
             }
@@ -102,7 +102,11 @@ impl TodoApp {
     }
 
     /// Put the Zoom's title editor on the task at `index`, seeded with `seed` or its on-disk text.
-    fn open_editor(
+    ///
+    /// A seeded title is the recovered draft of a conflict: it is written only by an explicit
+    /// save (⌘/Ctrl+Enter), because the text is already held, and blurring or leaving the Zoom
+    /// must not write it over the outside change.
+    pub(super) fn open_editor(
         &mut self,
         index: usize,
         seed: Option<String>,
@@ -112,6 +116,8 @@ impl TodoApp {
         let Some(id) = self.tasks.get(index).map(|task| task.id().clone()) else {
             return;
         };
+        let save_on_blur = seed.is_none();
+        // The subscription outlives this call, so the seed decision is captured by value.
         let title = seed.unwrap_or_else(|| self.tasks[index].editable_text());
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -122,12 +128,13 @@ impl TodoApp {
         let subscriptions = vec![
             // Auto-grow geometry must reflow the zoom even before the title receives focus.
             cx.observe(&input, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&input, window, |app, _, event, _, cx| match event {
+            cx.subscribe_in(&input, window, move |app, _, event, _, cx| match event {
                 InputEvent::Focus => cx.notify(),
-                InputEvent::Blur => {
-                    app.save_editor(cx);
+                InputEvent::Blur if save_on_blur => {
+                    app.save_editor(false, cx);
                     cx.notify();
                 }
+                InputEvent::Blur => cx.notify(),
                 _ => {}
             }),
         ];
@@ -156,7 +163,11 @@ impl TodoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(draft) = self.external_draft.clone() else {
+        let Some(draft) = self
+            .held_draft_index()
+            .and_then(|index| self.recovered_drafts.get(index))
+            .cloned()
+        else {
             return false;
         };
         if self.opening.is_some() || self.root.as_deref() != Some(draft.graph.as_path()) {
@@ -173,11 +184,11 @@ impl TodoApp {
             return true;
         }
         if self.editor.is_some() {
-            // The draft can be for a subtask of the open Zoom, held when its outline title write
-            // was refused. Leave that Zoom the way moving to another task does: save what it
-            // holds, and open the draft's task once that write lands.
+            // Another Zoom is open (a draft can be for a subtask of its outline). Leave it the
+            // way moving to another task does: save the title it holds — never a seeded title,
+            // which only its explicit save writes — and open the draft's task once that lands.
             self.close_block(cx);
-            if self.busy() || self.save_editor(cx) {
+            if self.busy() || self.save_editor(false, cx) {
                 if let Some(editor) = &mut self.editor {
                     editor.after_save = Some(AfterSave::Open(draft.task.clone()));
                 }
@@ -185,6 +196,7 @@ impl TodoApp {
             }
             self.editor = None;
         }
+        self.draft_shown = Some(draft.task.clone());
         self.open_editor(index, Some(draft.text), window, cx);
         true
     }
@@ -264,10 +276,19 @@ impl TodoApp {
         cx.notify();
     }
 
-    pub(super) fn save_editor(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Save the open Zoom's title, if the reader asked for it.
+    ///
+    /// `explicit` is the save the reader asked for (⌘/Ctrl+Enter): every other caller only saves
+    /// the title of a Zoom opened on the task's own text, because a seeded title is a held draft
+    /// that must outlive a blur and a close.
+    pub(super) fn save_editor(&mut self, explicit: bool, cx: &mut Context<Self>) -> bool {
         let Some(editor) = &self.editor else {
             return false;
         };
+        // A seeded title is a held draft: it is written only on the save the reader asked for.
+        if !explicit && self.held_draft_of(&editor.task).is_some() {
+            return false;
+        }
         let title = editor.input.read(cx).value().to_string();
         let Some(index) = self.task_index(&editor.task) else {
             return false;
@@ -286,8 +307,20 @@ impl TodoApp {
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_after_save = None;
         self.close_block(cx);
+        // A seeded title is a held draft: closing its Zoom writes nothing, so the field goes
+        // back to what the task reads now before the Zoom closes. Leaving on Escape or Back is
+        // not the explicit save (⌘/Ctrl+Enter) a retry asks for.
+        if let Some(editor) = &self.editor
+            && self.held_draft_of(&editor.task).is_some()
+            && let Some(index) = self.task_index(&editor.task)
+        {
+            let title = self.tasks[index].editable_text();
+            editor
+                .input
+                .update(cx, |input, cx| input.set_value(title, window, cx));
+        }
         // A refused block write reopens its draft, so the Zoom stays until its writes land.
-        if self.save_editor(cx) || self.drafts_waiting(None) {
+        if self.save_editor(true, cx) || self.drafts_waiting(None) {
             if let Some(editor) = &mut self.editor {
                 editor.after_save = Some(AfterSave::Close);
             }
@@ -316,7 +349,7 @@ impl TodoApp {
             let key = &event.keystroke;
             match key.key.as_str() {
                 "enter" if key.modifiers.platform || key.modifiers.control => {
-                    self.save_editor(cx);
+                    self.save_editor(true, cx);
                     cx.stop_propagation();
                 }
                 "escape" => {

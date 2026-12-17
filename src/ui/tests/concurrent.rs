@@ -160,8 +160,8 @@ fn external_rewrite_during_queued_title_edit_holds_draft_without_clobbering(
         assert!(!app.busy());
         assert!(app.store.is_some());
         let draft = app
-            .external_draft
-            .as_ref()
+            .recovered_drafts
+            .first()
             .expect("the conflict keeps a draft");
         assert_eq!(draft.text, "Unsaved local draft");
         assert_eq!(
