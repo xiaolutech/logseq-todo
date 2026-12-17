@@ -2,6 +2,48 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.12] - 2026-12-17
+
+### Added
+
+- Edit a task's status, scheduled date or deadline straight from its list row: hovering or focusing a row reveals status, scheduled and deadline actions, with the full status menu and a date picker.
+- Settings now offers the graph's preferred workflow (`TODO / DOING` or `LATER / NOW`, stored as `:preferred-workflow` in the graph's `logseq/config.edn`) and a `Show WAITING` option that adds WAITING to status menus and a Waiting view below Today. Reopening a completed task uses the workflow's marker.
+- Search keeps the query as you move into the results: Down/Up select a filtered row, Enter opens it, typing returns to the search field, and Ctrl/Cmd+F focuses search. An active filter names the view it filters and shows a Clear control.
+- When an external Logseq edit conflicts with an unsaved title, the draft is kept until you copy or dismiss it: the notice shows the title Logseq holds, and "Open the conflicting task" reopens it with your text to compare and retry. Copying no longer clears the draft.
+- If the file watcher cannot start, a notice stays until you reconnect it; "Refresh & Reconnect" starts a new watcher and reloads the graph.
+
+### Changed
+
+- Status and priority menus follow the redesigned pills and tags, and date menus offer Today, Tomorrow, a calendar picker and Clear, reachable from the keyboard.
+
+### Fixed
+
+- Leaving a graph, closing the window, or restarting for an update now saves an unsaved Zoom title and any open outline block first; if the write fails, you stay on the current screen with the draft.
+- Card review recovers after an external page edit: the queue is reconciled with the page as it is now, unchanged cards retry, changed cards have to be read again, and cards graded elsewhere leave the queue. Esc while a grade is saving no longer exits the review, and a new review can no longer lose its first card to an old save's callback.
+- A failed grade no longer leaves the review stuck: Back, Esc and retry work again.
+- File-watcher path matching uses path components, so Windows separators and nested paths behave correctly.
+
+<!-- lang:zh -->
+
+### 新增
+
+- 可直接在任务列表行上修改状态、计划日期或截止日期：悬停或键盘聚焦一行时会显示状态、计划日期和截止日期操作，包含完整的状态菜单与日期选择器。
+- 设置中可以选择图谱偏好的工作流（`TODO / DOING` 或 `LATER / NOW`，保存在图谱 `logseq/config.edn` 的 `:preferred-workflow` 中），以及「显示 WAITING」选项：状态菜单会加入 WAITING，并在「今天」下方显示「等待」视图。重新打开已完成的任务时会按工作流使用对应的标记。
+- 搜索并进入结果时仍保留查询：上下方向键选择筛选后的行，回车打开，继续输入会回到搜索框，Ctrl/Cmd+F 聚焦搜索。筛选生效时会标明所筛选的视图并显示「清除」控件。
+- Logseq 的外部修改与未保存的标题冲突时，草稿会保留到复制或丢弃为止：提示会显示 Logseq 当前的标题，「打开冲突的任务」会带着你的文本重新打开它，以便对比并重试。复制不再清空草稿。
+- 文件监听器无法启动时，提示会一直保留到重新连接为止；「刷新并重连」会重新创建监听器并刷新图谱。
+
+### 变更
+
+- 任务状态与优先级菜单改为重新设计的标签样式；日期菜单提供今天、明天、日历选择器和清除，并可用键盘操作。
+
+### 修复
+
+- 切换图谱、关闭窗口或为更新而重启时，会先保存任务详情中未保存的标题以及打开的大纲块；保存失败时会留在当前界面并保留草稿。
+- 卡片复习在外部编辑页面后可以恢复：队列会按当前页面重新整理，内容未变的卡片自动重试，内容有变的卡片需要重新阅读，已在别处评分的卡片会离开队列。评分保存期间按 Esc 不再退出复习，新的复习也不会被上一次保存的回调误删第一张卡片。
+- 评分失败后复习不再卡住：返回、Esc 和重试都恢复可用。
+- 文件监听的路径匹配改为按路径组成部分判断，Windows 分隔符和嵌套路径也能正确识别。
+
 ## [0.9.11] - 2026-12-16
 
 ### Changed
