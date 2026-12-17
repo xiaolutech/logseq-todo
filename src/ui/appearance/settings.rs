@@ -755,6 +755,7 @@ impl TodoApp {
         );
 
         let error = self.settings_error(p, cx);
+        let watch_failure = self.watch_failure.clone();
         div()
             .id("settings-page")
             .debug_selector(|| "settings-page".into())
@@ -781,6 +782,9 @@ impl TodoApp {
                                 .flex_col()
                                 .gap(px(10.))
                                 .when_some(error, |el, error| el.child(error))
+                                .when_some(watch_failure, |el, failure| {
+                                    el.child(self.watch_banner(failure, p, cx))
+                                })
                                 .child(appearance)
                                 .child(workflow)
                                 .child(views)

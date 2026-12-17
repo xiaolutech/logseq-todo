@@ -90,6 +90,11 @@ pub struct TodoApp {
     #[cfg(test)]
     quit_completed: bool,
     error: Option<String>,
+    /// Why the file watcher is not running, if it failed to start. Kept apart from `error`: a
+    /// manual refresh clears `error`, but only a newly installed watcher clears this.
+    watch_failure: Option<String>,
+    /// How a watcher is started for a graph root. A field so tests can make creation fail.
+    watch: watch::Starter,
     editor: Option<Editor>,
     focus: FocusHandle,
     titlebar_pressed: bool,
@@ -120,7 +125,7 @@ pub struct TodoApp {
     completed: Vec<(View, Task)>,
     list_expansion: HashMap<TaskId, bool>,
     entries: Vec<appearance::Entry>,
-    watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
+    watcher: Option<(watch::Watch, gpui::Task<()>)>,
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
     recovered_drafts: Vec<RecoveredDraft>,
     /// The next sequence number a queued edit is tagged with, so a completion can be traced
@@ -343,6 +348,8 @@ impl TodoApp {
             #[cfg(test)]
             quit_completed: false,
             error: None,
+            watch_failure: None,
+            watch: watch::watch,
             editor: None,
             focus,
             titlebar_pressed: false,
