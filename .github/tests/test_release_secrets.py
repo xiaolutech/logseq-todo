@@ -39,6 +39,7 @@ class ReleaseSecretsTest(unittest.TestCase):
     def test_release_stages_the_packaged_artifact_with_job_scoped_write_permission(self):
         workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"
         config = yaml.safe_load(workflow.read_text())
+        jobs = config["jobs"]
         package = config["jobs"]["package-macos"]
         windows = config["jobs"]["package-windows"]
         draft = config["jobs"]["draft-release"]
@@ -56,7 +57,9 @@ class ReleaseSecretsTest(unittest.TestCase):
         self.assertIn(trigger, draft["if"])
         self.assertIn("!cancelled()", draft["if"])
         for job in draft["needs"]:
-            self.assertIn(f"needs.{job}.result == 'success'", draft["if"])
+            self.assertIn(f"needs.{job}.outputs.installer != ''", draft["if"])
+            self.assertEqual(jobs[job]["outputs"]["installer"], "${{ steps.installer.outputs.artifact-id }}")
+            self.assertEqual(self.upload_step(jobs[job])["id"], "installer")
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", draft["if"])
 
         notarize = next(step for step in package["steps"] if step.get("run") == "script/bundle-mac notarize")
@@ -92,7 +95,7 @@ class ReleaseSecretsTest(unittest.TestCase):
         self.assertEqual(source["if"], "github.event_name == 'schedule'")
         self.assertIn('[[ "$previous" != "$GITHUB_SHA" ]]', source["steps"][0]["run"])
         for platform in ("macos", "windows"):
-            self.assertEqual(jobs[f"package-{platform}"]["needs"], "nightly-source")
+            self.assertEqual(jobs[f"package-{platform}"]["needs"], ["nightly-source", "version-guard"])
             self.assertIn("needs.nightly-source.outputs.changed == 'true'", jobs[f"package-{platform}"]["if"])
         notarize = next(step for step in jobs["package-macos"]["steps"] if step.get("run") == "script/bundle-mac notarize")
         self.assertIn("github.event_name == 'schedule'", notarize["if"])
@@ -127,6 +130,41 @@ class ReleaseSecretsTest(unittest.TestCase):
         check = platform["jobs"]["check"]
         self.assertEqual(check["uses"], "./.github/workflows/ci.yml")
         self.assertEqual(check["strategy"]["matrix"]["os"], ["macos-latest", "windows-latest"])
+
+    def test_only_superseded_pull_requests_are_cancelled(self):
+        workflows = Path(__file__).resolve().parents[1] / "workflows"
+        for name in ("ci", "platform-checks", "large-graph"):
+            with self.subTest(workflow=name):
+                config = yaml.safe_load((workflows / f"{name}.yml").read_text())
+                concurrency = config["concurrency"]
+                self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+                self.assertTrue(concurrency["group"].startswith(name + "-"))
+                self.assertIn("github.event.pull_request.number || github.run_id", concurrency["group"])
+                if name == "ci":
+                    self.assertIn("inputs.runner", concurrency["group"])
+                    self.assertEqual(config["env"]["CARGO_PROFILE_DEV_DEBUG"], "0")
+
+    def test_package_jobs_verify_native_wheels_before_pypi_upload(self):
+        workflow = Path(__file__).resolve().parents[1] / "workflows/release.yml"
+        jobs = yaml.safe_load(workflow.read_text())["jobs"]
+        guard = jobs["version-guard"]
+        self.assertIn("startsWith(inputs.release_tag, 'v')", guard["if"])
+        publish = jobs["pypi-publish"]
+        self.assertEqual(publish["needs"], ["version-guard", "package-macos", "package-windows"])
+        self.assertEqual(publish["permissions"], {"id-token": "write"})
+        self.assertEqual(publish["environment"]["name"], "pypi")
+        for platform, target in (("macos", "aarch64-apple-darwin"), ("windows", "x86_64-pc-windows-msvc")):
+            with self.subTest(platform=platform):
+                steps = jobs[f"package-{platform}"]["steps"]
+                build, verify, upload = steps[-3:]
+                self.assertTrue(build["uses"].startswith("PyO3/maturin-action@"))
+                self.assertNotIn("target", build["with"])
+                self.assertIn(" -m pip install --no-index target/wheels/*.whl", verify["run"])
+                self.assertIn(" --help", verify["run"])
+                self.assertEqual(upload["with"]["name"], f"wheels-{target}")
+                self.assertEqual(upload["with"]["if-no-files-found"], "error")
+                for step in (build, verify, upload):
+                    self.assertEqual(step["if"], "needs.version-guard.result == 'success'")
 
     @staticmethod
     def upload_step(job):
