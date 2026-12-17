@@ -10,8 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
 };
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
-use logseq_graph::domain::PageVersion;
-use logseq_todo::tasks::{Card, CardDeck};
+use logseq_todo::tasks::{Card, CardDeck, stale_page};
 
 use super::components::task::BlockText;
 use super::{Surface, TodoApp, command::Command};
@@ -24,12 +23,17 @@ const RATINGS: [(u8, &str, &str); 3] = [
     (5, "R", "cards-remembered"),
 ];
 
+/// How many times a grade re-sends itself after the page moved under it, before the reader is
+/// asked to read the card again instead.
+const STALE_RETRIES: u8 = 2;
+
 /// What the review says above the card in front of the reader, when it is not simply due.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Note {
-    /// The page moved under a grade, so the card is back at its prompt to be read from the page as
-    /// it is now.
+    /// The card's text changed, so it is back at its prompt to be read from the page as it is now.
     Changed,
+    /// The card in front left the queue without a grade, so the review moved on to the next one.
+    Gone,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -90,14 +94,56 @@ impl Review {
 #[derive(Clone, Copy)]
 struct Save {
     score: u8,
+    /// How many times this press has already been sent again after the page moved under it.
+    retries: u8,
 }
 
-/// What a graph work read on the cards' behalf, beside the review it may have saved.
-pub(super) enum Read {
-    /// The deck as the graph holds it now, or why it could not be read.
-    Deck(anyhow::Result<CardDeck>),
-    /// The page a save was refused against and the revision its retry has to state.
-    Page(String, PageVersion),
+/// What reconciling a review's queue against the deck as it is now did to the card in front.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reconciled {
+    /// The same prompt and answer the reader saw, at the same or a new place.
+    Kept,
+    /// The same block with different text: the reader has to read it again before grading it.
+    Edited,
+    /// The card in front is gone from the queue; whatever is in front now is the next card.
+    Gone,
+}
+
+/// Rebuilds a review's queue from the deck as the graph holds it now.
+///
+/// A queued card is matched to the fresh deck by identity, never by position alone: a card whose
+/// block and text are where they were keeps its place; a card that only moved is found by its
+/// text; a card whose text changed in place keeps its place but must be read again. A card the
+/// deck no longer holds, or whose review state changed because it was graded elsewhere, leaves
+/// the queue. Returns what happened to the card that was in front, and how many cards left.
+fn reconcile_queue(queue: &mut VecDeque<Card>, deck: &CardDeck) -> (Reconciled, usize) {
+    let old: Vec<Card> = queue.drain(..).collect();
+    let matched = deck.match_queued(&old);
+    let mut fresh_queue = VecDeque::with_capacity(old.len());
+    let mut dropped = 0;
+    let mut front = Reconciled::Gone;
+    for (index, card) in old.iter().enumerate() {
+        let Some(place) = matched[index] else {
+            dropped += 1;
+            continue;
+        };
+        let fresh = &deck.cards[place];
+        // A card graded elsewhere has a new schedule: it is not this review's to grade again.
+        if fresh.state() != card.state() {
+            dropped += 1;
+            continue;
+        }
+        if index == 0 {
+            front = if card.same_content(fresh) {
+                Reconciled::Kept
+            } else {
+                Reconciled::Edited
+            };
+        }
+        fresh_queue.push_back(fresh.clone());
+    }
+    *queue = fresh_queue;
+    (front, dropped)
 }
 
 /// Where the keyboard goes once a grade has been saved and its tile is gone from the page.
@@ -153,15 +199,6 @@ impl Cards {
         self.review.as_ref().is_some_and(Review::saving)
     }
 
-    /// Whether a read of the whole deck belongs to the reader looking at the page.
-    ///
-    /// A reload that finishes while a review runs would draw a list behind the review that the
-    /// next review would not start from, and its answer is a moment stale by then: the review's
-    /// own retry reads the deck when it needs one.
-    fn wants_deck(&self) -> bool {
-        self.review.is_none()
-    }
-
     /// Whether a review is on screen.
     pub(super) fn in_review(&self) -> bool {
         self.review.is_some()
@@ -204,74 +241,221 @@ impl TodoApp {
         &mut self,
         scope: CardScope,
         reviewed: Option<anyhow::Result<()>>,
-        page: Option<anyhow::Result<Read>>,
+        deck: Option<anyhow::Result<CardDeck>>,
+        cx: &mut Context<Self>,
     ) {
         if scope.generation != self.graph_generation {
             return;
         }
-        if let Some(session) = scope.session
-            && self.cards.session() != Some(session)
-        {
+        // A grade belongs to the review that pressed it: one that comes home after the reader
+        // left that review must not move the queue of the one they started afterwards. A deck
+        // read only feeds the list, so any review may receive it.
+        if reviewed.is_some() && scope.session != self.cards.session() {
             return;
         }
-        match (reviewed, page) {
-            (Some(Ok(())), Some(Ok(Read::Deck(deck)))) => {
-                let _ = self.read_deck(deck);
-                self.grade_settled(true);
-                self.rebase_queue();
-            }
-            (Some(Ok(())), _) => self.grade_settled(true),
-            // The page moved on before the save arrived. The graph names the revision a retry has
-            // to state, so every card of that page is aimed at the bytes that exist now and the
-            // card in front goes back to its prompt to be read again, instead of being graded
-            // from an answer that no longer exists.
-            (Some(Err(_save)), Some(Ok(Read::Page(page, version)))) => self.rebind(&page, version),
-            (Some(Err(save)), Some(Ok(Read::Deck(deck)))) => {
-                let message = match self.read_deck(deck) {
-                    Ok(()) => save,
-                    Err(error) => error,
-                };
-                self.cards.error = Some(self.locale.error("error-review-card", message));
-                self.grade_settled(false);
-            }
-            (Some(Err(_save)), Some(Err(error))) => {
-                self.cards.error = Some(self.locale.error("error-review-card", error));
-                self.grade_settled(false);
-            }
-            (Some(Err(save)), None) => {
-                self.cards.error = Some(self.locale.error("error-review-card", save));
-                self.grade_settled(false);
-            }
-            (None, page) => {
-                let deck = match page {
-                    Some(Ok(Read::Deck(deck))) => deck,
-                    Some(Err(error)) => Err(error),
-                    Some(Ok(Read::Page(..))) | None => return,
-                };
-                // A reload that lands during a review is not the list the reader sees, and the
-                // next review reads the deck again anyway. A failure is worth a line either way.
-                if (self.cards.wants_deck() || deck.is_err())
-                    && let Err(error) = self.read_deck(deck)
-                {
-                    self.cards.error = Some(self.locale.error("error-load-cards", error));
+        match reviewed {
+            Some(result) => self.grade_loaded(result, deck, cx),
+            None => self.deck_loaded(deck),
+        }
+    }
+
+    /// Takes the deck a list read found.
+    ///
+    /// A read that lands while a review runs is kept for the list — leaving the review and
+    /// starting again must see the cards the graph holds now — without reaching into the review's
+    /// own queue: that queue was reconciled when its cards were graded.
+    fn deck_loaded(&mut self, deck: Option<anyhow::Result<CardDeck>>) {
+        let Some(deck) = deck else {
+            return;
+        };
+        match deck {
+            Ok(deck) => {
+                self.cards.deck = deck;
+                self.cards.loaded = true;
+                if !self.cards.in_review() {
+                    self.cards.error = None;
                 }
+            }
+            Err(error) => {
+                self.cards.error = Some(self.locale.error("error-load-cards", error));
             }
         }
     }
 
-    /// Takes the deck a read found, or the reason it found none.
+    /// Takes the outcome of one grade, and the deck read after it.
     ///
-    /// A read that fails leaves the deck that was there: the cards the reader can still see are
-    /// the ones the graph last agreed with, and a failed read is not evidence they are gone.
-    fn read_deck(&mut self, deck: anyhow::Result<CardDeck>) -> anyhow::Result<()> {
-        self.cards.deck = deck?;
+    /// The deck is there after a save (it feeds the next card's preview and the queue's
+    /// reconciliation) and after a save the graph refused because the page moved on.
+    fn grade_loaded(
+        &mut self,
+        result: anyhow::Result<()>,
+        deck: Option<anyhow::Result<CardDeck>>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(()) => {
+                match deck {
+                    Some(Ok(deck)) => {
+                        self.cards.deck = deck;
+                        self.cards.loaded = true;
+                        self.cards.error = None;
+                        self.grade_saved();
+                        self.reconcile_review();
+                    }
+                    Some(Err(error)) => {
+                        self.grade_saved();
+                        self.cards.error = Some(self.locale.error("error-load-cards", error));
+                    }
+                    None => self.grade_saved(),
+                }
+                self.settle_landing();
+            }
+            Err(error) if stale_page(&error).is_some() => self.stale_grade(error, deck, cx),
+            // Nothing was written and the page is still where it was: the card stays with its
+            // answer showing, so the reader can grade it again or leave.
+            Err(error) => self.fail_grade(error),
+        }
+    }
+
+    /// Takes the saved card out of the queue.
+    fn grade_saved(&mut self) {
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        if review.saving.take().is_none() {
+            return;
+        }
+        review.queue.pop_front();
+        review.revealed = false;
+        review.note = None;
+    }
+
+    /// Brings the review's queue up to date with the deck read after a save.
+    ///
+    /// The save rewrote the page, and other cards may have moved, changed or been graded
+    /// elsewhere meanwhile: each queued card is matched to the deck by identity, and one that is
+    /// gone, ambiguous or has another review state leaves the queue.
+    fn reconcile_review(&mut self) {
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        let (_, dropped) = reconcile_queue(&mut review.queue, &self.cards.deck);
+        review.total = review.total.saturating_sub(dropped);
+    }
+
+    /// Hands the keyboard to a control that stays on the page, now the queue is as it will be.
+    fn settle_landing(&mut self) {
+        let Some(review) = self.cards.review.as_ref() else {
+            return;
+        };
+        self.cards.landing = Some(if review.queue.is_empty() {
+            Landing::Back
+        } else {
+            Landing::Answer
+        });
+    }
+
+    /// Recovers a grade the graph refused because the page moved on.
+    ///
+    /// The refusal names no revision a positional retry could trust, so the review reads the
+    /// deck again and reconciles every queued card to it by identity. A card that kept its text
+    /// is graded again against the page as it is now; a card whose text changed goes back to its
+    /// prompt to be read again; a card the deck no longer holds leaves the queue and the next
+    /// card comes forward.
+    fn stale_grade(
+        &mut self,
+        error: anyhow::Error,
+        deck: Option<anyhow::Result<CardDeck>>,
+        cx: &mut Context<Self>,
+    ) {
+        let deck = match deck {
+            Some(Ok(deck)) => deck,
+            Some(Err(read)) => {
+                self.fail_grade(read);
+                return;
+            }
+            None => {
+                self.fail_grade(error);
+                return;
+            }
+        };
+        self.cards.deck = deck;
         self.cards.loaded = true;
         self.cards.error = None;
-        Ok(())
+        let Some(save) = self.cards.review.as_ref().and_then(|review| review.saving) else {
+            return;
+        };
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        review.saving = None;
+        let (front, dropped) = reconcile_queue(&mut review.queue, &self.cards.deck);
+        review.total = review.total.saturating_sub(dropped);
+        match front {
+            Reconciled::Kept if save.retries < STALE_RETRIES => {
+                let retry = Save {
+                    score: save.score,
+                    retries: save.retries + 1,
+                };
+                if let Some(review) = self.cards.review.as_mut() {
+                    review.saving = Some(retry);
+                }
+                self.send_grade(retry, cx);
+            }
+            Reconciled::Kept | Reconciled::Edited => {
+                if let Some(review) = self.cards.review.as_mut() {
+                    review.revealed = false;
+                    review.note = Some(Note::Changed);
+                }
+                self.cards.landing = Some(Landing::Answer);
+            }
+            Reconciled::Gone => {
+                let empty = {
+                    let Some(review) = self.cards.review.as_mut() else {
+                        return;
+                    };
+                    review.revealed = false;
+                    review.note = (!review.queue.is_empty()).then_some(Note::Gone);
+                    review.queue.is_empty()
+                };
+                self.cards.landing = Some(if empty {
+                    Landing::Back
+                } else {
+                    Landing::Answer
+                });
+            }
+        }
+    }
+
+    /// Shows why a grade could not be saved, and clears the slot so the reader can retry or leave.
+    fn fail_grade(&mut self, error: anyhow::Error) {
+        if let Some(review) = self.cards.review.as_mut() {
+            review.saving = None;
+        }
+        self.cards.error = Some(self.locale.error("error-review-card", error));
+    }
+
+    /// Sends the grade for the card in front to the graph, which is already waiting on it.
+    fn send_grade(&mut self, save: Save, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.current().cloned() else {
+            return;
+        };
+        let scope = self.card_scope();
+        if !self.enqueue(
+            Command::ReviewCard {
+                card,
+                score: save.score,
+                scope,
+            },
+            cx,
+        ) && let Some(review) = self.cards.review.as_mut()
+        {
+            review.saving = None;
+        }
     }
 
     /// The graph generation and the session any card work issued now belongs to.
-    pub(super) fn card_scope(&self) -> CardScope {
+    fn card_scope(&self) -> CardScope {
         CardScope {
             generation: self.graph_generation,
             session: self.cards.session(),
@@ -281,6 +465,11 @@ impl TodoApp {
     #[cfg(test)]
     pub(super) fn cards_on_screen(&self) -> Option<Surface> {
         self.surface
+    }
+
+    #[cfg(test)]
+    pub(super) fn deck_len_for_test(&self) -> usize {
+        self.cards.deck.cards.len()
     }
 
     #[cfg(test)]
@@ -358,10 +547,21 @@ impl TodoApp {
         if !review.revealed || review.saving() {
             return;
         }
-        review.saving = Some(Save { score: 5 });
+        review.saving = Some(Save {
+            score: 5,
+            retries: 0,
+        });
         review.note = None;
         self.cards.error = None;
-        crate::ui::command::enqueue(&mut self.pending, Command::ReviewCard { card, score: 5 });
+        let scope = self.card_scope();
+        crate::ui::command::enqueue(
+            &mut self.pending,
+            Command::ReviewCard {
+                card,
+                score: 5,
+                scope,
+            },
+        );
     }
 
     /// Brings the cards page up without the footer, for a test that is already on it.
@@ -381,34 +581,24 @@ impl TodoApp {
     /// The card on screen has to be the one shown: a grade for a card the review no longer holds
     /// is dropped rather than sent against whatever moved into its place.
     fn rate_card(&mut self, save: Save, cx: &mut Context<Self>) {
-        let Some(card) = self.cards.current().cloned() else {
+        let Some(review) = self.cards.review.as_ref() else {
             return;
         };
-        let Some(review) = self.cards.review.as_mut() else {
-            return;
-        };
-        if !review.revealed || review.saving() {
+        if !review.revealed || review.saving() || review.queue.is_empty() {
             return;
         }
-        review.saving = Some(save);
-        review.note = None;
+        if let Some(review) = self.cards.review.as_mut() {
+            review.saving = Some(save);
+            review.note = None;
+        }
         self.cards.error = None;
-        if !self.enqueue(
-            Command::ReviewCard {
-                card,
-                score: save.score,
-            },
-            cx,
-        ) && let Some(review) = self.cards.review.as_mut()
-        {
-            review.saving = None;
-        }
+        self.send_grade(save, cx);
     }
 
     /// Grades the card in front with `score`, as the review on screen now stands.
     fn grade(&mut self, score: u8, cx: &mut Context<Self>) {
         if self.cards.review.is_some() {
-            self.rate_card(Save { score }, cx);
+            self.rate_card(Save { score, retries: 0 }, cx);
         }
     }
 
@@ -477,66 +667,6 @@ impl TodoApp {
         cx.notify();
     }
 
-    /// Finishes a grade the graph answered.
-    ///
-    /// A saved card leaves the queue, and the keyboard goes to a control that stays on the page,
-    /// because the tile the reader pressed leaves with the card. A save that failed anywhere else
-    /// leaves the card in front of the reader with the grade they pressed, so pressing that grade
-    /// again is the retry.
-    fn grade_settled(&mut self, saved: bool) {
-        let Some(review) = self.cards.review.as_mut() else {
-            return;
-        };
-        let Some(save) = review.saving.take() else {
-            return;
-        };
-        if !saved {
-            review.saving = Some(save);
-            return;
-        }
-        review.queue.pop_front();
-        review.revealed = false;
-        review.note = None;
-        let landing = if review.queue.is_empty() {
-            Landing::Back
-        } else {
-            Landing::Answer
-        };
-        self.cards.landing = Some(landing);
-    }
-
-    /// Points the cards still in the review at the revisions the deck read after a save found them
-    /// on. A save rewrites the page's bytes, so every other card on that page that the review
-    /// still holds was read from a revision that no longer exists, and would be refused as stale
-    /// the moment the reader graded it.
-    fn rebase_queue(&mut self) {
-        let Some(review) = self.cards.review.as_mut() else {
-            return;
-        };
-        for card in review.queue.iter_mut() {
-            card.follow_version(&self.cards.deck);
-        }
-    }
-
-    /// Points the review at the page as the graph holds it now, after the graph refused a save
-    /// because the page moved on.
-    ///
-    /// The graph names the revision its own retry has to state, and every card of that page in
-    /// the queue was read from the same bytes. The card in front goes back to its prompt with the
-    /// note that its page moved: the answer the reader saw no longer exists, so it is shown again
-    /// from the page as it is now before the card can be graded.
-    fn rebind(&mut self, page: &str, version: PageVersion) {
-        let Some(review) = self.cards.review.as_mut() else {
-            return;
-        };
-        for card in review.queue.iter_mut().filter(|card| card.page == page) {
-            card.version = version.clone();
-        }
-        review.saving = None;
-        review.revealed = false;
-        review.note = Some(Note::Changed);
-    }
-
     pub(super) fn cards_footer_button(
         &self,
         p: Palette,
@@ -585,7 +715,12 @@ impl TodoApp {
         let now = self.card_time();
         let mut body = div().flex().flex_col().gap_3();
         if let Some(error) = &self.cards.error {
-            body = body.child(div().text_color(rgb(p.red)).child(error.clone()));
+            body = body.child(
+                div()
+                    .debug_selector(|| "cards-error".into())
+                    .text_color(rgb(p.red))
+                    .child(error.clone()),
+            );
         }
         if let Some(review) = &self.cards.review {
             body = body.child(self.review_page(review, &now, p, window, cx));
@@ -732,6 +867,7 @@ impl TodoApp {
                     .text_color(rgb(p.muted))
                     .child(lang.text(match note {
                         Note::Changed => "cards-reread",
+                        Note::Gone => "cards-gone",
                     })),
             );
         }

@@ -483,20 +483,138 @@ fn an_external_page_edit_does_not_lock_the_review_in_a_stale_version(
     let edited = "- Prompt #card\n  - Answer\n- Second #card\n  - Other\n- A note from Logseq\n";
     edit_page_outside(&graph, &view, &mut window, edited);
 
-    // The very next grade is refused against the bytes the review was read from. The graph names
-    // the page's new revision, so the review re-aims the card at it and puts it back to read.
+    // The grade is refused against the bytes the review was read from. The card's text is the
+    // same, so the review matches it to the page as it is now and sends the grade again.
+    click_when_painted_rooted(cx, &mut window, "cards-rate-R");
+    let advanced = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 1
+    });
+    let reviewed = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(
+        advanced && reviewed.contains("card-last-score:: 5"),
+        "the grade should save against the page as it is now, got:\n{reviewed}"
+    );
+    assert_eq!(
+        reviewed.matches("card-last-score").count(),
+        1,
+        "only the card the reader graded should be saved, got:\n{reviewed}"
+    );
+    assert!(
+        reviewed.contains("A note from Logseq"),
+        "the review must not drop the other editor's change, got:\n{reviewed}"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).review_in_front().map(|card| card.front)),
+        Some("Second #card".to_owned()),
+        "the review should move on to the next card"
+    );
+}
+
+/// A graph whose tasks page holds `source` and whose second page holds `other`, opened on the
+/// review page with the first answer showing.
+fn open_revealed_over_pages(
+    cx: &mut gpui::TestAppContext,
+    source: &str,
+    other: &str,
+) -> (tempfile::TempDir, Entity<TodoApp>, gpui::VisualTestContext) {
+    let (tmp, view, mut window) = open_graph(cx, source);
+    std::fs::write(graph_root(&tmp).join("pages/Other.md"), other).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.refresh(watch::FileChanges::everything(), cx)
+        });
+    });
+    assert!(wait_until_saved(cx, &view, &mut window, |app| !app.busy_for_test()));
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| app.toggle_cards(cx));
+    });
+    assert!(wait_until_saved(cx, &view, &mut window, |app| !app.busy_for_test()));
+    for step in ["nav-cards", "cards-start", "cards-show-answer"] {
+        click_when_painted(cx, &view, &mut window, step);
+    }
+    (tmp, view, window)
+}
+
+#[gpui::test]
+fn a_swapped_page_grades_the_card_the_reader_read(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) =
+        open_revealed(cx, "- Alpha #card\n  - A1\n- Beta #card\n  - B1\n");
+    // Another editor moves Beta above Alpha: the block at Alpha's old path is now Beta.
+    edit_page_outside(
+        &graph,
+        &view,
+        &mut window,
+        "- Beta #card\n  - B1\n- Alpha #card\n  - A1\n",
+    );
+
+    // The reader was on Alpha; grading it must save Alpha, not the block that took its place.
+    click_when_painted_rooted(cx, &mut window, "cards-rate-R");
+    let advanced = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 1
+    });
+    assert!(advanced, "the grade should save and the review move on");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).review_in_front().map(|card| card.front)),
+        Some("Beta #card".to_owned()),
+        "the next card should be Beta"
+    );
+    let reviewed = std::fs::read_to_string(page_path(&graph)).unwrap();
+    let (beta, alpha) = reviewed
+        .split_once("- Alpha #card")
+        .expect("Alpha is still on the page");
+    assert!(
+        alpha.contains("card-last-score:: 5"),
+        "Alpha is the card the reader graded, got:\n{reviewed}"
+    );
+    assert!(
+        !beta.contains("card-last-score"),
+        "Beta must not be graded in Alpha's place, got:\n{reviewed}"
+    );
+
+    // The next card is Beta, and grading it saves Beta against Beta's own block.
+    click_when_painted_rooted(cx, &mut window, "cards-show-answer");
+    click_when_painted_rooted(cx, &mut window, "cards-rate-F");
+    let finished = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 0
+    });
+    let reviewed = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(finished, "the review should finish after Beta is graded");
+    let (beta, alpha) = reviewed
+        .split_once("- Alpha #card")
+        .expect("Alpha is still on the page");
+    assert!(
+        beta.contains("card-last-score:: 1"),
+        "Beta should get the F grade, got:\n{reviewed}"
+    );
+    assert!(
+        alpha.contains("card-last-score:: 5"),
+        "Alpha should keep its R grade, got:\n{reviewed}"
+    );
+}
+
+#[gpui::test]
+fn an_answer_edited_in_place_is_read_again_before_it_is_graded(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_revealed(cx, "- Prompt #card\n  - Answer\n");
+    // Another editor rewrites the answer under the prompt the reader was reading.
+    edit_page_outside(
+        &graph,
+        &view,
+        &mut window,
+        "- Prompt #card\n  - Answer, revised\n",
+    );
+
     click_when_painted_rooted(cx, &mut window, "cards-rate-R");
     let reread = wait_until_saved(cx, &view, &mut window, |app| {
         app.review_note_shown() && !app.review_saving()
     });
     assert!(
         reread,
-        "the grade should be refused against the moved page and the card offered again to read"
+        "the card should come back with the note that its text changed"
     );
     draw(&view, &mut window);
     assert!(
         painted(&mut window, "cards-show-answer") && !painted(&mut window, "cards-rate-R"),
-        "the card must be back at its prompt before it is rated again"
+        "the card should be back at its prompt until the reader shows the answer again"
     );
     assert!(
         !std::fs::read_to_string(page_path(&graph))
@@ -505,20 +623,261 @@ fn an_external_page_edit_does_not_lock_the_review_in_a_stale_version(
         "nothing may be saved for a card the reader has not read again"
     );
 
-    // Show the answer again and grade it: the retry saves against the page as it is now.
+    // Show the answer again: it is the revised text, and only then can the card be graded.
     click_when_painted_rooted(cx, &mut window, "cards-show-answer");
+    draw(&view, &mut window);
+    assert!(
+        painted(&mut window, "cards-rate-F"),
+        "showing the answer should offer the grades again"
+    );
     click_when_painted_rooted(cx, &mut window, "cards-rate-R");
-    let advanced = wait_until_saved(cx, &view, &mut window, |app| {
-        !app.review_saving() && app.queue_len() == 1
+    let saved = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 0
     });
     let reviewed = std::fs::read_to_string(page_path(&graph)).unwrap();
     assert!(
-        advanced && reviewed.contains("card-last-score:: 5"),
-        "the retry should save against the page as it is now, got:\n{reviewed}"
+        saved && reviewed.contains("card-last-score:: 5"),
+        "the revised card should save against the page as it is now, got:\n{reviewed}"
     );
     assert!(
-        reviewed.contains("A note from Logseq"),
-        "the review must not drop the other editor's change, got:\n{reviewed}"
+        reviewed.contains("Answer, revised"),
+        "the other editor's text must survive, got:\n{reviewed}"
+    );
+}
+
+#[gpui::test]
+fn a_deleted_card_leaves_the_queue_and_the_next_card_comes_forward(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) =
+        open_revealed(cx, "- Alpha #card\n  - A1\n- Beta #card\n  - B1\n");
+    // Another editor deletes the card the reader was on.
+    edit_page_outside(&graph, &view, &mut window, "- Beta #card\n  - B1\n");
+
+    click_when_painted_rooted(cx, &mut window, "cards-rate-R");
+    let moved_on = wait_until_saved(cx, &view, &mut window, |app| {
+        app.review_note_shown() && !app.review_saving()
+    });
+    assert!(
+        moved_on,
+        "the review should come forward to the next card with a note"
+    );
+    draw(&view, &mut window);
+    assert!(
+        painted(&mut window, "cards-show-answer") && !painted(&mut window, "cards-rate-R"),
+        "the next card should be back at its prompt"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).review_in_front().map(|card| card.front)),
+        Some("Beta #card".to_owned()),
+        "the next card should be Beta"
+    );
+    assert_eq!(cx.update(|cx| view.read(cx).queue_len()), 1);
+    assert!(
+        !std::fs::read_to_string(page_path(&graph))
+            .unwrap()
+            .contains("card-last-score"),
+        "the deleted card cannot be graded"
+    );
+
+    click_when_painted_rooted(cx, &mut window, "cards-show-answer");
+    click_when_painted_rooted(cx, &mut window, "cards-rate-F");
+    let finished = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 0
+    });
+    let reviewed = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(finished, "the review should finish after Beta is graded");
+    assert!(
+        reviewed.contains("card-last-score:: 1"),
+        "Beta should get the F grade, got:\n{reviewed}"
+    );
+}
+
+#[gpui::test]
+fn a_deleted_only_card_ends_the_review(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_revealed(cx, "- Prompt #card\n  - Answer\n");
+    edit_page_outside(&graph, &view, &mut window, "- A note from Logseq\n");
+
+    click_when_painted_rooted(cx, &mut window, "cards-rate-R");
+    let done = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 0
+    });
+    assert!(done, "the review should end when its last card is gone");
+    draw(&view, &mut window);
+    assert!(
+        !painted(&mut window, "cards-rate-F") && !painted(&mut window, "cards-error"),
+        "the review should end cleanly, without a stale card or an error"
+    );
+}
+
+#[gpui::test]
+fn a_card_graded_elsewhere_leaves_the_queue_instead_of_being_graded_twice(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (graph, view, mut window) =
+        open_revealed_over_pages(cx, "- Alpha #card\n  - A1\n", "- Beta #card\n  - B1\n");
+    assert_eq!(cx.update(|cx| view.read(cx).queue_len()), 2);
+    let front = cx.update(|cx| view.read(cx).review_in_front().expect("a card in front"));
+    let other_page = graph_root(&graph).join("pages/Other.md");
+    let (graded_elsewhere, graded_page, graded_relative, front_page) =
+        if front.front.contains("Alpha") {
+            (
+                "Beta",
+                other_page.clone(),
+                "pages/Other.md",
+                page_path(&graph),
+            )
+        } else {
+            (
+                "Alpha",
+                page_path(&graph),
+                "pages/Tasks.md",
+                other_page.clone(),
+            )
+        };
+
+    // Logseq grades the other card while this review is open.
+    let now = cx.update(|cx| view.read(cx).card_time());
+    let mut outside =
+        TaskStore::open_at(&graph_root(&graph), &graph.path().join("outside.sqlite")).unwrap();
+    let other = outside
+        .cards(&now)
+        .unwrap()
+        .cards
+        .into_iter()
+        .find(|card| card.front.contains(graded_elsewhere))
+        .expect("the other card is in the graph");
+    outside.review_card(&other, 5, &now).unwrap();
+    let graded = std::fs::read_to_string(&graded_page).unwrap();
+    assert!(graded.contains("card-last-score:: 5"));
+
+    // The watcher tells the app about the other page.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.refresh(
+                watch::FileChanges {
+                    full: false,
+                    paths: [std::path::PathBuf::from(graded_relative)].into(),
+                },
+                cx,
+            )
+        });
+    });
+    assert!(wait_until_saved(cx, &view, &mut window, |app| !app.busy_for_test()));
+
+    // The reader grades the card in front. The other card has been graded already, so it leaves
+    // the queue instead of coming up again with its schedule advanced a second time.
+    click_when_painted_rooted(cx, &mut window, "cards-rate-R");
+    let finished = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 0
+    });
+    assert!(
+        finished,
+        "the review should end after the front card is graded"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&graded_page).unwrap(),
+        graded,
+        "the card Logseq graded must not be graded again"
+    );
+    assert!(
+        std::fs::read_to_string(&front_page)
+            .unwrap()
+            .contains("card-last-score:: 5"),
+        "the card the reader graded should be saved"
+    );
+}
+
+#[gpui::test]
+fn a_failed_grade_leaves_the_review_leaveable_and_retryable(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) =
+        open_revealed(cx, "- Alpha #card\n  - A1\n- Beta #card\n  - B1\n");
+    let page = page_path(&graph);
+    let source = std::fs::read_to_string(&page).unwrap();
+
+    // The page is gone before the grade reaches the graph: a failure that is not a version
+    // conflict, and that nothing can be saved against.
+    std::fs::remove_file(&page).unwrap();
+    click_when_painted_rooted(cx, &mut window, "cards-rate-R");
+    let failed = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test()
+    });
+    assert!(failed, "the failed grade should settle");
+    draw(&view, &mut window);
+    assert!(
+        painted(&mut window, "cards-error"),
+        "the failure should be shown"
+    );
+    assert!(
+        painted(&mut window, "cards-rate-F"),
+        "the card should stay with its answer showing"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).queue_len()),
+        2,
+        "the card should stay in the queue"
+    );
+
+    // The reader can leave instead of being locked in.
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.surface_key_down(&escape_key(), window, cx)
+        });
+    });
+    assert!(
+        cx.update(|cx| !view.read(cx).cards.in_review()),
+        "Escape should leave the review after a failed grade"
+    );
+
+    // With the page back, the reader can start again and grade the card.
+    std::fs::write(&page, &source).unwrap();
+    click_when_painted_rooted(cx, &mut window, "cards-start");
+    click_when_painted_rooted(cx, &mut window, "cards-show-answer");
+    click_when_painted_rooted(cx, &mut window, "cards-rate-R");
+    let saved = wait_until_saved(cx, &view, &mut window, |app| {
+        !app.review_saving() && !app.busy_for_test() && app.queue_len() == 1
+    });
+    let reviewed = std::fs::read_to_string(&page).unwrap();
+    assert!(
+        saved && reviewed.contains("card-last-score:: 5"),
+        "the reader should be able to grade again after a failure, got:\n{reviewed}"
+    );
+}
+
+#[gpui::test]
+fn a_deck_reload_during_a_review_is_there_when_the_reader_comes_back(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (graph, view, mut window) = open_revealed(cx, "- Alpha #card\n  - A1\n");
+    assert_eq!(cx.update(|cx| view.read(cx).queue_len()), 1);
+
+    // Logseq adds a due card while the review is open, and the watcher tells the app.
+    edit_page_outside(
+        &graph,
+        &view,
+        &mut window,
+        "- Alpha #card\n  - A1\n- Beta #card\n  - B1\n",
+    );
+    assert!(
+        wait_until_saved(cx, &view, &mut window, |app| {
+            !app.busy_for_test() && app.deck_len_for_test() == 2
+        }),
+        "the reload should land in the deck behind the review"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).queue_len()),
+        1,
+        "the reload must not reach into the review's own queue"
+    );
+
+    // Back to the list, then start again: the card added in Logseq is there.
+    click_when_painted_rooted(cx, &mut window, "cards-back");
+    assert!(wait_until_saved(cx, &view, &mut window, |app| {
+        !app.cards.in_review() && !app.busy_for_test()
+    }));
+    click_when_painted_rooted(cx, &mut window, "cards-start");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).queue_len()),
+        2,
+        "the new review should include the card added in Logseq"
     );
 }
 

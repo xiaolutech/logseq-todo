@@ -15,7 +15,7 @@ use logseq_todo::tasks::{
     View, stale_page, write_error,
 };
 
-use super::{TodoApp, activity::Activity, cards::Read, command, command::Command, watch};
+use super::{TodoApp, activity::Activity, cards::CardScope, command, command::Command, watch};
 
 /// Where the app goes once the open editor's draft has been written and the queue has drained.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,14 +244,19 @@ impl TodoApp {
                         continue;
                     };
                     self.in_flight = true;
-                    self.spawn_cards(store, None, cx);
+                    // A deck read feeds the list, not a review's queue, so it names no session.
+                    let scope = CardScope {
+                        generation: self.graph_generation,
+                        session: None,
+                    };
+                    self.spawn_cards(store, None, scope, cx);
                 }
-                Command::ReviewCard { card, score } if self.config.cards_enabled => {
+                Command::ReviewCard { card, score, scope } if self.config.cards_enabled => {
                     let Some(store) = self.store.take() else {
                         continue;
                     };
                     self.in_flight = true;
-                    self.spawn_cards(store, Some((card, score)), cx);
+                    self.spawn_cards(store, Some((card, score)), scope, cx);
                 }
                 Command::LoadCards | Command::ReviewCard { .. } => {}
                 Command::Mcp { request, reply } => match &request.kind {
@@ -775,41 +780,37 @@ impl TodoApp {
 
     /// Reads the cards for one command, and reports the result to the review that asked.
     ///
-    /// A grade is followed by a read of the deck, so the next card's tile shows the schedule the
-    /// save just bought. A save the graph refused because the page moved on is followed by nothing
-    /// to read: the refusal names the revision a retry has to state, and the review aims its card
-    /// at it. Both are issued under the review session, so a result arriving after the reader left
-    /// that review changes nothing.
+    /// A grade is followed by a read of the deck: a save feeds the next card's preview and the
+    /// queue's reconciliation, and a refusal because the page moved on is recovered by matching
+    /// the queue to the page as it is now. Both are issued under the review session, so a result
+    /// arriving after the reader left that review changes nothing.
     fn spawn_cards(
         &mut self,
         mut store: TaskStore,
         review: Option<(Card, u8)>,
+        scope: CardScope,
         cx: &mut Context<Self>,
     ) {
         let now = self.card_time();
-        let scope = self.card_scope();
         let operation = cx.background_executor().spawn(async move {
-            let (result, page) = match review {
-                None => (None, Some(Ok(Read::Deck(store.cards(&now))))),
+            let (result, deck) = match review {
+                None => (None, Some(store.cards(&now))),
                 Some((card, score)) => {
                     let result = store.review_card(&card, score, &now);
-                    match result {
-                        Ok(()) => (Some(Ok(())), Some(Ok(Read::Deck(store.cards(&now))))),
-                        Err(error) => {
-                            let page = stale_page(&error).map(|page| {
-                                Read::Page(page.page().to_owned(), page.version().clone())
-                            });
-                            (Some(Err(error)), page.map(Ok))
-                        }
-                    }
+                    let deck = match &result {
+                        Ok(()) => Some(store.cards(&now)),
+                        Err(error) if stale_page(error).is_some() => Some(store.cards(&now)),
+                        Err(_) => None,
+                    };
+                    (Some(result), deck)
                 }
             };
-            (store, (result, page))
+            (store, (result, deck))
         });
         Self::finish_worker(
             operation,
             false,
-            move |app, (reviewed, page), _| app.cards_loaded(scope, reviewed, page),
+            move |app, (reviewed, deck), cx| app.cards_loaded(scope, reviewed, deck, cx),
             cx,
         );
     }

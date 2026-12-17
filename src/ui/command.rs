@@ -6,6 +6,7 @@ use async_channel::Sender;
 use logseq_todo::mcp::Request;
 use logseq_todo::tasks::{Card, Change, TaskId};
 
+use super::cards::CardScope;
 use super::watch::FileChanges;
 use super::workflow::Workflow;
 
@@ -30,6 +31,9 @@ pub(super) enum Command {
     ReviewCard {
         card: Card,
         score: u8,
+        /// The review session that pressed the grade. A result that comes home after the reader
+        /// has left that review belongs to a queue that no longer exists.
+        scope: CardScope,
     },
     /// One MCP request, answered on `reply` when the command runs.
     Mcp {

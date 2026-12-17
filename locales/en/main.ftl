@@ -378,3 +378,7 @@ watch-reconnect = Refresh & Reconnect
 shortcut-focus-search = Focus search
 # Shown above a card whose page changed outside the app, once the card is back at its prompt to be read from the page as it is now.
 cards-reread = This page changed outside the app. Read the card again before grading it.
+
+# Shown after a grade when a card left the review without one: its page was edited, or it was
+# graded somewhere else.
+cards-gone = A card changed or was removed outside the app and left the review.
