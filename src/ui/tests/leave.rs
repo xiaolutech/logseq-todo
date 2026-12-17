@@ -37,6 +37,29 @@ fn type_title(app: &Entity<TodoApp>, window: &mut gpui::VisualTestContext, text:
     });
 }
 
+/// Opens a new block in the Zoom outline and types `text` into it without committing it.
+fn type_outline_block(app: &Entity<TodoApp>, window: &mut gpui::VisualTestContext, text: &str) {
+    use crate::ui::components::task::BlockTarget;
+
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            let owner = app.editor.as_ref().expect("the Zoom is open").task.clone();
+            app.edit_block(owner, BlockTarget::Append, window, cx);
+        });
+        let input = app
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("the Zoom is open")
+            .block
+            .as_ref()
+            .expect("a block draft is open")
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value(text, window, cx));
+    });
+}
+
 /// A second graph fixture, with its own store released so the app can open the graph for real.
 fn other_graph() -> (tempfile::TempDir, std::path::PathBuf) {
     let (tmp, store, tasks, root) = fixture("- TODO Other graph task\n");
@@ -393,6 +416,241 @@ fn closing_the_window_waits_for_a_queued_edit_before_quitting(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn closing_the_window_commits_an_outline_draft_opened_while_the_close_waited(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (graph, app, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - First\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+
+    // A refresh in flight is why the close is vetoed: the leave waits for the queue to drain.
+    window.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.refresh(watch::FileChanges::everything(), cx);
+            assert!(app.in_flight, "the refresh is still running");
+        });
+    });
+    assert!(!window.simulate_close(), "the close waits for the refresh");
+    window.update(|_, cx| assert!(matches!(app.read(cx).leave, Some(Leave::Quit))));
+
+    // The Zoom stays live while the close waits: a block draft typed now is not queued yet.
+    type_outline_block(&app, &mut window, "A note while closing");
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert!(
+            app.editor
+                .as_ref()
+                .is_some_and(|editor| editor.block.is_some())
+        );
+        assert!(
+            app.pending.is_empty(),
+            "typing into the outline has queued no write yet"
+        );
+    });
+
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert!(
+            app.quit_completed,
+            "the close completes only after the outline draft lands"
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.leave.is_none());
+    });
+    assert!(page_has(&graph, "A note while closing"));
+}
+
+#[gpui::test]
+fn closing_the_window_keeps_a_newer_outline_draft_when_the_title_write_lands(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (graph, app, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - First\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    type_title(&app, &mut window, "Parent renamed");
+
+    // The title save is in flight when the close is vetoed.
+    window.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            assert!(app.save_editor(true, cx));
+            assert!(app.in_flight, "the title write is still running");
+        });
+    });
+    assert!(!window.simulate_close());
+    window.update(|_, cx| assert!(matches!(app.read(cx).leave, Some(Leave::Quit))));
+
+    // A newer outline draft opened after the veto must survive the title write landing.
+    type_outline_block(&app, &mut window, "Newer outline note");
+
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert!(app.quit_completed, "the close still completes");
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("DOING Parent renamed"), "{page}");
+    assert!(page.contains("Newer outline note"), "{page}");
+}
+
+#[gpui::test]
+fn closing_the_editor_keeps_a_newer_outline_draft_when_the_title_write_lands(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (graph, app, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - First\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    type_title(&app, &mut window, "Parent renamed");
+
+    // Escape closes the Zoom through its title save; the write is still in flight.
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.close_editor(window, cx);
+            assert!(app.in_flight, "the title write is still running");
+            assert!(app.editor.is_some(), "the Zoom stays until the write lands");
+        });
+    });
+
+    // A newer outline draft opened after the Escape must survive the title write landing.
+    type_outline_block(&app, &mut window, "Note after escape");
+
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        let block = app
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.block.as_ref())
+            .expect("the newer outline draft is still open");
+        assert_eq!(block.input.read(cx).value().as_ref(), "Note after escape");
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+
+    // Closing the editor again commits the outline draft and waits for it before closing.
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| app.close_editor(window, cx));
+    });
+    window.run_until_parked();
+
+    window.update(|_, cx| assert!(app.read(cx).editor.is_none()));
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("DOING Parent renamed"), "{page}");
+    assert!(page.contains("Note after escape"), "{page}");
+}
+
+#[gpui::test]
+fn switching_graphs_commits_an_outline_draft_opened_while_the_switch_waited(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (old, app, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - First\n",
+    );
+    stub_watcher(&app, &mut window);
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let (_other, other_root) = other_graph();
+
+    // A refresh in flight makes the switch wait for the queue to drain.
+    window.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.refresh(watch::FileChanges::everything(), cx);
+            assert!(app.in_flight, "the refresh is still running");
+        });
+    });
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| app.open(other_root.clone(), window, cx));
+        assert!(matches!(app.read(cx).leave, Some(Leave::Open(_))));
+    });
+
+    // The Zoom stays live while the switch waits: a block draft typed now is not queued yet.
+    type_outline_block(&app, &mut window, "A note before the switch");
+
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert!(app.leave.is_none());
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(
+            app.root.as_deref(),
+            Some(dunce::canonicalize(&other_root).unwrap().as_path())
+        );
+        assert!(
+            app.tasks
+                .iter()
+                .any(|task| task.title == "Other graph task")
+        );
+        assert!(app.editor.is_none());
+    });
+    assert!(page_has(&old, "A note before the switch"));
+}
+
+#[gpui::test]
+fn switching_graphs_keeps_a_newer_outline_draft_when_the_title_write_lands(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (old, app, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - First\n",
+    );
+    stub_watcher(&app, &mut window);
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    type_title(&app, &mut window, "Parent renamed");
+    let (_other, other_root) = other_graph();
+
+    // The title save is in flight when the switch is asked for.
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            assert!(app.save_editor(true, cx));
+            assert!(app.in_flight, "the title write is still running");
+            app.open(other_root.clone(), window, cx);
+            assert!(matches!(app.leave, Some(Leave::Open(_))));
+        });
+    });
+
+    // A newer outline draft opened while the switch waits must survive the title write landing.
+    type_outline_block(&app, &mut window, "Newer outline note before the switch");
+
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert!(app.leave.is_none());
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(
+            app.root.as_deref(),
+            Some(dunce::canonicalize(&other_root).unwrap().as_path())
+        );
+        assert!(
+            app.tasks
+                .iter()
+                .any(|task| task.title == "Other graph task")
+        );
+    });
+    let page = std::fs::read_to_string(page_path(&old)).unwrap();
+    assert!(page.contains("DOING Parent renamed"), "{page}");
+    assert!(
+        page.contains("Newer outline note before the switch"),
+        "{page}"
+    );
+}
+
+#[gpui::test]
 fn a_held_recovered_draft_blocks_leaving_and_reveals_the_draft_notice(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -626,5 +884,48 @@ mod update_restart {
         });
         assert_eq!(*launch_graph.borrow(), Some(graph_root(&graph)));
         assert!(page_has(&graph, "Book Friday train"));
+    }
+
+    #[gpui::test]
+    fn restarting_after_an_update_commits_an_outline_draft_opened_while_the_restart_waited(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (graph, app, mut window) = open_rooted_graph(
+            cx,
+            "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - First\n",
+        );
+        window.simulate_keystrokes("j e");
+        window.run_until_parked();
+        let (launched, _) = install_restart(&app, &mut window);
+
+        // A refresh in flight makes the restart wait for the queue to drain.
+        window.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.refresh(watch::FileChanges::everything(), cx);
+                assert!(app.in_flight, "the refresh is still running");
+            });
+        });
+        window.update(|_, cx| {
+            app.update(cx, |app, cx| app.restart_after_update(cx));
+            assert!(matches!(app.read(cx).leave, Some(Leave::Restart)));
+        });
+
+        // The Zoom stays live while the restart waits: a block draft typed now is not queued yet.
+        type_outline_block(&app, &mut window, "A note before restarting");
+
+        window.run_until_parked();
+
+        window.update(|_, cx| {
+            let app = app.read(cx);
+            assert_eq!(
+                launched.get(),
+                1,
+                "the restart runs only after the outline draft lands"
+            );
+            assert!(app.quit_completed);
+            assert!(app.error.is_none(), "{:?}", app.error);
+            assert!(app.leave.is_none());
+        });
+        assert!(page_has(&graph, "A note before restarting"));
     }
 }

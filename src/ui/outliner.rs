@@ -619,6 +619,13 @@ impl TodoApp {
         })
     }
 
+    /// Whether the Zoom holds an outline draft that is still being typed or waiting for its write.
+    pub(super) fn has_outline_draft(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.block.is_some() || !editor.parked.is_empty())
+    }
+
     /// Stop writing a held draft's task: a refused title write that is already queued would land
     /// behind the click that dismisses the draft, unless the writer stopped it first. A block
     /// still editing that task forgets the write it queued.
