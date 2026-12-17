@@ -8,6 +8,7 @@ mod completed;
 mod concurrent;
 mod editor;
 mod focus;
+mod leave;
 mod notices;
 mod performance;
 mod queue;

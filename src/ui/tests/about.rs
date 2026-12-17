@@ -126,7 +126,7 @@ fn quitting_from_the_menu_saves_an_unsaved_task_draft_before_exiting(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -165,7 +165,7 @@ fn quitting_stays_open_with_the_draft_when_saving_fails(cx: &mut gpui::TestAppCo
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(!app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         let draft = app.recovered_drafts.first().expect("the draft is kept");
         assert_eq!(draft.text, "Book Friday train");
         assert_eq!(&draft.task, app.tasks[0].id());
@@ -252,7 +252,7 @@ fn quitting_saves_a_newer_draft_after_an_in_flight_idless_rename(cx: &mut gpui::
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -296,7 +296,7 @@ fn quitting_keeps_the_field_draft_when_a_different_title_was_already_queued(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -345,7 +345,7 @@ fn quitting_does_not_overwrite_a_newer_external_title_seen_by_a_queued_refresh(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -396,7 +396,7 @@ fn quitting_saves_a_reverted_draft_after_a_priority_only_refresh_and_queued_save
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     let text = std::fs::read_to_string(page_path(&graph)).unwrap();
@@ -440,7 +440,7 @@ fn quitting_preserves_a_refreshed_external_title_across_a_queued_priority_edit(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     let text = std::fs::read_to_string(page_path(&graph)).unwrap();

@@ -17,6 +17,18 @@ use logseq_todo::tasks::{
 
 use super::{TodoApp, activity::Activity, command, command::Command, watch};
 
+/// Where the app goes once the open editor's draft has been written and the queue has drained.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Leave {
+    /// Leave the app: the menu's Quit or a native window close.
+    Quit,
+    /// Open another graph.
+    Open(PathBuf),
+    /// Restart into the installed update.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Restart,
+}
+
 impl TodoApp {
     /// Whether any work is queued or running; every disabled control and loading line reads this.
     pub(super) fn busy(&self) -> bool {
@@ -27,6 +39,91 @@ impl TodoApp {
     /// this only between commands; `root` is set once the first read succeeds and is never taken.
     pub(super) fn graph_open(&self) -> bool {
         self.root.is_some()
+    }
+
+    /// Whether leaving now would drop something: a held recovered draft only the clipboard can
+    /// keep, work still queued or running, or the open Zoom's uncommitted draft.
+    pub(super) fn has_unsaved_work(&self, cx: &Context<Self>) -> bool {
+        !self.recovered_drafts.is_empty()
+            || self.busy()
+            || self.drafts_waiting(None)
+            || self.editor.as_ref().is_some_and(|editor| {
+                editor.block.is_some()
+                    || (!self.editor_has_pending_title_sync(cx)
+                        && self.task_index(&editor.task).is_some_and(|index| {
+                            editor.input.read(cx).value().trim()
+                                != self.tasks[index].editable_text()
+                        }))
+            })
+    }
+
+    /// Ask to leave the current graph or the app, writing the open Zoom before going.
+    ///
+    /// Nothing is torn down here: the request waits on [`Self::leave`] until [`Self::pump`] has
+    /// drained the queue and the last draft has landed. A held recovered draft can only be kept
+    /// by copying or dismissing it, so the request is refused and the draft stays on screen.
+    /// Returns whether the leave was accepted.
+    pub(super) fn request_leave(&mut self, leave: Leave, cx: &mut Context<Self>) -> bool {
+        if !self.recovered_drafts.is_empty() {
+            if self.surface.take().is_some() {
+                cx.notify();
+            }
+            return false;
+        }
+        if self.leave.is_some() {
+            return false;
+        }
+        self.close_block(cx);
+        self.leave = Some(leave);
+        self.pump(cx);
+        true
+    }
+
+    /// Carry out the pending leave once the queue is empty: save any newer title draft first.
+    fn settle_leave(&mut self, cx: &mut Context<Self>) {
+        let Some(leave) = self.leave.clone() else {
+            return;
+        };
+        if !self.recovered_drafts.is_empty() {
+            self.leave = None;
+            cx.notify();
+            return;
+        }
+        // A write queued when the leave was asked for may have landed already, leaving a newer
+        // draft in the field. A title an external refresh changed is not ours to write back.
+        if !self.editor_has_pending_title_sync(cx) && self.save_editor(true, cx) {
+            return;
+        }
+        self.leave = None;
+        match leave {
+            Leave::Quit => {
+                #[cfg(test)]
+                {
+                    self.quit_completed = true;
+                }
+                cx.quit();
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Leave::Restart => self.launch_update_restart(cx),
+            Leave::Open(path) => {
+                // Switching graphs resyncs the search placeholder, which needs a window; the next
+                // frame opens the graph instead of acting on a context this completion lacks.
+                self.open_graph_after_save = Some(path);
+                cx.notify();
+            }
+        }
+    }
+
+    /// The native window is about to close: allow it when there is nothing to write, otherwise
+    /// write first and quit through the same leave path once the write lands.
+    pub(super) fn should_close_window(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.leave.is_some() || self.has_unsaved_work(cx) {
+            if self.leave.is_none() {
+                self.request_leave(Leave::Quit, cx);
+            }
+            return false;
+        }
+        true
     }
 
     /// Queues one command and lets the worker take it if it is idle.
@@ -47,20 +144,8 @@ impl TodoApp {
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
         while !self.in_flight {
             let Some(command) = self.pending.pop_front() else {
-                if self.quit_after_save {
-                    if !self.recovered_drafts.is_empty() {
-                        self.quit_after_save = false;
-                        return;
-                    }
-                    if !self.editor_has_pending_title_sync(cx) && self.save_editor(true, cx) {
-                        return;
-                    }
-                    self.quit_after_save = false;
-                    #[cfg(test)]
-                    {
-                        self.quit_completed = true;
-                    }
-                    cx.quit();
+                if self.leave.is_some() {
+                    self.settle_leave(cx);
                 }
                 return;
             };
@@ -78,6 +163,8 @@ impl TodoApp {
                             if let Some(editor) = &mut self.editor {
                                 editor.after_save = None;
                             }
+                            // The draft did not land and is back on screen: do not leave it behind.
+                            self.leave = None;
                         }
                         continue;
                     };
@@ -345,7 +432,11 @@ impl TodoApp {
                     Ok((store, tasks, activity, watcher, workflow)) => {
                         let root = store.root().to_owned();
                         app.install_watcher(root, watcher, cx);
-                        if let Err(error) = crate::last_graph::save(store.root()) {
+                        // Tests open throwaway graphs; remembering one would point the next
+                        // launch at a directory the test deletes.
+                        if !cfg!(test)
+                            && let Err(error) = crate::last_graph::save(store.root())
+                        {
                             app.error = Some(app.locale.error("error-save-last-graph", error));
                         }
                         app.root = Some(store.root().to_owned());
@@ -353,7 +444,7 @@ impl TodoApp {
                         app.store = Some(store);
                         app.workflow = Default::default();
                         app.apply_workflow(workflow);
-                        if app.config.cards_enabled && !app.quit_after_save {
+                        if app.config.cards_enabled && app.leave.is_none() {
                             command::enqueue(&mut app.pending, Command::LoadCards);
                         }
                         app.tasks = tasks;
@@ -656,7 +747,7 @@ impl TodoApp {
                 if let Some(workflow) = workflow {
                     app.apply_workflow(workflow);
                 }
-                if app.config.cards_enabled && !app.quit_after_save {
+                if app.config.cards_enabled && app.leave.is_none() {
                     command::enqueue(&mut app.pending, Command::LoadCards);
                 }
             },
@@ -776,7 +867,7 @@ impl TodoApp {
                     }
                 }
                 if edit_error.is_some() || tasks.is_err() {
-                    app.quit_after_save = false;
+                    app.leave = None;
                 }
                 match tasks {
                     Ok(tasks) => {
@@ -818,7 +909,7 @@ impl TodoApp {
                             })
                         });
                         if edit_error.is_none()
-                            && app.quit_after_save
+                            && app.leave.is_some()
                             && !title_queued
                             && let Some(saved_title) = saving_title
                             && app
@@ -958,7 +1049,7 @@ impl TodoApp {
         self.hold_recovered_draft(id, text, edit);
         self.editor = None;
         self.open_after_save = None;
-        self.quit_after_save = false;
+        self.leave = None;
         self.sync_title = None;
         self.pending.retain(|command| {
             !matches!(command, Command::Edit { id: target, change: Change::Title(_) } if target == id)
@@ -990,6 +1081,8 @@ impl TodoApp {
             Some(index) => self.recovered_drafts[index] = draft,
             None => self.recovered_drafts.push(draft),
         }
+        // A held draft blocks leaving, so a leave the refused write was waiting on is cancelled.
+        self.leave = None;
     }
 
     /// The held draft the banner shows, and whose task the Zoom may be editing.

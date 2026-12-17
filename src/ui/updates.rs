@@ -223,21 +223,59 @@ impl TodoApp {
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn can_restart_update(&self) -> bool {
-        !self.busy() && self.editor.is_none() && self.recovered_drafts.is_empty()
+        // Editing never blocks the restart: the click writes the open Zoom first. Only held
+        // recovered drafts that have to be copied or dismissed would be lost, so that alone
+        // keeps the button off.
+        self.recovered_drafts.is_empty()
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn restart_after_update(&mut self, cx: &mut Context<Self>) {
-        if self.can_restart_update()
-            && let Status::Restart(installed, failed) = &mut self.updates.status
-        {
-            match installed.restart(self.root.as_deref()) {
-                Ok(()) => cx.quit(),
-                Err(_) => {
-                    *failed = true;
-                    cx.notify();
+        if !self.can_restart_update() || !matches!(self.updates.status, Status::Restart(..)) {
+            return;
+        }
+        if self.has_unsaved_work(cx) {
+            self.request_leave(super::Leave::Restart, cx);
+            return;
+        }
+        self.launch_update_restart(cx);
+    }
+
+    /// Start the installed build, or report in the banner that it would not launch.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(super) fn launch_update_restart(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.updates.status, Status::Restart(..)) {
+            return;
+        }
+        #[cfg(test)]
+        let launched = match self.update_restart.take() {
+            Some(mut launch) => launch(self.root.as_deref()),
+            None => self.restart_installed(),
+        };
+        #[cfg(not(test))]
+        let launched = self.restart_installed();
+        match launched {
+            Ok(()) => {
+                #[cfg(test)]
+                {
+                    self.quit_completed = true;
                 }
+                cx.quit();
             }
+            Err(_) => {
+                if let Status::Restart(_, failed) = &mut self.updates.status {
+                    *failed = true;
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn restart_installed(&mut self) -> anyhow::Result<()> {
+        match &mut self.updates.status {
+            Status::Restart(installed, _) => installed.restart(self.root.as_deref()),
+            _ => Ok(()),
         }
     }
 }

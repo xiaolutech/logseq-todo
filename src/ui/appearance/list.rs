@@ -382,6 +382,9 @@ impl Render for TodoApp {
         if let Some(surface) = self.pending_surface.take() {
             self.show_surface(surface, window, cx);
         }
+        if let Some(path) = self.open_graph_after_save.take() {
+            self.open(path, window, cx);
+        }
         self.sync_editor(window, cx);
         let p = Palette::new(self.dark);
         let content = if let Some(surface) = self.surface {
