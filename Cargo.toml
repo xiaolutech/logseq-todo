@@ -1,6 +1,6 @@
 [package]
 name = "logseq-todo"
-version = "0.9.12"
+version = "0.9.13"
 edition = "2024"
 publish = false
 default-run = "logseq-todo"

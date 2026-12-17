@@ -2,6 +2,18 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.13] - 2026-12-17
+
+### Fixed
+
+- Subtask progress no longer counts `CANCELED` children as either completed or outstanding work; `WAITING` and other unfinished children remain in the total, and the progress fill follows the corrected share.
+
+<!-- lang:zh -->
+
+### 修复
+
+- 子任务进度不再把 `CANCELED` 计入已完成数或总数；`WAITING` 等其他未完成任务仍计入总数，进度条按修正后的比例填充。
+
 ## [0.9.12] - 2026-12-17
 
 ### Added
