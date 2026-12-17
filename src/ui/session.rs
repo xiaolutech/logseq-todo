@@ -89,6 +89,19 @@ impl TodoApp {
             cx.notify();
             return;
         }
+        // The Zoom stays live while the leave waits, so an outline block can be opened and typed
+        // into after the leave was asked for; typing queues nothing until `close_block` commits
+        // it. Commit it now and wait for the write before leaving, or the text would be dropped.
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.block.is_some())
+        {
+            self.close_block(cx);
+            if self.busy() {
+                return;
+            }
+        }
         // A write queued when the leave was asked for may have landed already, leaving a newer
         // draft in the field. A title an external refresh changed is not ours to write back.
         if !self.editor_has_pending_title_sync(cx) && self.save_editor(true, cx) {
@@ -908,9 +921,11 @@ impl TodoApp {
                                 )
                             })
                         });
+                        let outline_waiting = app.has_outline_draft();
                         if edit_error.is_none()
                             && app.leave.is_some()
                             && !title_queued
+                            && !outline_waiting
                             && let Some(saved_title) = saving_title
                             && app
                                 .editor
@@ -1024,6 +1039,7 @@ impl TodoApp {
                     editor.after_save = None;
                 }
             } else if let Some(editor) = &self.editor
+                && editor.block.is_none()
                 && !self.drafts_waiting(block_write.map(|write| (target.id(), write)))
                 && self.task_index(&editor.task).is_some_and(|index| {
                     editor.input.read(cx).value().trim() == self.tasks[index].editable_text()
