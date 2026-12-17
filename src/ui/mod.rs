@@ -729,34 +729,11 @@ impl TodoApp {
             key @ ("j" | "k" | "down" | "up" | "e" | "enter" | "x" | "w" | "o")
                 if key != "enter" || self.focus.is_focused(window) =>
             {
-                let rows = self
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(list_index, entry)| {
-                        entry.task_index().map(|index| (index, list_index + 1))
-                    })
-                    .collect::<Vec<_>>();
-                let Some(last) = rows.len().checked_sub(1) else {
+                let Some(index) = self.step_selection(key, cx) else {
                     return;
                 };
-                let selected = self.selected.as_ref().and_then(|selected| {
-                    rows.iter()
-                        .position(|(index, _)| self.tasks[*index].id() == selected)
-                });
-                let position = match (key, selected) {
-                    ("j" | "down", Some(current)) => (current + 1).min(last),
-                    ("k" | "up", Some(current)) => current.saturating_sub(1),
-                    (_, Some(current)) => current,
-                    _ => 0,
-                };
-                let index = rows[position].0;
                 match key {
-                    "j" | "k" | "down" | "up" => {
-                        self.selected = Some(self.tasks[index].id().clone());
-                        self.list.scroll_to_reveal_item(rows[position].1);
-                        cx.notify();
-                    }
+                    "j" | "k" | "down" | "up" => {}
                     "e" | "enter" => self.show_editor(index, window, cx),
                     "o" => self.jump_to_source(self.tasks[index].id().clone(), cx),
                     "x" => self.update_graph(Some((index, Change::Complete)), cx),

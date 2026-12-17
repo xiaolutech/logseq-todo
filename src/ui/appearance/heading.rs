@@ -7,7 +7,7 @@ use crate::ui::theme::{Palette, Tokens, mixed_color};
 use crate::ui::widgets::{button, glyph};
 
 impl TodoApp {
-    pub(super) fn heading(&self, _total: usize, p: Palette) -> Div {
+    pub(super) fn heading(&self, _total: usize, p: Palette, cx: &Context<Self>) -> Div {
         let lang = self.locale;
         div()
             .pt_3()
@@ -15,7 +15,7 @@ impl TodoApp {
             .flex_col()
             .gap(px(2.))
             .when(self.graph_open(), |el| {
-                el.child(div().pb(px(6.)).child(self.search_bar(p)))
+                el.child(div().pb(px(6.)).child(self.search_bar(p, cx)))
             })
             .child(
                 div()
