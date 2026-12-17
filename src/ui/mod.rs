@@ -44,6 +44,7 @@ use command::Command;
 use editor::Editor;
 use filter::Filters;
 use motion::{StatusMotion, UndoStatus};
+use session::Leave;
 
 /// A page of the window that is not one of the task views.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,7 +87,10 @@ pub struct TodoApp {
     mcp_server: Option<mcp::Server>,
     pending: VecDeque<Command>,
     in_flight: bool,
-    quit_after_save: bool,
+    /// What the app does once the queue has drained and the open editor's draft has landed.
+    leave: Option<Leave>,
+    /// The graph to open on the next frame, after a leave's last write landed.
+    open_graph_after_save: Option<PathBuf>,
     #[cfg(test)]
     quit_completed: bool,
     error: Option<String>,
@@ -137,7 +141,14 @@ pub struct TodoApp {
     sync_title: Option<PendingTitleSync>,
     open_after_save: Option<TaskId>,
     updates: updates::Updates,
+    /// Test stand-in for launching an installed update, so a restart test does not start a process.
+    #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+    update_restart: Option<UpdateRestartLaunch>,
 }
+
+/// How a test starts an installed update, in place of the real platform launch.
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+type UpdateRestartLaunch = Box<dyn FnMut(Option<&std::path::Path>) -> anyhow::Result<()>>;
 
 struct PendingTitleSync {
     task: TaskId,
@@ -227,6 +238,15 @@ impl TodoApp {
                     .ok();
             })
         };
+        {
+            // A native close takes the same save-before-leave path as the menu's Quit: refuse the
+            // close while a draft is unsaved and let the write finish and quit instead.
+            let this = cx.entity().downgrade();
+            window.on_window_should_close(cx, move |_window, cx| {
+                this.update(cx, |app, cx| app.should_close_window(cx))
+                    .unwrap_or(true)
+            });
+        }
         let _mcp = cx.spawn(async move |this, cx| {
             while let Ok(envelope) = mcp_incoming.recv().await {
                 this.update(cx, |app, cx| {
@@ -344,7 +364,8 @@ impl TodoApp {
             mcp_server,
             pending: VecDeque::new(),
             in_flight: false,
-            quit_after_save: false,
+            leave: None,
+            open_graph_after_save: None,
             #[cfg(test)]
             quit_completed: false,
             error: None,
@@ -386,10 +407,18 @@ impl TodoApp {
             sync_title: None,
             open_after_save: None,
             updates,
+            #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+            update_restart: None,
         }
     }
 
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // Switching away must not drop what the Zoom holds: write the current graph's draft
+        // first and switch only once the write has landed (or stay put if it fails).
+        if self.has_unsaved_work(cx) {
+            self.request_leave(Leave::Open(path), cx);
+            return;
+        }
         self.graph_generation += 1;
         self.error = None;
         self.editor = None;
@@ -430,18 +459,7 @@ impl TodoApp {
     /// remains on screen.
     #[cfg(any(test, target_os = "macos"))]
     pub(super) fn request_quit(&mut self, cx: &mut Context<Self>) {
-        if !self.recovered_drafts.is_empty() {
-            if self.surface.take().is_some() {
-                cx.notify();
-            }
-            return;
-        }
-        if self.quit_after_save {
-            return;
-        }
-        self.close_block(cx);
-        self.quit_after_save = true;
-        self.pump(cx);
+        self.request_leave(Leave::Quit, cx);
     }
 
     pub(super) fn open_release_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -552,9 +570,6 @@ impl TodoApp {
     }
 
     pub(super) fn choose_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() {
-            return;
-        }
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
