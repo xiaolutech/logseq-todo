@@ -122,7 +122,7 @@ pub struct TodoApp {
     entries: Vec<appearance::Entry>,
     watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
-    external_draft: Option<String>,
+    external_draft: Option<RecoveredDraft>,
     skipped_pages: Vec<PathBuf>,
     sync_title: Option<PendingTitleSync>,
     open_after_save: Option<TaskId>,
@@ -133,6 +133,18 @@ struct PendingTitleSync {
     task: TaskId,
     field: String,
     persisted: String,
+}
+
+/// Unsaved task text kept back because its task changed elsewhere before the write could land.
+///
+/// The graph and task the text came from travel with it: the banner can reopen that task for a
+/// comparison and a retry only while the same graph is open and the task still resolves, and
+/// falls back to copying the text alone when either is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecoveredDraft {
+    graph: PathBuf,
+    task: TaskId,
+    text: String,
 }
 
 impl TodoApp {

@@ -62,6 +62,7 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
     for (action, id) in [
         ("undo", "undo"),
         ("copy-draft", "copy-draft"),
+        ("dismiss-draft", "dismiss-draft"),
         ("refresh", "error-refresh"),
     ] {
         let (_tmp, view, mut window) =
@@ -71,8 +72,8 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
         } else {
             window.update(|_, cx| {
                 view.update(cx, |app, cx| {
-                    if action == "copy-draft" {
-                        app.external_draft = Some("unsaved draft".to_owned());
+                    if matches!(action, "copy-draft" | "dismiss-draft") {
+                        app.external_draft = Some(draft_for_first_task(app, "unsaved draft"));
                     } else {
                         app.error = Some("Refresh failed".to_owned());
                     }
@@ -93,8 +94,12 @@ fn temporary_action_buttons_keep_shortcuts_working_after_keyboard_activation(
         window.update(|_, cx| {
             let app = view.read(cx);
             assert_eq!(app.tasks[0].status, logseq_graph::domain::TaskMarker::Todo);
-            assert!(app.external_draft.is_none());
-            assert!(app.error.is_none());
+            assert_eq!(
+                app.external_draft.is_some(),
+                action == "copy-draft",
+                "after {action}"
+            );
+            assert!(app.error.is_none(), "after {action}: {:?}", app.error);
         });
         window.simulate_keystrokes("/");
         window.update(|window, cx| {
@@ -134,28 +139,41 @@ fn mcp_token_can_be_revealed_and_hidden_by_keyboard(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
-fn clicking_copy_draft_keeps_the_search_input_focused(cx: &mut gpui::TestAppContext) {
+fn clicking_copy_draft_keeps_the_draft_and_the_search_input_focused(cx: &mut gpui::TestAppContext) {
     let (_tmp, view, mut window) = open_graph(cx, "- TODO Keyboard task\n");
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
-            app.external_draft = Some("unsaved draft".to_owned());
+            app.external_draft = Some(draft_for_first_task(app, "unsaved draft"));
             app.focus_search(window, cx);
             cx.notify();
         });
         window.draw(cx).clear(cx);
     });
-    let button = window.update(|window, _| {
-        gpui_base::test_support::find(window, &[], &"copy-draft".into())
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.simulate_click(button, gpui::Modifiers::default());
-    window.update(|window, cx| {
-        let app = view.read(cx);
-        assert!(app.external_draft.is_none());
-        assert!(app.search_focused(window, cx));
-    });
+    for copy in 1..=2 {
+        let button = window.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &"copy-draft".into())
+                .expect("the draft still offers copying")
+                .bounds()
+                .center()
+        });
+        window.simulate_click(button, gpui::Modifiers::default());
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let app = view.read(cx);
+            assert_eq!(
+                app.external_draft.as_ref().map(|draft| draft.text.as_str()),
+                Some("unsaved draft"),
+                "copy {copy} leaves the draft in place"
+            );
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("unsaved draft")
+            );
+            assert!(app.search_focused(window, cx));
+        });
+    }
 }
 
 #[gpui::test]

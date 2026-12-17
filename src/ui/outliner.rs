@@ -276,10 +276,7 @@ impl TodoApp {
         {
             // A task's title is written against whatever it reads now, so a reopened draft would
             // overwrite the outside change on its next commit: offer it for copying instead.
-            self.external_draft = Some(match self.external_draft.take() {
-                Some(held) => format!("{held}\n{title}"),
-                None => title,
-            });
+            self.hold_recovered_draft(id, title);
             cx.notify();
             return;
         }
@@ -647,15 +644,20 @@ impl TodoApp {
         else {
             return;
         };
-        let Some(id) = draft.task.as_ref().filter(|id| Some(*id) != written) else {
+        let Some(id) = draft
+            .task
+            .as_ref()
+            .filter(|id| Some(*id) != written)
+            .cloned()
+        else {
             return;
         };
-        let Some(previous) = self.tasks.iter().find(|task| task.id() == id) else {
+        let Some(previous) = self.tasks.iter().find(|task| task.id() == &id) else {
             return;
         };
         if tasks
             .iter()
-            .find(|task| task.id() == id)
+            .find(|task| task.id() == &id)
             .is_some_and(|task| previous.same_text(task))
         {
             return;
@@ -664,10 +666,7 @@ impl TodoApp {
         let unsaved = typed != previous.editable_text();
         self.drop_block();
         if unsaved {
-            self.external_draft = Some(match self.external_draft.take() {
-                Some(held) => format!("{held}\n{typed}"),
-                None => typed,
-            });
+            self.hold_recovered_draft(&id, typed);
         }
     }
 

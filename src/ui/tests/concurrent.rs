@@ -159,7 +159,19 @@ fn external_rewrite_during_queued_title_edit_holds_draft_without_clobbering(
         let app = view.read(cx);
         assert!(!app.busy());
         assert!(app.store.is_some());
-        assert_eq!(app.external_draft.as_deref(), Some("Unsaved local draft"));
+        let draft = app
+            .external_draft
+            .as_ref()
+            .expect("the conflict keeps a draft");
+        assert_eq!(draft.text, "Unsaved local draft");
+        assert_eq!(
+            Some(&draft.task),
+            app.tasks
+                .iter()
+                .find(|task| task.title == "alpha edited in Logseq")
+                .map(Task::id)
+        );
+        assert_eq!(Some(draft.graph.as_path()), app.root.as_deref());
         assert!(
             app.error.is_none(),
             "conflict should surface as draft, not error: {:?}",

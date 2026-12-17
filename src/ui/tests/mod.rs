@@ -280,6 +280,21 @@ fn ids_by_title(
     })
 }
 
+/// The conflict-recovery draft the app holds for the first listed task, tagged the way a refused
+/// title save tags it: its text, task and the graph currently open.
+fn draft_for_first_task(app: &TodoApp, text: &str) -> RecoveredDraft {
+    RecoveredDraft {
+        graph: app.root.clone().expect("a graph is open"),
+        task: app.tasks[0].id().clone(),
+        text: text.to_owned(),
+    }
+}
+
+/// Whether the last painted frame contains the control with this element id.
+fn painted(window: &mut gpui::VisualTestContext, id: &'static str) -> bool {
+    window.update(|window, _| gpui_base::test_support::find(window, &[], &id.into()).is_some())
+}
+
 /// The graph [`graph`] wrote, opened in a window of a chosen size.
 ///
 /// A layout question asked at the headless display's size answers a question about a window nobody
