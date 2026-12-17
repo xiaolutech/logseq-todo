@@ -69,6 +69,7 @@ pub fn task_hierarchy(tasks: &[Task], visible: &[usize]) -> HashMap<usize, TaskH
                 .outline()
                 .iter()
                 .filter_map(|entry| identities.get(entry.task()?))
+                .filter(|child| child.status != TaskMarker::Canceled)
                 .fold((0, 0), |(done, total), child| {
                     (
                         done + usize::from(child.status == TaskMarker::Done),
@@ -470,7 +471,7 @@ mod tests {
             .map(|(i, task)| (task.title.as_str(), i))
             .collect();
         let all = task_hierarchy(&tasks, &(0..tasks.len()).collect::<Vec<_>>());
-        assert_eq!(all[&indices["Parent"]].progress, Some((1, 3)));
+        assert_eq!(all[&indices["Parent"]].progress, Some((1, 2)));
         assert_eq!(all[&indices["Child"]].progress, Some((1, 1)));
         assert_eq!(all[&indices["Grandchild"]].depth, 2);
         let filtered = task_hierarchy(&tasks, &[indices["Child"], indices["Grandchild"]]);

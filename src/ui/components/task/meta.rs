@@ -173,7 +173,11 @@ impl RenderOnce for TaskProgress {
         let p = self.palette;
         let width = StatusPill::width(window);
         let finished = self.done >= self.total;
-        let share = (self.done as f32 / self.total as f32).clamp(0., 1.);
+        let share = if self.total == 0 {
+            0.
+        } else {
+            self.done.min(self.total) as f32 / self.total as f32
+        };
         div()
             .debug_selector(|| "task-progress".into())
             .relative()
