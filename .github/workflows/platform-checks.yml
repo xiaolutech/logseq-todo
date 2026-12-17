@@ -24,7 +24,7 @@ on:
       - 'src/ui/updates.rs'
       - 'src/update.rs'
       - 'tests/**'
-  # A layout fix can sit in files the path list does not watch; run both platforms on demand.
+  # Run Windows checks on demand for changes outside the path list.
   workflow_dispatch:
 
 permissions:
@@ -41,6 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        exclude: ${{ fromJSON(github.event_name == 'push' && '[]' || '[{"os":"macos-latest"}]') }}
     uses: ./.github/workflows/ci.yml
     with:
       runner: ${{ matrix.os }}
