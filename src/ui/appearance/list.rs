@@ -24,16 +24,12 @@ impl TodoApp {
             && !self.busy()
             && let Some(index) = self.task_index(&id)
         {
-            if self.external_draft.is_none() {
-                self.show_editor(index, window, cx);
-            } else if self
-                .external_draft
-                .as_ref()
-                .is_some_and(|draft| draft.task == id)
-            {
+            if self.held_draft_of(&id).is_some() {
                 // A pending open for the task a recovered draft belongs to: the retry path
                 // reopens it with the draft text instead of refusing like a row click does.
                 self.reopen_draft_task(window, cx);
+            } else {
+                self.show_editor(index, window, cx);
             }
         }
         let index = self
@@ -397,21 +393,7 @@ impl Render for TodoApp {
                 Surface::ReleaseNotes => self.release_notes_page(p, cx).into_any_element(),
             }
         } else if self.editor.is_some() {
-            if self.external_draft.is_some() {
-                let error = self
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| self.locale.text("error-stale-task"));
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(div().px_6().child(self.error_banner(error, p, cx)))
-                    .child(div().flex_1().min_h_0().child(self.details(p, cx)))
-                    .into_any_element()
-            } else {
-                self.details(p, cx)
-            }
+            self.details(p, cx)
         } else if self.view == View::Calendar {
             self.entries.clear();
             self.calendar(p, cx).into_any_element()
@@ -423,6 +405,9 @@ impl Render for TodoApp {
         } else {
             self.undo_toast(p, cx)
         };
+        // The held draft floats over the window's content, on every page: it belongs to the
+        // window, not to a page, and its buttons can be reached without focusing a Zoom's title.
+        let draft_notice = self.draft_notice(p, cx);
         div()
             .id("logseq-todo")
             .track_focus(&self.focus)
@@ -487,6 +472,9 @@ impl Render for TodoApp {
                             .child(content)
                             .when_some(toast, |el, toast| {
                                 el.child(deferred(toast).with_priority(2))
+                            })
+                            .when_some(draft_notice, |el, notice| {
+                                el.child(deferred(notice).with_priority(2))
                             }),
                     ),
             )

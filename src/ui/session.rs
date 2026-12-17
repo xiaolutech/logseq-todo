@@ -15,7 +15,7 @@ use logseq_todo::tasks::{
     View, write_error,
 };
 
-use super::{RecoveredDraft, TodoApp, activity::Activity, command, command::Command, watch};
+use super::{TodoApp, activity::Activity, command, command::Command, watch};
 
 impl TodoApp {
     /// Whether any work is queued or running; every disabled control and loading line reads this.
@@ -48,11 +48,11 @@ impl TodoApp {
         while !self.in_flight {
             let Some(command) = self.pending.pop_front() else {
                 if self.quit_after_save {
-                    if self.external_draft.is_some() {
+                    if !self.recovered_drafts.is_empty() {
                         self.quit_after_save = false;
                         return;
                     }
-                    if !self.editor_has_pending_title_sync(cx) && self.save_editor(cx) {
+                    if !self.editor_has_pending_title_sync(cx) && self.save_editor(true, cx) {
                         return;
                     }
                     self.quit_after_save = false;
@@ -86,7 +86,9 @@ impl TodoApp {
                     };
                     let target = self.tasks[index].clone();
                     self.in_flight = true;
-                    self.spawn_edit(store, target, change, cx);
+                    self.next_edit += 1;
+                    let edit = self.next_edit;
+                    self.spawn_edit(store, target, change, edit, cx);
                 }
                 Command::Jump(id) => {
                     let Some(index) = self.task_index(&id) else {
@@ -293,7 +295,7 @@ impl TodoApp {
         if let Some(editor) = &mut self.editor {
             remap_id(&mut editor.task);
         }
-        if let Some(draft) = &mut self.external_draft {
+        for draft in &mut self.recovered_drafts {
             remap_id(&mut draft.task);
         }
         self.list_expansion = std::mem::take(&mut self.list_expansion)
@@ -408,8 +410,9 @@ impl TodoApp {
     }
 
     pub(super) fn jump_to_source(&mut self, id: TaskId, cx: &mut Context<Self>) {
+        // A seeded title is a held draft: jumping to the task's source does not write it.
         if self.editor.as_ref().is_some_and(|editor| editor.task == id) {
-            self.save_editor(cx);
+            self.save_editor(false, cx);
         }
         if self.enqueue(Command::Jump(id), cx) {
             self.error = None;
@@ -505,9 +508,9 @@ impl TodoApp {
             if let Some(editor) = self.editor.as_mut().filter(|editor| &editor.task == old_id) {
                 editor.task = id.clone();
             }
-            if let Some(draft) = self
-                .external_draft
-                .as_mut()
+            for draft in self
+                .recovered_drafts
+                .iter_mut()
                 .filter(|draft| &draft.task == old_id)
             {
                 draft.task = id.clone();
@@ -621,6 +624,7 @@ impl TodoApp {
         mut store: TaskStore,
         target: Task,
         change: Change,
+        edit: u64,
         cx: &mut Context<Self>,
     ) {
         let today = (self.clock)().date_naive();
@@ -628,6 +632,19 @@ impl TodoApp {
         let saving_title = match &change {
             Change::Title(title) => Some(title.clone()),
             _ => None,
+        };
+        // The write that resolves a draft is the retry from the Zoom seeded with it: an explicit
+        // save of that task's title while the draft is held. The draft version is captured now
+        // so a later conflict on the same task is not wiped by this write landing.
+        let draft_edit = if saving_title.is_some()
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.task == *before.id())
+        {
+            self.held_draft_of(before.id()).map(|draft| draft.edit)
+        } else {
+            None
         };
         let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let block_write = super::outliner::Queued::of(&change);
@@ -671,6 +688,7 @@ impl TodoApp {
                         app.hold_conflicting_draft(
                             before.id(),
                             editor.input.read(cx).value().to_string(),
+                            edit,
                         );
                         if matches!(error.downcast_ref(), Some(TaskEditError::Stale))
                             || matches!(
@@ -703,17 +721,22 @@ impl TodoApp {
                             block_write.as_ref(),
                             cx,
                         );
-                        // A retried title that landed is no longer unsaved text: the recovered
-                        // draft it came from has served its purpose and goes away. A failure
-                        // above has already replaced the draft with what the editor held.
+                        // A landed write resolves the draft only when it was the retry from the
+                        // Zoom seeded with that exact draft version. Any other title write for
+                        // the task (an inline edit that started from the task text, or a retry
+                        // that met a newer conflict) leaves the held text alone. A failure above
+                        // has already replaced the draft with what the editor held.
                         if landed
-                            && saving_title.is_some()
-                            && app
-                                .external_draft
-                                .as_ref()
-                                .is_some_and(|draft| &draft.task == before.id())
+                            && let Some(token) = draft_edit
+                            && let Some(index) = app
+                                .recovered_drafts
+                                .iter()
+                                .position(|draft| draft.edit == token)
                         {
-                            app.external_draft = None;
+                            app.recovered_drafts.remove(index);
+                            if app.draft_shown.as_ref() == Some(before.id()) {
+                                app.draft_shown = None;
+                            }
                         }
                         let title_queued = app.editor.as_ref().is_some_and(|editor| {
                             app.pending.iter().any(|command| {
@@ -858,11 +881,11 @@ impl TodoApp {
 
     /// Keep the text of a title write that did not land, and close the editor that held it.
     ///
-    /// The draft remembers the task and graph it came from, so the banner can reopen that task
-    /// for comparison and retry; a retried title that lands drops the draft again (see
-    /// `spawn_edit`).
-    fn hold_conflicting_draft(&mut self, id: &TaskId, draft: String) {
-        self.hold_recovered_draft(id, draft);
+    /// The draft remembers the task, the graph and the write it belongs to, so the banner can
+    /// reopen that task for comparison and retry while an unrelated write for the same task
+    /// cannot be mistaken for the retry.
+    fn hold_conflicting_draft(&mut self, id: &TaskId, text: String, edit: u64) {
+        self.hold_recovered_draft(id, text, edit);
         self.editor = None;
         self.open_after_save = None;
         self.quit_after_save = false;
@@ -872,57 +895,95 @@ impl TodoApp {
         });
     }
 
-    /// Hold unsaved text whose write was refused, tagged with the task and graph it came from.
+    /// Hold unsaved text whose write was refused, tagged with the task, graph and write it came
+    /// from.
     ///
-    /// One draft is kept at a time: text from another conflict in the same graph joins it line by
-    /// line so no typing is lost, and the draft follows the latest task so reopening lands where
-    /// the reader was working.
-    pub(super) fn hold_recovered_draft(&mut self, task: &TaskId, text: String) {
+    /// There is one draft per task: a second conflict on the same task replaces the text, because
+    /// the later text is the current version of the same unsaved work rather than more of it.
+    /// Text for another task gets a draft of its own, so no rewrite can carry one task's text
+    /// into another.
+    pub(super) fn hold_recovered_draft(&mut self, task: &TaskId, text: String, edit: u64) {
         // A draft held before any graph is known gets an empty path, which no open graph root
         // matches, so it can only be copied or dismissed.
         let graph = self.root.clone().unwrap_or_default();
-        match self.external_draft.take() {
-            Some(mut held) if held.graph == graph => {
-                held.text.push('\n');
-                held.text.push_str(&text);
-                held.task = task.clone();
-                self.external_draft = Some(held);
-            }
-            _ => {
-                self.external_draft = Some(RecoveredDraft {
-                    graph,
-                    task: task.clone(),
-                    text,
-                });
-            }
+        let draft = super::RecoveredDraft {
+            graph,
+            task: task.clone(),
+            text,
+            edit,
+        };
+        match self
+            .recovered_drafts
+            .iter()
+            .position(|held| &held.task == task)
+        {
+            Some(index) => self.recovered_drafts[index] = draft,
+            None => self.recovered_drafts.push(draft),
         }
     }
 
-    /// The task a held draft belongs to, when the draft's graph is the graph open now and the
+    /// The held draft the banner shows, and whose task the Zoom may be editing.
+    ///
+    /// Several drafts can be held at once; the notice works on one at a time. The reader picks
+    /// one with the next-draft button; until then it follows the Zoom when the Zoom is on a held
+    /// draft's task, and otherwise stays on the last draft it showed.
+    pub(super) fn held_draft_index(&self) -> Option<usize> {
+        let shown = self
+            .draft_shown
+            .as_ref()
+            .and_then(|task| self.recovered_drafts.iter().position(|d| &d.task == task));
+        let zoomed = self.editor.as_ref().and_then(|editor| {
+            self.recovered_drafts
+                .iter()
+                .position(|draft| draft.task == editor.task)
+        });
+        shown.or(zoomed).or_else(|| {
+            self.recovered_drafts
+                .iter()
+                .rposition(|draft| self.draft_task_index_of(draft).is_some())
+                .or(self.recovered_drafts.len().checked_sub(1))
+        })
+    }
+
+    /// The task one held draft belongs to, when the draft's graph is the graph open now and the
     /// task still resolves.
-    pub(super) fn draft_task_index(&self) -> Option<usize> {
-        let draft = self.external_draft.as_ref()?;
+    fn draft_task_index_of(&self, draft: &super::RecoveredDraft) -> Option<usize> {
         if self.opening.is_some() || self.root.as_deref() != Some(draft.graph.as_path()) {
             return None;
         }
         self.task_index(&draft.task)
     }
 
-    /// Whether the banner should offer to reopen the draft's task: it resolves in the open graph
-    /// and the Zoom is not already on it.
+    /// The banner's draft, when its graph is open and its task still resolves.
+    pub(super) fn shown_draft_task_index(&self) -> Option<usize> {
+        let index = self.held_draft_index()?;
+        self.draft_task_index_of(&self.recovered_drafts[index])
+    }
+
+    /// Whether the banner should offer to reopen the shown draft's task: it resolves in the open
+    /// graph and the Zoom is not already on it.
     pub(super) fn draft_can_reopen(&self) -> bool {
-        self.draft_task_index().is_some()
+        self.shown_draft_task_index().is_some()
             && !self
                 .editor
                 .as_ref()
-                .zip(self.external_draft.as_ref())
-                .is_some_and(|(editor, draft)| editor.task == draft.task)
+                .zip(self.held_draft_index())
+                .is_some_and(|(editor, index)| editor.task == self.recovered_drafts[index].task)
+    }
+
+    /// The held draft for a task, if any: a Zoom on that task is the one seeded from it.
+    ///
+    /// A seeded Zoom is not an ordinary unsaved title: the text is already kept, so blurring or
+    /// leaving it must not queue a write that rewrites the outside change the draft was held
+    /// away from.
+    pub(super) fn held_draft_of(&self, id: &TaskId) -> Option<&super::RecoveredDraft> {
+        self.recovered_drafts.iter().find(|draft| &draft.task == id)
     }
 
     /// The text the copy action puts on the clipboard: the reopened editor's live text while it
-    /// holds the draft, otherwise the held text itself.
+    /// holds the shown draft, otherwise the held text itself.
     pub(super) fn draft_copy_text(&self, cx: &Context<Self>) -> Option<String> {
-        let draft = self.external_draft.as_ref()?;
+        let draft = self.recovered_drafts.get(self.held_draft_index()?)?;
         match &self.editor {
             Some(editor) if editor.task == draft.task => {
                 Some(editor.input.read(cx).value().to_string())
@@ -931,18 +992,23 @@ impl TodoApp {
         }
     }
 
-    /// Drop the recovered draft: the reader has decided its text is no longer needed.
+    /// Drop the shown draft: the reader has decided its text is no longer needed.
     ///
     /// The notice describes the draft being dropped (a stale task or a refused title), so it goes
     /// with it. A reopened Zoom was seeded from the draft, so its title goes back to what the task
     /// reads now and the Zoom closes the way leaving it does: the dismissed text cannot be saved
     /// over the outside change by a later Escape or Back.
     pub(super) fn dismiss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = self.external_draft.take() else {
+        let Some(index) = self.held_draft_index() else {
             return;
         };
-        self.error = None;
+        let draft = self.recovered_drafts.remove(index);
+        self.draft_shown = None;
+        if self.recovered_drafts.is_empty() {
+            self.error = None;
+        }
         self.sync_title = None;
+        self.drop_queued_title(&draft.task, cx);
         if self
             .editor
             .as_ref()
@@ -982,7 +1048,9 @@ impl TodoApp {
             if changed && draft.trim() != previous.editable_text() {
                 // An external rewrite must not swallow the user's unsaved text.
                 let id = previous.id().clone();
-                self.hold_conflicting_draft(&id, draft);
+                self.next_edit += 1;
+                let edit = self.next_edit;
+                self.hold_conflicting_draft(&id, draft, edit);
             } else if found.is_none() {
                 self.editor = None;
                 self.sync_title = None;

@@ -12,6 +12,7 @@ use gpui_component::input::{InputEvent, RopeExt, TextareaState};
 use logseq_todo::tasks::{BlockAt, BlockEdit, Change, OutlineEntry, Task, TaskId};
 
 use super::TodoApp;
+use super::command::Command;
 use super::components::task::{BlockTarget, OUTLINE_BLOCK_CONTEXT, OutlineDraft};
 
 actions!(
@@ -276,7 +277,9 @@ impl TodoApp {
         {
             // A task's title is written against whatever it reads now, so a reopened draft would
             // overwrite the outside change on its next commit: offer it for copying instead.
-            self.hold_recovered_draft(id, title);
+            self.next_edit += 1;
+            let edit = self.next_edit;
+            self.hold_recovered_draft(id, title, edit);
             cx.notify();
             return;
         }
@@ -616,6 +619,25 @@ impl TodoApp {
         })
     }
 
+    /// Stop writing a held draft's task: a refused title write that is already queued would land
+    /// behind the click that dismisses the draft, unless the writer stopped it first. A block
+    /// still editing that task forgets the write it queued.
+    pub(super) fn drop_queued_title(&mut self, task: &TaskId, cx: &mut Context<Self>) {
+        self.pending.retain(|command| {
+            !matches!(command, Command::Edit { id, change: Change::Title(_) } if id == task)
+        });
+        let dropped = self
+            .editor
+            .as_mut()
+            .and_then(|editor| editor.block.as_mut())
+            .filter(|draft| draft.task.as_ref() == Some(task))
+            .and_then(|draft| draft.queued.take())
+            .is_some_and(|pending| matches!(pending.write, Queued::Title(_)));
+        if dropped {
+            cx.notify();
+        }
+    }
+
     /// A title write gave an idless subtask a new id: its drafts follow it.
     pub(super) fn retarget_block_drafts(&mut self, from: &TaskId, to: &TaskId) {
         let Some(editor) = &mut self.editor else {
@@ -666,7 +688,9 @@ impl TodoApp {
         let unsaved = typed != previous.editable_text();
         self.drop_block();
         if unsaved {
-            self.hold_recovered_draft(&id, typed);
+            self.next_edit += 1;
+            let edit = self.next_edit;
+            self.hold_recovered_draft(&id, typed, edit);
         }
     }
 

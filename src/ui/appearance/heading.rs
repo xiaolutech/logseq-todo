@@ -52,11 +52,8 @@ impl TodoApp {
     ) -> Div {
         let lang = self.locale;
         let calendar_with_graph = self.view == View::Calendar && self.graph_open();
-        let error = self.error.clone().or_else(|| {
-            self.external_draft
-                .as_ref()
-                .map(|_| lang.text("error-stale-task"))
-        });
+        // A held draft has a notice of its own below, so a page error is the only banner here.
+        let error = self.error.clone();
         div()
             .when(!calendar_with_graph, |el| el.pb_5())
             .flex()
@@ -151,13 +148,6 @@ impl TodoApp {
 
     pub(super) fn error_banner(&self, error: String, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
-        let draft = self.external_draft.is_some();
-        // Only a draft whose graph is open and whose task still resolves can be reopened; the
-        // banner then also names what Logseq holds now, so the reader can compare at a glance.
-        let reopen = self.draft_can_reopen();
-        let current_title = self
-            .draft_task_index()
-            .map(|index| self.tasks[index].editable_text());
         div()
             .mt_2()
             .rounded_md()
@@ -171,21 +161,107 @@ impl TodoApp {
             .text_color(rgb(p.red))
             .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
             .child(glyph("icons/circle-alert.svg", 16., p.red))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(error)
-                    .when_some(current_title, |el, title| {
-                        el.child(
-                            div()
-                                .debug_selector(|| "draft-current-title".into())
-                                .mt_1()
-                                .child(lang.variable("draft-current-title", "title", title)),
+            .child(div().min_w_0().flex_1().child(error).when(
+                self.graph_open() && !self.busy(),
+                |el| {
+                    el.child(div().mt_2().child(
+                        button("error-refresh", lang.text("refresh"), p).on_click(cx.listener(
+                            |app, event: &gpui::ClickEvent, window, cx| {
+                                app.update_graph(None, cx);
+                                if event.is_keyboard() && app.error.is_none() {
+                                    app.focus.focus(window, cx);
+                                }
+                            },
+                        )),
+                    ))
+                },
+            ))
+    }
+
+    /// The held conflict draft, floating over the window instead of sitting in the page: its
+    /// buttons belong to the window rather than to a page, so tabbing to one never takes focus
+    /// off a Zoom's title and saves the draft on the way.
+    pub(super) fn draft_notice(
+        &self,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let lang = self.locale;
+        let shown = self.held_draft_index()?;
+        let draft = self.recovered_drafts.get(shown)?;
+        let held = self.recovered_drafts.len();
+        let other = (held > 1).then(|| {
+            self.recovered_drafts
+                .iter()
+                .skip(shown + 1)
+                .chain(self.recovered_drafts.iter().take(shown))
+                .next()
+                .map(|draft| draft.task.clone())
+        });
+        // Only a draft whose graph is open and whose task still resolves can be reopened; then
+        // the notice also names what Logseq holds now, so the reader can compare at a glance.
+        let reopen = self.draft_can_reopen();
+        let current_title = self
+            .shown_draft_task_index()
+            .map(|index| self.tasks[index].editable_text());
+        Some(
+            div()
+                .id("draft-notice")
+                .debug_selector(|| "draft-notice".into())
+                .absolute()
+                .top(Tokens::TITLEBAR_HEIGHT + px(8.))
+                .right(px(16.))
+                .w(px(420.))
+                .max_w_full()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(mixed_color(p.canvas, p.red, 0.25)))
+                .p_3()
+                .flex()
+                .items_start()
+                .gap_3()
+                .text_sm()
+                .text_color(rgb(p.red))
+                .bg(rgb(p.canvas))
+                .shadow_lg()
+                .child(glyph("icons/circle-alert.svg", 16., p.red))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            self.error
+                                .clone()
+                                .unwrap_or_else(|| lang.text("draft-held")),
                         )
-                    })
-                    .when(draft, |el| {
-                        el.child(
+                        .when(held > 1, |el| {
+                            el.child(div().mt_1().child(lang.variable("draft-held-of", "shown", {
+                                format!("{}/{held}", shown + 1)
+                            })))
+                        })
+                        .when_some(current_title, |el, title| {
+                            el.child(
+                                div()
+                                    .debug_selector(|| "draft-current-title".into())
+                                    .mt_1()
+                                    .child(lang.variable("draft-current-title", "title", title)),
+                            )
+                        })
+                        .when(
+                            self.held_draft_of(&draft.task)
+                                .zip(self.editor.as_ref())
+                                .is_some_and(|(draft, editor)| editor.task == draft.task),
+                            |el| {
+                                el.child(
+                                    div()
+                                        .debug_selector(|| "draft-kept-without-saving".into())
+                                        .mt_1()
+                                        .text_xs()
+                                        .child(lang.text("draft-kept-without-saving")),
+                                )
+                            },
+                        )
+                        .child(
                             div()
                                 .mt_2()
                                 .flex()
@@ -222,27 +298,34 @@ impl TodoApp {
                                         .on_click(cx.listener(
                                             |app, event: &gpui::ClickEvent, window, cx| {
                                                 app.dismiss_draft(window, cx);
+                                                // After a keyboard-activated button the
+                                                // window takes the keyboard back, so closing
+                                                // the notice never leaves focus on a control
+                                                // that is gone.
                                                 if event.is_keyboard() {
                                                     app.focus.focus(window, cx);
                                                 }
                                             },
                                         )),
-                                ),
-                        )
-                    })
-                    .when(!draft && self.graph_open() && !self.busy(), |el| {
-                        el.child(div().mt_2().child(
-                            button("error-refresh", lang.text("refresh"), p).on_click(cx.listener(
-                                |app, event: &gpui::ClickEvent, window, cx| {
-                                    app.update_graph(None, cx);
-                                    if event.is_keyboard() && app.error.is_none() {
-                                        app.focus.focus(window, cx);
-                                    }
-                                },
-                            )),
-                        ))
-                    }),
-            )
+                                )
+                                .when_some(other.flatten(), |el, next| {
+                                    el.child(
+                                        button("move-draft-header", lang.text("move-draft"), p)
+                                            .tooltip(lang.text("move-draft-hint"))
+                                            .on_click(cx.listener(
+                                                move |app, event: &gpui::ClickEvent, window, cx| {
+                                                    app.draft_shown = Some(next.clone());
+                                                    if event.is_keyboard() {
+                                                        app.focus.focus(window, cx);
+                                                    }
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
+                                }),
+                        ),
+                ),
+        )
     }
 
     /// The first read of a graph the app has not opened before: the page is already the app's,
