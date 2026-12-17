@@ -81,9 +81,7 @@ pub(super) fn status_menu(
         StatusMenuAnchor::Row(key) => (key, false),
         StatusMenuAnchor::Detail => (usize::MAX, true),
     };
-    let markers = options
-        .workflow
-        .choices(status, options.show_waiting, detail);
+    let markers = options.workflow.choices(status, options.show_waiting);
     let selected = markers
         .iter()
         .position(|marker| *marker == status_group(status));

@@ -1374,7 +1374,7 @@ fn row_hover_actions_edit_the_task_without_opening_details(cx: &mut gpui::TestAp
         window.run_until_parked();
     };
     click(&mut window, "row-action-status");
-    assert!(window.debug_bounds("status-choice-CANCELED").is_none());
+    assert!(window.debug_bounds("status-choice-CANCELED").is_some());
     assert_eq!(
         window
             .debug_bounds("status-choice-TODO")
@@ -1545,6 +1545,24 @@ fn detail_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
     assert_eq!(canceled.left(), trigger.left());
     window.simulate_click(canceled.center(), Modifiers::default());
     window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("CANCELED Report"), "{page}");
+}
+
+#[gpui::test]
+fn row_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Report\n");
+    let trigger = window.debug_bounds("row-action-status").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.run_until_parked();
+    let canceled = window
+        .debug_bounds("status-choice-CANCELED")
+        .expect("the row status menu offers CANCELED like the detail status menu");
+    window.simulate_click(canceled.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
     let page = std::fs::read_to_string(page_path(&graph)).unwrap();
     assert!(page.contains("CANCELED Report"), "{page}");
 }
