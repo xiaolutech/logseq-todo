@@ -229,7 +229,7 @@ error-write-recovery = 任务修改已写入，但页面可能同时被更改。
 error-write-recovery-sync = 任务修改已写入，但页面可能同时被更改，且无法确认恢复文件已持久保存。请先检查恢复文件 { $path }。
 error-write-recovery-interrupted = 未能完成替换页面。之前的版本保存在 { $path }。
 error-invalid-title = 请输入非空的任务内容。
-error-stale-task = 此任务已在 Logseq 中更改，请刷新图谱后重试。
+error-stale-task = 此任务已在 Logseq 中更改，未保存的内容已保留为草稿。
 copy-draft = 复制未保存的草稿
 error-task-metadata = 请使用专用控件修改优先级或日期，而不是在任务内容中修改。
 error-repeat-needs-date = 先给这条任务一个日期，它才能重复。
@@ -327,3 +327,7 @@ settings-on = 开
 settings-off = 关
 error-save-settings = 无法保存设置：{ $detail }
 error-mcp-listen = 无法启动 MCP 服务：{ $detail }
+
+draft-current-title = Logseq 中当前为：{ $title }
+open-draft-task = 打开冲突的任务
+dismiss-draft = 丢弃草稿

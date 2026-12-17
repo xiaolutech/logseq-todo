@@ -151,6 +151,13 @@ impl TodoApp {
 
     pub(super) fn error_banner(&self, error: String, p: Palette, cx: &mut Context<Self>) -> Div {
         let lang = self.locale;
+        let draft = self.external_draft.is_some();
+        // Only a draft whose graph is open and whose task still resolves can be reopened; the
+        // banner then also names what Logseq holds now, so the reader can compare at a glance.
+        let reopen = self.draft_can_reopen();
+        let current_title = self
+            .draft_task_index()
+            .map(|index| self.tasks[index].editable_text());
         div()
             .mt_2()
             .rounded_md()
@@ -169,36 +176,72 @@ impl TodoApp {
                     .min_w_0()
                     .flex_1()
                     .child(error)
-                    .when(self.external_draft.is_some(), |el| {
-                        el.child(div().mt_2().child(
-                            button("copy-draft", lang.text("copy-draft"), p).on_click(cx.listener(
-                                |app, event: &gpui::ClickEvent, window, cx| {
-                                    if let Some(draft) = app.external_draft.take() {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(draft));
-                                        if event.is_keyboard() {
-                                            app.focus.focus(window, cx);
+                    .when_some(current_title, |el, title| {
+                        el.child(
+                            div()
+                                .debug_selector(|| "draft-current-title".into())
+                                .mt_1()
+                                .child(lang.variable("draft-current-title", "title", title)),
+                        )
+                    })
+                    .when(draft, |el| {
+                        el.child(
+                            div()
+                                .mt_2()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .when(reopen, |el| {
+                                    el.child(
+                                        button("open-draft-task", lang.text("open-draft-task"), p)
+                                            .on_click(cx.listener(
+                                                |app, event: &gpui::ClickEvent, window, cx| {
+                                                    app.reopen_draft_task(window, cx);
+                                                    if event.is_keyboard() {
+                                                        app.focus.focus(window, cx);
+                                                    }
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
+                                })
+                                .child(button("copy-draft", lang.text("copy-draft"), p).on_click(
+                                    cx.listener(|app, event: &gpui::ClickEvent, window, cx| {
+                                        if let Some(text) = app.draft_copy_text(cx) {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                            if event.is_keyboard() {
+                                                app.focus.focus(window, cx);
+                                            }
+                                            cx.notify();
                                         }
-                                        cx.notify();
+                                    }),
+                                ))
+                                .child(
+                                    button("dismiss-draft", lang.text("dismiss-draft"), p)
+                                        .on_click(cx.listener(
+                                            |app, event: &gpui::ClickEvent, window, cx| {
+                                                app.dismiss_draft(window, cx);
+                                                if event.is_keyboard() {
+                                                    app.focus.focus(window, cx);
+                                                }
+                                            },
+                                        )),
+                                ),
+                        )
+                    })
+                    .when(!draft && self.graph_open() && !self.busy(), |el| {
+                        el.child(div().mt_2().child(
+                            button("error-refresh", lang.text("refresh"), p).on_click(cx.listener(
+                                |app, event: &gpui::ClickEvent, window, cx| {
+                                    app.update_graph(None, cx);
+                                    if event.is_keyboard() && app.error.is_none() {
+                                        app.focus.focus(window, cx);
                                     }
                                 },
                             )),
                         ))
-                    })
-                    .when(
-                        self.external_draft.is_none() && self.graph_open() && !self.busy(),
-                        |el| {
-                            el.child(div().mt_2().child(
-                                button("error-refresh", lang.text("refresh"), p).on_click(
-                                    cx.listener(|app, event: &gpui::ClickEvent, window, cx| {
-                                        app.update_graph(None, cx);
-                                        if event.is_keyboard() && app.error.is_none() {
-                                            app.focus.focus(window, cx);
-                                        }
-                                    }),
-                                ),
-                            ))
-                        },
-                    ),
+                    }),
             )
     }
 

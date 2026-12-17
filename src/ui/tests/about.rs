@@ -166,19 +166,25 @@ fn quitting_stays_open_with_the_draft_when_saving_fails(cx: &mut gpui::TestAppCo
         let app = app.read(cx);
         assert!(!app.quit_completed);
         assert!(!app.quit_after_save);
-        assert_eq!(app.external_draft.as_deref(), Some("Book Friday train"));
+        let draft = app.external_draft.as_ref().expect("the draft is kept");
+        assert_eq!(draft.text, "Book Friday train");
+        assert_eq!(&draft.task, app.tasks[0].id());
+        assert_eq!(Some(draft.graph.as_path()), app.root.as_deref());
     });
 
-    // Retrying Quit before collecting the conflicting draft must stay open too.
+    // Retrying Quit while the draft is still held must stay open too.
     window.update(|_, cx| cx.dispatch_action(&crate::app_menu::Quit));
     window.run_until_parked();
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(!app.quit_completed);
-        assert_eq!(app.external_draft.as_deref(), Some("Book Friday train"));
+        assert_eq!(
+            app.external_draft.as_ref().map(|draft| draft.text.as_str()),
+            Some("Book Friday train")
+        );
     });
 
-    // Once the draft is copied and cleared, Quit exits normally.
+    // Copying is repeatable and no longer collects the draft, so Quit stays open.
     let copy = window.update(|window, _| {
         gpui_base::test_support::find(window, &[], &"copy-draft".into())
             .unwrap()
@@ -187,6 +193,33 @@ fn quitting_stays_open_with_the_draft_when_saving_fails(cx: &mut gpui::TestAppCo
     });
     window.simulate_click(copy, gpui::Modifiers::default());
     window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("Book Friday train")
+        );
+        assert!(app.read(cx).external_draft.is_some());
+    });
+    window.update(|_, cx| cx.dispatch_action(&crate::app_menu::Quit));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(!app.read(cx).quit_completed));
+
+    // Dismissing the draft is what lets Quit exit normally.
+    let dismiss = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"dismiss-draft".into())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert!(app.external_draft.is_none());
+        assert!(app.error.is_none());
+    });
     window.update(|_, cx| cx.dispatch_action(&crate::app_menu::Quit));
     window.run_until_parked();
     window.update(|_, cx| assert!(app.read(cx).quit_completed));

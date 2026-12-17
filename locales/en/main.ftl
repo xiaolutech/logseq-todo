@@ -238,7 +238,7 @@ error-write-recovery = The task edit reached disk, but the page may have changed
 error-write-recovery-sync = The task edit reached disk, but the page may have changed at the same time and the recovery file could not be confirmed durable. Check the recovery file at { $path }.
 error-write-recovery-interrupted = Could not finish replacing the page. The previous version is available at { $path }.
 error-invalid-title = Enter non-empty task text.
-error-stale-task = This task changed in Logseq. Refresh the graph before editing it again.
+error-stale-task = This task changed in Logseq. Your unsaved text is kept as a draft.
 copy-draft = Copy unsaved draft
 error-task-metadata = Change priority or dates with the dedicated controls, not in task text.
 error-repeat-needs-date = Give the task a date before making it repeat.
@@ -365,3 +365,7 @@ settings-on = On
 settings-off = Off
 error-save-settings = Could not save settings: { $detail }
 error-mcp-listen = Could not start the MCP server: { $detail }
+
+draft-current-title = Logseq now has: { $title }
+open-draft-task = Open the conflicting task
+dismiss-draft = Dismiss draft

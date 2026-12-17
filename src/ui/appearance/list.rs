@@ -22,10 +22,19 @@ impl TodoApp {
         if let Some(id) = self.open_after_save.take()
             && self.editor.is_none()
             && !self.busy()
-            && self.external_draft.is_none()
             && let Some(index) = self.task_index(&id)
         {
-            self.show_editor(index, window, cx);
+            if self.external_draft.is_none() {
+                self.show_editor(index, window, cx);
+            } else if self
+                .external_draft
+                .as_ref()
+                .is_some_and(|draft| draft.task == id)
+            {
+                // A pending open for the task a recovered draft belongs to: the retry path
+                // reopens it with the draft text instead of refusing like a row click does.
+                self.reopen_draft_task(window, cx);
+            }
         }
         let index = self
             .editor

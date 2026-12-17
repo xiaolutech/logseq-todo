@@ -98,8 +98,21 @@ impl TodoApp {
             }
             return;
         }
-        let task = &self.tasks[index];
-        let title = task.editable_text();
+        self.open_editor(index, None, window, cx);
+    }
+
+    /// Put the Zoom's title editor on the task at `index`, seeded with `seed` or its on-disk text.
+    fn open_editor(
+        &mut self,
+        index: usize,
+        seed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.tasks.get(index).map(|task| task.id().clone()) else {
+            return;
+        };
+        let title = seed.unwrap_or_else(|| self.tasks[index].editable_text());
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
@@ -131,6 +144,49 @@ impl TodoApp {
         });
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Reopen the task a recovered draft came from, seeded with the draft's text.
+    ///
+    /// Only the banner's explicit action gets here; the ordinary `show_editor` still refuses
+    /// while a draft is held, so a row click cannot open the conflicting task by accident. The
+    /// draft stays held until a save of it lands or the reader dismisses it.
+    pub(super) fn reopen_draft_task(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(draft) = self.external_draft.clone() else {
+            return false;
+        };
+        if self.opening.is_some() || self.root.as_deref() != Some(draft.graph.as_path()) {
+            return false;
+        }
+        let Some(index) = self.task_index(&draft.task) else {
+            return false;
+        };
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.task == draft.task)
+        {
+            return true;
+        }
+        if self.editor.is_some() {
+            // The draft can be for a subtask of the open Zoom, held when its outline title write
+            // was refused. Leave that Zoom the way moving to another task does: save what it
+            // holds, and open the draft's task once that write lands.
+            self.close_block(cx);
+            if self.busy() || self.save_editor(cx) {
+                if let Some(editor) = &mut self.editor {
+                    editor.after_save = Some(AfterSave::Open(draft.task.clone()));
+                }
+                return false;
+            }
+            self.editor = None;
+        }
+        self.open_editor(index, Some(draft.text), window, cx);
+        true
     }
 
     /// Write a planning day picked under its chip and close that chip's calendar.

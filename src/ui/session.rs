@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::NaiveDate;
-use gpui::Context;
+use gpui::{Context, Window};
 use logseq_graph::engine::WriteError;
 use logseq_todo::mcp;
 use logseq_todo::tasks::{
@@ -15,7 +15,7 @@ use logseq_todo::tasks::{
     View, write_error,
 };
 
-use super::{TodoApp, activity::Activity, command, command::Command, watch};
+use super::{RecoveredDraft, TodoApp, activity::Activity, command, command::Command, watch};
 
 impl TodoApp {
     /// Whether any work is queued or running; every disabled control and loading line reads this.
@@ -293,6 +293,9 @@ impl TodoApp {
         if let Some(editor) = &mut self.editor {
             remap_id(&mut editor.task);
         }
+        if let Some(draft) = &mut self.external_draft {
+            remap_id(&mut draft.task);
+        }
         self.list_expansion = std::mem::take(&mut self.list_expansion)
             .into_iter()
             .map(|(mut id, expanded)| {
@@ -502,6 +505,13 @@ impl TodoApp {
             if let Some(editor) = self.editor.as_mut().filter(|editor| &editor.task == old_id) {
                 editor.task = id.clone();
             }
+            if let Some(draft) = self
+                .external_draft
+                .as_mut()
+                .filter(|draft| &draft.task == old_id)
+            {
+                draft.task = id.clone();
+            }
             if let Some(undo) = self.undo.as_mut().filter(|undo| undo.task.id() == old_id) {
                 undo.task = after.clone();
                 assignment.rebase_undo(&mut undo.undo);
@@ -683,15 +693,28 @@ impl TodoApp {
                 match tasks {
                     Ok(tasks) => {
                         // Only a write that stayed on disk can be reconciled as a completed edit.
+                        let landed = edit_error.is_none() || written;
                         app.apply_edit(
                             tasks,
                             &before,
                             edited,
-                            edit_error.is_none() || written,
+                            landed,
                             saving_title.is_some(),
                             block_write.as_ref(),
                             cx,
                         );
+                        // A retried title that landed is no longer unsaved text: the recovered
+                        // draft it came from has served its purpose and goes away. A failure
+                        // above has already replaced the draft with what the editor held.
+                        if landed
+                            && saving_title.is_some()
+                            && app
+                                .external_draft
+                                .as_ref()
+                                .is_some_and(|draft| &draft.task == before.id())
+                        {
+                            app.external_draft = None;
+                        }
                         let title_queued = app.editor.as_ref().is_some_and(|editor| {
                             app.pending.iter().any(|command| {
                                 matches!(
@@ -833,14 +856,109 @@ impl TodoApp {
         }
     }
 
+    /// Keep the text of a title write that did not land, and close the editor that held it.
+    ///
+    /// The draft remembers the task and graph it came from, so the banner can reopen that task
+    /// for comparison and retry; a retried title that lands drops the draft again (see
+    /// `spawn_edit`).
     fn hold_conflicting_draft(&mut self, id: &TaskId, draft: String) {
-        self.external_draft = Some(draft);
+        self.hold_recovered_draft(id, draft);
         self.editor = None;
         self.open_after_save = None;
         self.quit_after_save = false;
+        self.sync_title = None;
         self.pending.retain(|command| {
             !matches!(command, Command::Edit { id: target, change: Change::Title(_) } if target == id)
         });
+    }
+
+    /// Hold unsaved text whose write was refused, tagged with the task and graph it came from.
+    ///
+    /// One draft is kept at a time: text from another conflict in the same graph joins it line by
+    /// line so no typing is lost, and the draft follows the latest task so reopening lands where
+    /// the reader was working.
+    pub(super) fn hold_recovered_draft(&mut self, task: &TaskId, text: String) {
+        // A draft held before any graph is known gets an empty path, which no open graph root
+        // matches, so it can only be copied or dismissed.
+        let graph = self.root.clone().unwrap_or_default();
+        match self.external_draft.take() {
+            Some(mut held) if held.graph == graph => {
+                held.text.push('\n');
+                held.text.push_str(&text);
+                held.task = task.clone();
+                self.external_draft = Some(held);
+            }
+            _ => {
+                self.external_draft = Some(RecoveredDraft {
+                    graph,
+                    task: task.clone(),
+                    text,
+                });
+            }
+        }
+    }
+
+    /// The task a held draft belongs to, when the draft's graph is the graph open now and the
+    /// task still resolves.
+    pub(super) fn draft_task_index(&self) -> Option<usize> {
+        let draft = self.external_draft.as_ref()?;
+        if self.opening.is_some() || self.root.as_deref() != Some(draft.graph.as_path()) {
+            return None;
+        }
+        self.task_index(&draft.task)
+    }
+
+    /// Whether the banner should offer to reopen the draft's task: it resolves in the open graph
+    /// and the Zoom is not already on it.
+    pub(super) fn draft_can_reopen(&self) -> bool {
+        self.draft_task_index().is_some()
+            && !self
+                .editor
+                .as_ref()
+                .zip(self.external_draft.as_ref())
+                .is_some_and(|(editor, draft)| editor.task == draft.task)
+    }
+
+    /// The text the copy action puts on the clipboard: the reopened editor's live text while it
+    /// holds the draft, otherwise the held text itself.
+    pub(super) fn draft_copy_text(&self, cx: &Context<Self>) -> Option<String> {
+        let draft = self.external_draft.as_ref()?;
+        match &self.editor {
+            Some(editor) if editor.task == draft.task => {
+                Some(editor.input.read(cx).value().to_string())
+            }
+            _ => Some(draft.text.clone()),
+        }
+    }
+
+    /// Drop the recovered draft: the reader has decided its text is no longer needed.
+    ///
+    /// The notice describes the draft being dropped (a stale task or a refused title), so it goes
+    /// with it. A reopened Zoom was seeded from the draft, so its title goes back to what the task
+    /// reads now and the Zoom closes the way leaving it does: the dismissed text cannot be saved
+    /// over the outside change by a later Escape or Back.
+    pub(super) fn dismiss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.external_draft.take() else {
+            return;
+        };
+        self.error = None;
+        self.sync_title = None;
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.task == draft.task)
+        {
+            if let Some(index) = self.task_index(&draft.task) {
+                let title = self.tasks[index].editable_text();
+                if let Some(editor) = &self.editor {
+                    editor
+                        .input
+                        .update(cx, |input, cx| input.set_value(title, window, cx));
+                }
+            }
+            self.close_editor(window, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn apply_external(&mut self, tasks: Vec<Task>, cx: &mut Context<Self>) {
@@ -865,7 +983,6 @@ impl TodoApp {
                 // An external rewrite must not swallow the user's unsaved text.
                 let id = previous.id().clone();
                 self.hold_conflicting_draft(&id, draft);
-                self.sync_title = None;
             } else if found.is_none() {
                 self.editor = None;
                 self.sync_title = None;
