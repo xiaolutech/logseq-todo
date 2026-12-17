@@ -91,10 +91,14 @@ impl TodoApp {
                     && self.view != View::Calendar
                     && !self.busy()
                     && total + completed == 0
-                    && self.error.is_none(),
+                    && self.error.is_none()
+                    && self.watch_failure.is_none(),
                 |el| el.child(self.empty_state(p)),
             )
             .when_some(error, |el, error| el.child(self.error_banner(error, p, cx)))
+            .when_some(self.watch_failure.clone(), |el, failure| {
+                el.child(self.watch_banner(failure, p, cx))
+            })
             .when(!self.graph_open() && !self.busy(), |el| {
                 el.child(self.no_graph(p, cx))
             })
@@ -396,6 +400,50 @@ impl TodoApp {
                         .label(lang.text("open-graph-action"))
                         .on_click(cx.listener(|app, _, window, cx| app.choose_graph(window, cx))),
                 ),
+            )
+    }
+
+    /// The persistent notice while the file watcher is not running.
+    ///
+    /// It is separate from `error`: a manual refresh clears a transient error but cannot restore
+    /// external syncing, so this stays until the notice's own action installs a watcher.
+    pub(super) fn watch_banner(&self, failure: String, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        div()
+            .debug_selector(|| "watch-inactive-notice".into())
+            .mt_2()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(mixed_color(p.canvas, p.red, 0.25)))
+            .p_3()
+            .flex()
+            .items_start()
+            .gap_3()
+            .text_sm()
+            .text_color(rgb(p.red))
+            .bg(rgb(mixed_color(p.canvas, p.red, 0.1)))
+            .child(glyph("icons/circle-alert.svg", 16., p.red))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(failure)
+                    .when(self.opening.is_none(), |el| {
+                        el.child(
+                            div().mt_2().child(
+                                button("watch-reconnect", lang.text("watch-reconnect"), p)
+                                    .debug_selector(|| "watch-reconnect".into())
+                                    .on_click(cx.listener(
+                                        |app, event: &gpui::ClickEvent, window, cx| {
+                                            app.reconnect_watcher(cx);
+                                            if event.is_keyboard() && app.watch_failure.is_none() {
+                                                app.focus.focus(window, cx);
+                                            }
+                                        },
+                                    )),
+                            ),
+                        )
+                    }),
             )
     }
 }

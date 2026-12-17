@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeSet,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::Duration,
 };
 
@@ -10,6 +10,39 @@ use logseq_graph::source::GraphSource;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::TodoApp;
+
+/// Whether `path` is exactly the sequence of normal components in `expected`.
+///
+/// Comparing components rather than the rendered string makes `logseq/config.edn` match with
+/// whichever separator the platform uses, and keeps a nested `pages/logseq/config.edn` or a
+/// sibling `xlogseq/config.edn` from matching it.
+fn is_exact(path: &Path, expected: &[&str]) -> bool {
+    let mut components = path.components();
+    expected.iter().all(|name| {
+        matches!(
+            components.next(),
+            Some(Component::Normal(part)) if part.to_str() == Some(*name)
+        )
+    }) && components.next().is_none()
+}
+
+/// The graph-relative files whose change invalidates the whole listing.
+fn is_graph_metadata(path: &Path) -> bool {
+    is_exact(path, &["logseq", "config.edn"]) || is_exact(path, &["logseq", "srs-of-matrix.edn"])
+}
+
+/// The graph-relative directories whose own creation, removal or rename invalidates the listing.
+fn is_graph_directory(path: &Path) -> bool {
+    if is_exact(path, &[]) {
+        return true;
+    }
+    for directory in ["pages", "journals", "logseq"] {
+        if is_exact(path, &[directory]) {
+            return true;
+        }
+    }
+    false
+}
 
 #[derive(Default)]
 pub(super) struct FileChanges {
@@ -46,16 +79,14 @@ impl FileChanges {
             let Ok(path) = path.strip_prefix(root) else {
                 continue;
             };
-            if matches!(
-                path.to_str(),
-                Some("logseq/config.edn" | "logseq/srs-of-matrix.edn")
-            ) || (matches!(path.to_str(), Some("" | "pages" | "journals" | "logseq"))
-                && matches!(
-                    event.kind,
-                    EventKind::Create(_)
-                        | EventKind::Remove(_)
-                        | EventKind::Modify(notify::event::ModifyKind::Name(_))
-                ))
+            if is_graph_metadata(path)
+                || (is_graph_directory(path)
+                    && matches!(
+                        event.kind,
+                        EventKind::Create(_)
+                            | EventKind::Remove(_)
+                            | EventKind::Modify(notify::event::ModifyKind::Name(_))
+                    ))
             {
                 relevant = true;
                 self.full = true;
@@ -70,13 +101,36 @@ impl FileChanges {
 
 pub(super) type Events = Receiver<notify::Result<Event>>;
 
-pub(super) fn watch(root: &Path) -> notify::Result<(RecommendedWatcher, Events)> {
+/// Keeps a platform file watch alive; dropping it stops events for the graph.
+pub(super) struct Watch {
+    /// `None` only for the test stub; a real watch always carries its platform watcher.
+    _native: Option<RecommendedWatcher>,
+}
+
+impl Watch {
+    /// A guard with no platform watch behind it, for tests that exercise the session's state.
+    #[cfg(test)]
+    pub(super) fn stub() -> Self {
+        Self { _native: None }
+    }
+}
+
+/// How the app starts a watcher. A field on [`TodoApp`] so tests can supply their own start
+/// without starting a platform watch.
+pub(super) type Starter = fn(&Path) -> notify::Result<(Watch, Events)>;
+
+pub(super) fn watch(root: &Path) -> notify::Result<(Watch, Events)> {
     let (send, events) = async_channel::unbounded();
     let mut watcher = notify::recommended_watcher(move |event| {
         let _ = send.try_send(event);
     })?;
     watcher.watch(root, RecursiveMode::Recursive)?;
-    Ok((watcher, events))
+    Ok((
+        Watch {
+            _native: Some(watcher),
+        },
+        events,
+    ))
 }
 
 /// How long to wait for a single save's burst of events to stop before refreshing.
@@ -116,7 +170,7 @@ pub(super) fn listen(root: PathBuf, events: Events, cx: &mut Context<TodoApp>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notify::event::{AccessKind, ModifyKind, RenameMode};
+    use notify::event::{AccessKind, CreateKind, ModifyKind, RenameMode};
 
     #[test]
     fn batches_both_sides_of_a_rename_without_tracking_access_or_non_pages() {
@@ -142,5 +196,92 @@ mod tests {
                 .into()
         );
         assert!(!changes.full);
+    }
+
+    #[test]
+    fn graph_metadata_matches_by_path_component() {
+        let root = PathBuf::from("graph");
+        for relative in [
+            PathBuf::from("logseq").join("config.edn"),
+            PathBuf::from("logseq").join("srs-of-matrix.edn"),
+        ] {
+            let mut changes = FileChanges::default();
+            let event =
+                Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(&relative));
+            assert!(changes.add(&root, Ok(event)), "{relative:?} must refresh");
+            assert!(changes.full, "{relative:?} must refresh everything");
+        }
+        for relative in [
+            PathBuf::from("xlogseq").join("config.edn"),
+            PathBuf::from("pages").join("logseq").join("config.edn"),
+            PathBuf::from("logseq").join("config.edn.bak"),
+            PathBuf::from("logseq").join("config").join("edn"),
+            PathBuf::from("other").join("logseq").join("config.edn"),
+        ] {
+            let mut changes = FileChanges::default();
+            let event =
+                Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(&relative));
+            assert!(
+                !changes.add(&root, Ok(event)),
+                "{relative:?} is not graph metadata"
+            );
+            assert!(!changes.full, "{relative:?} must not refresh everything");
+            assert!(
+                changes.paths.is_empty(),
+                "{relative:?} must not be treated as a page"
+            );
+        }
+    }
+
+    #[test]
+    fn graph_metadata_matches_native_and_windows_separators() {
+        let root = PathBuf::from("graph");
+        // Built from parts, so this is `logseq\config.edn` on Windows and `logseq/config.edn` on
+        // Unix: the same component match has to hold on both platforms.
+        let relative: PathBuf = ["logseq", "config.edn"].iter().collect();
+        let mut changes = FileChanges::default();
+        assert!(changes.add(
+            &root,
+            Ok(Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(&relative)))
+        ));
+        assert!(changes.full);
+
+        #[cfg(windows)]
+        {
+            let mut changes = FileChanges::default();
+            assert!(
+                changes.add(
+                    &root,
+                    Ok(Event::new(EventKind::Modify(ModifyKind::Any))
+                        .add_path(root.join(r"logseq\config.edn")))
+                )
+            );
+            assert!(changes.full);
+        }
+    }
+
+    #[test]
+    fn creating_a_graph_directory_triggers_a_full_refresh() {
+        let root = PathBuf::from("graph");
+        for directory in ["pages", "journals", "logseq"] {
+            let mut changes = FileChanges::default();
+            let event =
+                Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.join(directory));
+            assert!(
+                changes.add(&root, Ok(event)),
+                "creating {directory}/ must refresh the graph"
+            );
+            assert!(
+                changes.full,
+                "creating {directory}/ must refresh everything"
+            );
+        }
+        // A file created inside pages is a path reload, not a full rescan.
+        let mut changes = FileChanges::default();
+        let page = PathBuf::from("pages").join("New.md");
+        let event = Event::new(EventKind::Create(CreateKind::File)).add_path(root.join(&page));
+        assert!(changes.add(&root, Ok(event)));
+        assert!(!changes.full);
+        assert_eq!(changes.paths, [page].into());
     }
 }

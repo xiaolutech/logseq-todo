@@ -326,9 +326,10 @@ impl TodoApp {
 
     fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let today = (self.clock)().date_naive();
+        let start_watch = self.watch;
         let operation = cx.background_executor().spawn(async move {
             let path = dunce::canonicalize(path)?;
-            let watcher = watch::watch(&path);
+            let watcher = start_watch(&path);
             let mut store = TaskStore::open(&path)?;
             let tasks = store.list(today, false)?;
             let activity = Activity::open(store.root());
@@ -342,16 +343,8 @@ impl TodoApp {
                 app.opening = None;
                 match result {
                     Ok((store, tasks, activity, watcher, workflow)) => {
-                        app.watcher = None;
                         let root = store.root().to_owned();
-                        match watcher {
-                            Ok((watcher, events)) => {
-                                app.watcher = Some((watcher, watch::listen(root, events, cx)));
-                            }
-                            Err(error) => {
-                                app.error = Some(app.locale.error("error-watch-graph", error));
-                            }
-                        }
+                        app.install_watcher(root, watcher, cx);
                         if let Err(error) = crate::last_graph::save(store.root()) {
                             app.error = Some(app.locale.error("error-save-last-graph", error));
                         }
@@ -385,6 +378,41 @@ impl TodoApp {
             .ok();
         })
         .detach();
+    }
+
+    /// Installs the watcher for the open graph, or records why it could not start.
+    ///
+    /// A watcher failure lives in `watch_failure`, not `error`: a manual refresh clears a
+    /// transient error, but only a newly installed watcher proves external changes sync again.
+    pub(super) fn install_watcher(
+        &mut self,
+        root: PathBuf,
+        watcher: notify::Result<(watch::Watch, watch::Events)>,
+        cx: &mut Context<Self>,
+    ) {
+        match watcher {
+            Ok((watcher, events)) => {
+                self.watcher = Some((watcher, watch::listen(root, events, cx)));
+                self.watch_failure = None;
+            }
+            Err(error) => {
+                self.watcher = None;
+                self.watch_failure = Some(self.locale.error("error-watch-graph", error));
+            }
+        }
+    }
+
+    /// Re-arms the file watcher for the open graph and reloads the graph in full.
+    ///
+    /// The reload runs even when the watcher still cannot start, so the click always brings the
+    /// list up to date; the persistent notice stays until a watcher is actually installed.
+    pub(super) fn reconnect_watcher(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone().filter(|_| self.opening.is_none()) else {
+            return;
+        };
+        let watcher = (self.watch)(&root);
+        self.install_watcher(root, watcher, cx);
+        self.update_graph(None, cx);
     }
 
     /// Queues an edit of the task at `index`, or a full refresh when no change is given.
