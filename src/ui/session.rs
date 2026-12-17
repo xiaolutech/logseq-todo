@@ -404,15 +404,57 @@ impl TodoApp {
 
     /// Re-arms the file watcher for the open graph and reloads the graph in full.
     ///
-    /// The reload runs even when the watcher still cannot start, so the click always brings the
-    /// list up to date; the persistent notice stays until a watcher is actually installed.
+    /// Starting a watcher can block while the platform registers every directory under the root
+    /// (inotify walks the tree), so the starter runs on the background executor like `spawn_open`,
+    /// and never on the UI thread. Its result is installed only if the same graph is still open:
+    /// a reader can switch graphs while the watcher is being created, and a watcher for the
+    /// previous graph must never be installed over the new one.
+    ///
+    /// The reload is queued as usual and starts even when the watcher still cannot start, so the
+    /// click always brings the list up to date; the persistent notice stays until a watcher is
+    /// actually installed.
     pub(super) fn reconnect_watcher(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone().filter(|_| self.opening.is_none()) else {
             return;
         };
-        let watcher = (self.watch)(&root);
+        let generation = self.graph_generation;
+        let start_watch = self.watch;
+        let operation = cx.background_executor().spawn(async move {
+            let watcher = start_watch(&root);
+            (root, watcher)
+        });
+        cx.spawn(async move |this, cx| {
+            let (root, watcher) = operation.await;
+            this.update(cx, |app, cx| {
+                if app.install_watcher_if_current(generation, root, watcher, cx) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.update_graph(None, cx);
+    }
+
+    /// Installs a watcher that was started for `root` at `generation`, if that is still the open
+    /// graph, and queues the full reload that follows a reconnect.
+    ///
+    /// Returns whether the watcher was accepted. A result for a graph the reader has since left is
+    /// dropped: installing it would watch the old graph and clear or overwrite the new graph's
+    /// health.
+    pub(super) fn install_watcher_if_current(
+        &mut self,
+        generation: u64,
+        root: PathBuf,
+        watcher: notify::Result<(watch::Watch, watch::Events)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.graph_generation != generation || self.root.as_ref() != Some(&root) {
+            return false;
+        }
         self.install_watcher(root, watcher, cx);
         self.update_graph(None, cx);
+        true
     }
 
     /// Queues an edit of the task at `index`, or a full refresh when no change is given.
