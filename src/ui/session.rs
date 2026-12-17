@@ -12,10 +12,10 @@ use logseq_graph::engine::WriteError;
 use logseq_todo::mcp;
 use logseq_todo::tasks::{
     Card, Change, Horizon, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore,
-    View, write_error,
+    View, stale_page, write_error,
 };
 
-use super::{TodoApp, activity::Activity, command, command::Command, watch};
+use super::{TodoApp, activity::Activity, cards::Read, command, command::Command, watch};
 
 /// Where the app goes once the open editor's draft has been written and the queue has drained.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +31,11 @@ pub(super) enum Leave {
 
 impl TodoApp {
     /// Whether any work is queued or running; every disabled control and loading line reads this.
+    #[cfg(test)]
+    pub(super) fn busy_for_test(&self) -> bool {
+        self.busy()
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.in_flight || !self.pending.is_empty()
     }
@@ -768,6 +773,13 @@ impl TodoApp {
         );
     }
 
+    /// Reads the cards for one command, and reports the result to the review that asked.
+    ///
+    /// A grade is followed by a read of the deck, so the next card's tile shows the schedule the
+    /// save just bought. A save the graph refused because the page moved on is followed by nothing
+    /// to read: the refusal names the revision a retry has to state, and the review aims its card
+    /// at it. Both are issued under the review session, so a result arriving after the reader left
+    /// that review changes nothing.
     fn spawn_cards(
         &mut self,
         mut store: TaskStore,
@@ -775,20 +787,29 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) {
         let now = self.card_time();
-        let generation = self.graph_generation;
+        let scope = self.card_scope();
         let operation = cx.background_executor().spawn(async move {
-            let result = review.map(|(card, score)| store.review_card(&card, score, &now));
-            let deck = store.cards(&now);
-            (store, (result, deck))
+            let (result, page) = match review {
+                None => (None, Some(Ok(Read::Deck(store.cards(&now))))),
+                Some((card, score)) => {
+                    let result = store.review_card(&card, score, &now);
+                    match result {
+                        Ok(()) => (Some(Ok(())), Some(Ok(Read::Deck(store.cards(&now))))),
+                        Err(error) => {
+                            let page = stale_page(&error).map(|page| {
+                                Read::Page(page.page().to_owned(), page.version().clone())
+                            });
+                            (Some(Err(error)), page.map(Ok))
+                        }
+                    }
+                }
+            };
+            (store, (result, page))
         });
         Self::finish_worker(
             operation,
             false,
-            move |app, (review, deck), _| {
-                if app.graph_generation == generation && app.config.cards_enabled {
-                    app.cards_loaded(review, deck);
-                }
-            },
+            move |app, (reviewed, page), _| app.cards_loaded(scope, reviewed, page),
             cx,
         );
     }

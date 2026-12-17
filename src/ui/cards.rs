@@ -10,6 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
 };
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use logseq_graph::domain::PageVersion;
 use logseq_todo::tasks::{Card, CardDeck};
 
 use super::components::task::BlockText;
@@ -22,6 +23,14 @@ const RATINGS: [(u8, &str, &str); 3] = [
     (3, "T", "cards-hesitated"),
     (5, "R", "cards-remembered"),
 ];
+
+/// What the review says above the card in front of the reader, when it is not simply due.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Note {
+    /// The page moved under a grade, so the card is back at its prompt to be read from the page as
+    /// it is now.
+    Changed,
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {
@@ -53,7 +62,12 @@ struct Review {
     queue: VecDeque<Card>,
     total: usize,
     revealed: bool,
-    saving: bool,
+    /// The grade waiting for the graph, while it is in flight.
+    saving: Option<Save>,
+    /// The id this review was started under, which every grade and read it issues carries back.
+    session: u64,
+    /// What the review wants to say about the card in front, once it is the one on screen again.
+    note: Option<Note>,
     /// One focus handle per grade, in [`RATINGS`] order. They are made with the review so a tab
     /// stop keeps its identity across redraws, which is what lets Tab walk F → T → R.
     grade_focus: [FocusHandle; RATINGS.len()],
@@ -61,6 +75,29 @@ struct Review {
     /// keyboard to one of them.
     answer_focus: FocusHandle,
     back_focus: FocusHandle,
+}
+
+impl Review {
+    fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+}
+
+/// One grade the reader pressed.
+///
+/// The result comes back named by the session that asked for it, so a grade from a review the
+/// reader left can never move the queue of the one they started afterwards.
+#[derive(Clone, Copy)]
+struct Save {
+    score: u8,
+}
+
+/// What a graph work read on the cards' behalf, beside the review it may have saved.
+pub(super) enum Read {
+    /// The deck as the graph holds it now, or why it could not be read.
+    Deck(anyhow::Result<CardDeck>),
+    /// The page a save was refused against and the revision its retry has to state.
+    Page(String, PageVersion),
 }
 
 /// Where the keyboard goes once a grade has been saved and its tile is gone from the page.
@@ -72,12 +109,25 @@ enum Landing {
     Back,
 }
 
+/// The identity a graph work was issued under, checked when its result comes back.
+///
+/// The generation keeps a graph's work out of the next graph's page, and the session keeps one
+/// review's out of the next review's queue.
+#[derive(Clone, Copy)]
+pub(super) struct CardScope {
+    pub(super) generation: u64,
+    pub(super) session: Option<u64>,
+}
+
 #[derive(Default)]
 pub(super) struct Cards {
     deck: CardDeck,
     loaded: bool,
     tab: Tab,
     review: Option<Review>,
+    /// The last review id handed out. Never reused, so a result can always be told apart from
+    /// the review it belongs to.
+    sessions: u64,
     /// Set by a successful save and taken by the next frame, which is the only place with a
     /// window to move focus in.
     landing: Option<Landing>,
@@ -87,6 +137,34 @@ pub(super) struct Cards {
 impl Cards {
     fn current(&self) -> Option<&Card> {
         self.review.as_ref()?.queue.front()
+    }
+
+    /// Starts the next review session, so every callback issued from now on can name it.
+    pub(super) fn begin_session(&mut self) -> u64 {
+        self.sessions += 1;
+        self.sessions
+    }
+
+    pub(super) fn session(&self) -> Option<u64> {
+        self.review.as_ref().map(|review| review.session)
+    }
+
+    fn saving(&self) -> bool {
+        self.review.as_ref().is_some_and(Review::saving)
+    }
+
+    /// Whether a read of the whole deck belongs to the reader looking at the page.
+    ///
+    /// A reload that finishes while a review runs would draw a list behind the review that the
+    /// next review would not start from, and its answer is a moment stale by then: the review's
+    /// own retry reads the deck when it needs one.
+    fn wants_deck(&self) -> bool {
+        self.review.is_none()
+    }
+
+    /// Whether a review is on screen.
+    pub(super) fn in_review(&self) -> bool {
+        self.review.is_some()
     }
 }
 
@@ -117,97 +195,136 @@ impl TodoApp {
         }
     }
 
+    /// Takes the result of one card read.
+    ///
+    /// Every result names the graph generation and the review session it was issued under, and a
+    /// result from another generation, or from a review the reader has left, is dropped: the page
+    /// it would change belongs to someone else now.
     pub(super) fn cards_loaded(
         &mut self,
+        scope: CardScope,
         reviewed: Option<anyhow::Result<()>>,
-        deck: anyhow::Result<CardDeck>,
+        page: Option<anyhow::Result<Read>>,
     ) {
-        let mut review_failed = false;
-        let did_review = reviewed.is_some();
-        let mut reviewed_page = None;
-        if let Some(result) = reviewed {
-            let saved = result.is_ok();
-            if let Some(review) = self.cards.review.as_mut() {
-                review.saving = false;
-                if saved {
-                    reviewed_page = review.queue.pop_front().map(|card| card.page);
-                    review.revealed = false;
-                }
-            }
-            if let Err(error) = result {
-                self.cards.error = Some(self.locale.error("error-review-card", error));
-                review_failed = true;
-            }
-            // The graded tile is gone from the page, so the keyboard would fall back to the
-            // window root and the surface's own shortcuts would stop answering. Hand focus to a
-            // control that stays: the next answer's button, or Back when the queue is empty. A
-            // save that failed leaves the tile in place, so focus must not move.
-            if saved && let Some(review) = self.cards.review.as_ref() {
-                self.cards.landing = Some(if review.queue.is_empty() {
-                    Landing::Back
-                } else {
-                    Landing::Answer
-                });
-            }
+        if scope.generation != self.graph_generation {
+            return;
         }
-        self.cards.loaded = true;
-        match deck {
-            Ok(deck) => {
-                if let Some(page) = reviewed_page
-                    && let Some(review) = self.cards.review.as_mut()
+        if let Some(session) = scope.session
+            && self.cards.session() != Some(session)
+        {
+            return;
+        }
+        match (reviewed, page) {
+            (Some(Ok(())), Some(Ok(Read::Deck(deck)))) => {
+                let _ = self.read_deck(deck);
+                self.grade_settled(true);
+                self.rebase_queue();
+            }
+            (Some(Ok(())), _) => self.grade_settled(true),
+            // The page moved on before the save arrived. The graph names the revision a retry has
+            // to state, so every card of that page is aimed at the bytes that exist now and the
+            // card in front goes back to its prompt to be read again, instead of being graded
+            // from an answer that no longer exists.
+            (Some(Err(_save)), Some(Ok(Read::Page(page, version)))) => self.rebind(&page, version),
+            (Some(Err(save)), Some(Ok(Read::Deck(deck)))) => {
+                let message = match self.read_deck(deck) {
+                    Ok(()) => save,
+                    Err(error) => error,
+                };
+                self.cards.error = Some(self.locale.error("error-review-card", message));
+                self.grade_settled(false);
+            }
+            (Some(Err(_save)), Some(Err(error))) => {
+                self.cards.error = Some(self.locale.error("error-review-card", error));
+                self.grade_settled(false);
+            }
+            (Some(Err(save)), None) => {
+                self.cards.error = Some(self.locale.error("error-review-card", save));
+                self.grade_settled(false);
+            }
+            (None, page) => {
+                let deck = match page {
+                    Some(Ok(Read::Deck(deck))) => deck,
+                    Some(Err(error)) => Err(error),
+                    Some(Ok(Read::Page(..))) | None => return,
+                };
+                // A reload that lands during a review is not the list the reader sees, and the
+                // next review reads the deck again anyway. A failure is worth a line either way.
+                if (self.cards.wants_deck() || deck.is_err())
+                    && let Err(error) = self.read_deck(deck)
                 {
-                    for card in review.queue.iter_mut().filter(|card| card.page == page) {
-                        if let Some(updated) = deck.cards.iter().find(|updated| {
-                            updated.page == card.page
-                                && updated.path == card.path
-                                && updated.front == card.front
-                                && updated.answer == card.answer
-                                && updated.breadcrumb == card.breadcrumb
-                                && updated.state() == card.state()
-                        }) {
-                            card.version = updated.version.clone();
-                        }
-                    }
-                }
-                self.cards.deck = deck;
-                if !review_failed && !did_review {
-                    self.cards.error = None;
+                    self.cards.error = Some(self.locale.error("error-load-cards", error));
                 }
             }
-            Err(error) if !review_failed => {
-                self.cards.error = Some(self.locale.error("error-load-cards", error));
-            }
-            Err(_) => {}
         }
     }
 
-    fn start_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.card_time().timestamp();
-        let queue: VecDeque<_> = self
-            .cards
-            .deck
-            .cards
-            .iter()
-            .filter(|card| Tab::Due.includes(card, now))
-            .cloned()
-            .collect();
-        if !queue.is_empty() {
-            let answer_focus = cx.focus_handle().tab_stop(true);
-            self.cards.review = Some(Review {
-                total: queue.len(),
-                queue,
-                revealed: false,
-                saving: false,
-                grade_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-                answer_focus: answer_focus.clone(),
-                back_focus: cx.focus_handle().tab_stop(true),
-            });
-            // The button that started the review leaves the page with it. Hand the keyboard to
-            // the review's own first decision, or a reader who got here with Enter would be left
-            // on a control that no longer exists.
-            answer_focus.focus(window, cx);
+    /// Takes the deck a read found, or the reason it found none.
+    ///
+    /// A read that fails leaves the deck that was there: the cards the reader can still see are
+    /// the ones the graph last agreed with, and a failed read is not evidence they are gone.
+    fn read_deck(&mut self, deck: anyhow::Result<CardDeck>) -> anyhow::Result<()> {
+        self.cards.deck = deck?;
+        self.cards.loaded = true;
+        self.cards.error = None;
+        Ok(())
+    }
+
+    /// The graph generation and the session any card work issued now belongs to.
+    pub(super) fn card_scope(&self) -> CardScope {
+        CardScope {
+            generation: self.graph_generation,
+            session: self.cards.session(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cards_on_screen(&self) -> Option<Surface> {
+        self.surface
+    }
+
+    #[cfg(test)]
+    pub(super) fn review_note_shown(&self) -> bool {
+        self.cards
+            .review
+            .as_ref()
+            .is_some_and(|review| review.note.is_some())
+    }
+
+    #[cfg(test)]
+    pub(super) fn review_saving(&self) -> bool {
+        self.cards.saving()
+    }
+
+    #[cfg(test)]
+    pub(super) fn queue_len(&self) -> usize {
+        self.cards
+            .review
+            .as_ref()
+            .map_or(0, |review| review.queue.len())
+    }
+
+    #[cfg(test)]
+    pub(super) fn review_in_front(&self) -> Option<Card> {
+        self.cards.current().cloned()
+    }
+
+    /// Leaves the review, unless a grade is still on its way to the graph.
+    ///
+    /// The Back button is disabled while one is, and Escape has to answer the same way: leaving
+    /// would let the reader start a second review whose queue that save's result then pops.
+    /// The cards page itself stays: a reader on the review's list sees it again.
+    pub(super) fn leave_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.cards.saving() {
+            return false;
+        }
+        self.cards.review = None;
+        // The review's controls leave with it, taking the focus with them. The page's own handle
+        // is the neutral place the app already returns to, and it keeps the surface's shortcuts
+        // answering.
+        self.focus.focus(window, cx);
         cx.notify();
+        true
     }
 
     fn reveal_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,22 +343,72 @@ impl TodoApp {
         cx.notify();
     }
 
-    fn rate_card(&mut self, score: u8, cx: &mut Context<Self>) {
+    /// Queues the grade the reader has revealed for the card in front, without pumping the queue.
+    ///
+    /// A test that wants to look at the review while its save is on its way calls this: the queue
+    /// is not drained here, so the save can be held off the window's own thread.
+    #[cfg(test)]
+    pub(super) fn grade_in_background_for_test(&mut self) {
         let Some(card) = self.cards.current().cloned() else {
             return;
         };
         let Some(review) = self.cards.review.as_mut() else {
             return;
         };
-        if !review.revealed || review.saving {
+        if !review.revealed || review.saving() {
             return;
         }
-        review.saving = true;
+        review.saving = Some(Save { score: 5 });
+        review.note = None;
         self.cards.error = None;
-        if !self.enqueue(Command::ReviewCard { card, score }, cx)
-            && let Some(review) = self.cards.review.as_mut()
+        crate::ui::command::enqueue(&mut self.pending, Command::ReviewCard { card, score: 5 });
+    }
+
+    /// Brings the cards page up without the footer, for a test that is already on it.
+    #[cfg(test)]
+    pub(super) fn open_cards_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_surface(Surface::Cards, window, cx);
+    }
+
+    /// Starts the review from the deck, the way the Start button does.
+    #[cfg(test)]
+    pub(super) fn start_review_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_cards(window, cx);
+    }
+
+    /// Sends `save`'s grade for the card in front to the graph.
+    ///
+    /// The card on screen has to be the one shown: a grade for a card the review no longer holds
+    /// is dropped rather than sent against whatever moved into its place.
+    fn rate_card(&mut self, save: Save, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.current().cloned() else {
+            return;
+        };
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        if !review.revealed || review.saving() {
+            return;
+        }
+        review.saving = Some(save);
+        review.note = None;
+        self.cards.error = None;
+        if !self.enqueue(
+            Command::ReviewCard {
+                card,
+                score: save.score,
+            },
+            cx,
+        ) && let Some(review) = self.cards.review.as_mut()
         {
-            review.saving = false;
+            review.saving = None;
+        }
+    }
+
+    /// Grades the card in front with `score`, as the review on screen now stands.
+    fn grade(&mut self, score: u8, cx: &mut Context<Self>) {
+        if self.cards.review.is_some() {
+            self.rate_card(Save { score }, cx);
         }
     }
 
@@ -258,7 +425,7 @@ impl TodoApp {
         if modifiers.control || modifiers.alt || modifiers.platform {
             return false;
         }
-        if review.queue.is_empty() || review.saving || event.is_held {
+        if review.queue.is_empty() || review.saving() || event.is_held {
             return false;
         }
         match event.keystroke.key.as_str() {
@@ -270,11 +437,104 @@ impl TodoApp {
                 else {
                     return false;
                 };
-                self.rate_card(*score, cx);
+                self.grade(*score, cx);
             }
             _ => return false,
         }
         true
+    }
+
+    fn start_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.card_time().timestamp();
+        let queue: VecDeque<_> = self
+            .cards
+            .deck
+            .cards
+            .iter()
+            .filter(|card| Tab::Due.includes(card, now))
+            .cloned()
+            .collect();
+        if !queue.is_empty() {
+            let answer_focus = cx.focus_handle().tab_stop(true);
+            // A new session, so a save the reader left behind can never move this queue.
+            let session = self.cards.begin_session();
+            self.cards.review = Some(Review {
+                total: queue.len(),
+                queue,
+                revealed: false,
+                saving: None,
+                note: None,
+                session,
+                grade_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                answer_focus: answer_focus.clone(),
+                back_focus: cx.focus_handle().tab_stop(true),
+            });
+            // The button that started the review leaves the page with it. Hand the keyboard to
+            // the review's own first decision, or a reader who got here with Enter would be left
+            // on a control that no longer exists.
+            answer_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Finishes a grade the graph answered.
+    ///
+    /// A saved card leaves the queue, and the keyboard goes to a control that stays on the page,
+    /// because the tile the reader pressed leaves with the card. A save that failed anywhere else
+    /// leaves the card in front of the reader with the grade they pressed, so pressing that grade
+    /// again is the retry.
+    fn grade_settled(&mut self, saved: bool) {
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        let Some(save) = review.saving.take() else {
+            return;
+        };
+        if !saved {
+            review.saving = Some(save);
+            return;
+        }
+        review.queue.pop_front();
+        review.revealed = false;
+        review.note = None;
+        let landing = if review.queue.is_empty() {
+            Landing::Back
+        } else {
+            Landing::Answer
+        };
+        self.cards.landing = Some(landing);
+    }
+
+    /// Points the cards still in the review at the revisions the deck read after a save found them
+    /// on. A save rewrites the page's bytes, so every other card on that page that the review
+    /// still holds was read from a revision that no longer exists, and would be refused as stale
+    /// the moment the reader graded it.
+    fn rebase_queue(&mut self) {
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        for card in review.queue.iter_mut() {
+            card.follow_version(&self.cards.deck);
+        }
+    }
+
+    /// Points the review at the page as the graph holds it now, after the graph refused a save
+    /// because the page moved on.
+    ///
+    /// The graph names the revision its own retry has to state, and every card of that page in
+    /// the queue was read from the same bytes. The card in front goes back to its prompt with the
+    /// note that its page moved: the answer the reader saw no longer exists, so it is shown again
+    /// from the page as it is now before the card can be graded.
+    fn rebind(&mut self, page: &str, version: PageVersion) {
+        let Some(review) = self.cards.review.as_mut() else {
+            return;
+        };
+        for card in review.queue.iter_mut().filter(|card| card.page == page) {
+            card.version = version.clone();
+        }
+        review.saving = None;
+        review.revealed = false;
+        review.note = Some(Note::Changed);
     }
 
     pub(super) fn cards_footer_button(
@@ -453,21 +713,28 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let lang = self.locale;
+        // Disabled while a grade is on its way, and Escape answers the same way: leaving would let
+        // the save's result pop the head of a review the reader started after coming back.
         let back = Button::new("cards-back")
             .small()
             .ghost()
             .track_focus(&review.back_focus)
-            .disabled(review.saving)
+            .disabled(review.saving())
             .label(lang.text("cards-back"))
             .on_click(cx.listener(|app, _, window, cx| {
-                app.cards.review = None;
-                // The review's controls leave with it, taking the focus with them. The page's own
-                // handle is the neutral place the app already returns to, and it keeps the
-                // surface's shortcuts answering.
-                app.focus.focus(window, cx);
-                cx.notify();
+                app.leave_cards(window, cx);
             }));
         let mut page = div().flex().flex_col().items_start().gap_3().child(back);
+        if let Some(note) = review.note {
+            page = page.child(
+                div()
+                    .debug_selector(|| "cards-note".into())
+                    .text_color(rgb(p.muted))
+                    .child(lang.text(match note {
+                        Note::Changed => "cards-reread",
+                    })),
+            );
+        }
         if review.queue.is_empty() {
             return page
                 .child(
@@ -584,11 +851,11 @@ impl TodoApp {
                     .border_1()
                     .border_color(rgb(p.line))
                     .rounded(Tokens::RADIUS_LG)
-                    .when(review.saving, |el| el.opacity(0.5))
-                    .when(!review.saving, |el| {
+                    .when(review.saving(), |el| el.opacity(0.5))
+                    .when(!review.saving(), |el| {
                         el.cursor_pointer()
                             .hover(move |el| el.bg(rgb(p.hover)).border_color(rgb(p.rail_line)))
-                            .on_click(cx.listener(move |app, _, _, cx| app.rate_card(score, cx)))
+                            .on_click(cx.listener(move |app, _, _, cx| app.grade(score, cx)))
                     })
                     // Enter and Space choose the grade the keyboard is on, the way a button
                     // answers a click. The shortcuts still work through `card_key_down`; this is
@@ -604,7 +871,7 @@ impl TodoApp {
                             return;
                         }
                         cx.stop_propagation();
-                        app.rate_card(score, cx);
+                        app.grade(score, cx);
                     }))
                     // The ring sits inside the tile's own border rather than replacing it, so
                     // the border keeps outlining the tile while the ring adds where focus is.
