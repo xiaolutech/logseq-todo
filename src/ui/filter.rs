@@ -156,22 +156,28 @@ impl TodoApp {
     }
 
     /// The text a keystroke would type, or `None` for commands and editing keys.
+    ///
+    /// Option is a text-producing modifier on layouts that need it: Option+3 is `#` on a UK Mac
+    /// keyboard. Its printable `key_char` is therefore text, while a chord with no printable
+    /// character (or any Control/Command chord) stays a command.
     fn typed_text(keystroke: &Keystroke) -> Option<&str> {
-        if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
+        if keystroke.modifiers.control || keystroke.modifiers.platform {
             return None;
         }
         let text = keystroke.key_char.as_deref()?;
         (!text.is_empty() && !text.chars().any(|ch| ch.is_control())).then_some(text)
     }
 
-    /// Whether the list has the keyboard with an active filter. The typing redirect below stays
-    /// out of pages, the Zoom and a closed graph; a focused button keeps Space and Enter.
-    fn in_filtered_list(&self, window: &Window) -> bool {
+    /// Whether a keystroke is typing into the filtered list. The redirect stays out of pages, the
+    /// Zoom and a closed graph; the list root holds the keyboard after Down, and an Option chord
+    /// that produced text is still typing when a focused row control has the keyboard.
+    fn in_filtered_list(&self, key: &Keystroke, window: &Window) -> bool {
         self.filters.is_active()
             && self.graph_open()
             && self.editor.is_none()
             && self.surface.is_none()
-            && self.focus.is_focused(window)
+            && (self.focus.is_focused(window)
+                || (key.modifiers.alt && Self::typed_text(key).is_some()))
     }
 
     /// While a query filters the list, typing away from the field returns to it. After Down moves
@@ -180,20 +186,22 @@ impl TodoApp {
     /// With no result row selected the view shortcuts (digits, `c` and `d`) still win, so
     /// switching views by number keeps working while a filter is active; `/` always opens the
     /// field unmodified.
-    fn route_typing_to_search(
+    pub(super) fn route_typing_to_search(
         &mut self,
         key: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.in_filtered_list(window) {
+        if !self.in_filtered_list(key, window) {
             return false;
         }
         let Some(text) = Self::typed_text(key) else {
             return false;
         };
         let view_command = matches!(key.key.as_str(), "d" | "c" | "1" | "2" | "3" | "4" | "5");
-        if key.key == "/" || (self.selected.is_none() && view_command) {
+        // An Option chord is text even when its key label looks like a shortcut: Option+3 is `#`,
+        // not "Anytime". Only bare shortcuts keep the keyboard in the list.
+        if !key.modifiers.alt && (key.key == "/" || (self.selected.is_none() && view_command)) {
             return false;
         }
         self.focus_search(window, cx);

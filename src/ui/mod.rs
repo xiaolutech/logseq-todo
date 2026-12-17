@@ -710,7 +710,16 @@ impl TodoApp {
             }
             return;
         }
-        if key.modifiers.control || key.modifiers.platform || key.modifiers.alt {
+        if key.modifiers.control || key.modifiers.platform {
+            return;
+        }
+        if key.modifiers.alt {
+            // Option types characters on layouts that need it (Option+3 is `#` on a UK Mac
+            // keyboard). A printable Option chord belongs to the search refinement path; any
+            // other Option chord stays inert and never runs a list shortcut.
+            if self.route_typing_to_search(key, window, cx) {
+                cx.stop_propagation();
+            }
             return;
         }
         match key.key.as_str() {

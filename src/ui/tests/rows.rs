@@ -965,6 +965,134 @@ fn ctrl_or_cmd_f_focuses_the_search_box_from_the_list(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn option_keystrokes_that_type_text_refine_the_search_after_a_result_is_focused(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    let key_down =
+        |modifiers: gpui::Modifiers, key: &str, key_char: Option<&str>| gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers,
+                key: key.to_owned(),
+                key_char: key_char.map(str::to_owned),
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+    });
+
+    // An Option chord with no printable character is a command, not typing, and so is Command
+    // or Control. None of them may insert into the query.
+    window.simulate_event(key_down(
+        gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+        "a",
+        None,
+    ));
+    window.simulate_event(key_down(
+        gpui::Modifiers {
+            platform: true,
+            ..Default::default()
+        },
+        "k",
+        None,
+    ));
+    window.simulate_event(key_down(
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+        "a",
+        None,
+    ));
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+    });
+
+    // Option+3 is `#` on a UK Mac keyboard; its printable key_char returns to the field.
+    window.simulate_event(key_down(
+        gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+        "3",
+        Some("#"),
+    ));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.search_focused(window, cx),
+            "the search box takes the keyboard back"
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report#");
+        assert!(app.selected.is_none());
+    });
+}
+
+#[gpui::test]
+fn option_text_is_not_taken_for_a_view_shortcut(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Doing), window, cx)
+        })
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.filters.is_active());
+        assert!(app.selected.is_none());
+        assert!(app.focus.is_focused(window));
+    });
+
+    let option_hash = gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            key: "3".to_owned(),
+            key_char: Some("#".to_owned()),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    };
+    window.simulate_event(option_hash);
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report#");
+        assert_eq!(app.view, View::Status(TaskMarker::Doing));
+    });
+}
+
+#[gpui::test]
 fn completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{ListOffset, point, px, size};
 
