@@ -340,3 +340,7 @@ watch-reconnect = 刷新并重连
 shortcut-focus-search = 聚焦搜索
 # Shown above a card whose page changed outside the app, once the card is back at its prompt to be read from the page as it is now.
 cards-reread = 此页面已在应用外更改。请重新查看卡片后再评分。
+
+# Shown after a grade when a card left the review without one: its page was edited, or it was
+# graded somewhere else.
+cards-gone = 有卡片在应用外被修改或删除，已退出本次复习。
