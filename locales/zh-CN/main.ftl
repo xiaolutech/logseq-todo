@@ -338,3 +338,5 @@ move-draft-hint = 查看另一份保留的草稿。
 draft-kept-without-saving = 此标题中是你的草稿。按 Cmd/Ctrl+Enter 保存，按 Esc 则留在原处。
 watch-reconnect = 刷新并重连
 shortcut-focus-search = 聚焦搜索
+# Shown above a card whose page changed outside the app, once the card is back at its prompt to be read from the page as it is now.
+cards-reread = 此页面已在应用外更改。请重新查看卡片后再评分。

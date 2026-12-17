@@ -556,6 +556,12 @@ impl TodoApp {
                 self.show_surface(Surface::Settings, window, cx);
                 cx.stop_propagation();
             }
+            // Escape leaves a review the way the Back button does, and Back is disabled while a
+            // grade is on its way: leaving mid-save would let the callback pop the head of the
+            // next review the reader starts.
+            Some(Surface::Cards) if self.cards.in_review() => {
+                self.leave_cards(window, cx);
+            }
             Some(Surface::Settings | Surface::Cards) => {
                 self.close_surface(window, cx);
                 cx.stop_propagation();

@@ -13,7 +13,7 @@ mod view;
 pub use cards::{Card, CardDeck};
 pub use change::{
     BlockAt, BlockEdit, Change, SourceAssignment, StaleReference, StatusUndo, TaskEditError,
-    write_error, write_state,
+    stale_page, write_error, write_state,
 };
 pub use logseq_graph::domain::{Cadence, RepeatUnit};
 pub use store::{CreateResult, NewTaskParent, PartialCreate, TaskStore};

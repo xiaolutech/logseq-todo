@@ -24,6 +24,29 @@ impl Card {
     pub fn state(&self) -> &ReviewState {
         &self.facts.state
     }
+
+    /// Whether `other` is this card as the graph now holds it.
+    ///
+    /// Position is not part of it: an edit elsewhere on the page moves every later block, and a
+    /// card that only moved is still the same prompt with the same answer.
+    pub fn same_card(&self, other: &Self) -> bool {
+        self.page == other.page
+            && self.path == other.path
+            && self.front == other.front
+            && self.answer == other.answer
+            && self.breadcrumb == other.breadcrumb
+    }
+
+    /// This card's version moved to the revision a deck read found the same card at.
+    ///
+    /// The review keeps the facts it read the card with — the schedule its grade is computed from
+    /// — and only follows the page's bytes, because a save the file watcher has already caught up
+    /// with must not turn a second press of that grade into rating a card nobody read again.
+    pub fn follow_version(&mut self, deck: &CardDeck) {
+        if let Some(updated) = deck.cards.iter().find(|updated| self.same_card(updated)) {
+            self.version = updated.version.clone();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -135,5 +158,48 @@ mod tests {
         assert_eq!(deck.cards[0].state().next_schedule(), preview);
         assert!(!deck.cards[0].state().is_due_at(now.timestamp()));
         assert_eq!(deck.matrix.factor(0, 2.5), Some(3.58));
+    }
+
+    #[test]
+    fn a_moved_card_is_still_the_same_card_and_following_the_deck_keeps_its_schedule() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        std::fs::write(root.join("pages/Deck.md"), "- Prompt #card\n  - Answer\n").unwrap();
+        let now: ZonedDateTime = "2026-12-08T12:00:00Z[UTC]".parse().unwrap();
+        let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+        let reviewed = store.cards(&now).unwrap().cards.remove(0);
+        store.review_card(&reviewed, 1, &now).unwrap();
+
+        // Another writer adds a block above the card, so the block's child path moves.
+        std::fs::write(
+            root.join("pages/Deck.md"),
+            "- An inserted note\n- Prompt #card\n  - Answer\n",
+        )
+        .unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        store
+            .reload_paths(today, &["pages/Deck.md".into()])
+            .unwrap();
+        let moved = store.cards(&now).unwrap().cards.remove(0);
+        assert!(!reviewed.same_card(&moved), "a position is not a card");
+        let mut at_old_place = reviewed.clone();
+        at_old_place.path = moved.path.clone();
+        assert!(at_old_place.same_card(&moved));
+
+        // Following the deck moves the card to the revision that now holds it and leaves the
+        // schedule this review already has, so a retry saves against the bytes as they are without
+        // re-rating the card.
+        let deck = store.cards(&now).unwrap();
+        let mut rebound = at_old_place.clone();
+        rebound.follow_version(&deck);
+        assert_eq!(rebound.version, moved.version);
+        assert_eq!(rebound.state(), reviewed.state());
+        // The unknown card is not the one on the page, so the deck does not claim it.
+        let mut other = at_old_place.clone();
+        other.front = "Another prompt".into();
+        let before = other.version.clone();
+        other.follow_version(&deck);
+        assert_eq!(other.version, before);
     }
 }

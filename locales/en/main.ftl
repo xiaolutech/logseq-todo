@@ -376,3 +376,5 @@ move-draft-hint = Show the other held draft.
 draft-kept-without-saving = This title holds your draft. Save with Cmd/Ctrl+Enter, or Esc to leave it here.
 watch-reconnect = Refresh & Reconnect
 shortcut-focus-search = Focus search
+# Shown above a card whose page changed outside the app, once the card is back at its prompt to be read from the page as it is now.
+cards-reread = This page changed outside the app. Read the card again before grading it.
