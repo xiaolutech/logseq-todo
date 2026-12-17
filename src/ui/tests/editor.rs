@@ -1924,3 +1924,196 @@ fn dismissing_a_reopened_draft_drops_a_queued_write_for_its_task(cx: &mut gpui::
         assert!(app.editor.is_none());
     });
 }
+
+#[gpui::test]
+fn a_note_edited_into_a_task_refreshes_the_list_and_the_zoom_outline(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, point, size};
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - Note\n",
+    );
+    window.simulate_resize(size(px(1040.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    let row = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_click(row.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("TODO Buy milk", window, cx));
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - TODO Buy milk\n"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let parent = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Parent")
+            .unwrap();
+        let promoted = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Buy milk")
+            .expect("the edit reloads the list in place: the new task is already there");
+        assert_eq!(promoted.status, logseq_graph::domain::TaskMarker::Todo);
+        let entry = &parent.outline()[0];
+        assert_eq!(entry.source(), "TODO Buy milk");
+        assert_eq!(
+            entry.task(),
+            Some(promoted.id()),
+            "the Zoom outline row now names the task"
+        );
+        assert_eq!(app.view_count(View::Today), 1);
+        assert_eq!(
+            app.view_count(View::Anytime),
+            1,
+            "the date-less TODO is listed in Anytime"
+        );
+        assert_eq!(
+            app.editor.as_ref().unwrap().task,
+            parent.id().clone(),
+            "the Zoom stays on the task whose outline was edited"
+        );
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Anytime, window, cx));
+    });
+    window.run_until_parked();
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    let promoted_row = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .position(|task| task.title == "Buy milk")
+            .unwrap()
+    });
+    assert!(
+        window.debug_bounds(row_selector(promoted_row)).is_some(),
+        "the promoted task is drawn as a row in Anytime"
+    );
+}
+
+#[gpui::test]
+fn new_blocks_typed_as_tasks_are_promoted_and_listed(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, size};
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - Note\n",
+    );
+    window.simulate_resize(size(px(1040.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    let add = window.debug_bounds("outline-add-block").unwrap();
+    window.simulate_click(add.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_input("TODO Buy milk");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.simulate_input("DOING Second");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - Note\n  - TODO Buy milk\n  - DOING Second\n"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let parent = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Parent")
+            .unwrap();
+        let outline: Vec<_> = parent
+            .outline()
+            .iter()
+            .map(|entry| (entry.source(), entry.task().is_some()))
+            .collect();
+        assert_eq!(
+            outline,
+            [
+                ("Note", false),
+                ("TODO Buy milk", true),
+                ("DOING Second", true)
+            ]
+        );
+        let bought = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Buy milk")
+            .expect("the appended block is listed as a task");
+        assert_eq!(bought.status, logseq_graph::domain::TaskMarker::Todo);
+        let second = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Second")
+            .expect("the block added by Enter is listed as a task");
+        assert_eq!(second.status, logseq_graph::domain::TaskMarker::Doing);
+        assert_eq!(
+            app.view_count(View::Today),
+            2,
+            "the DOING parent and the DOING new block"
+        );
+        assert_eq!(app.view_count(View::Anytime), 1, "the TODO new block");
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Today, window, cx));
+    });
+    window.run_until_parked();
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    let second_row = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .position(|task| task.title == "Second")
+            .unwrap()
+    });
+    assert!(
+        window.debug_bounds(row_selector(second_row)).is_some(),
+        "the promoted DOING block is drawn as a row in Today"
+    );
+}
+
+/// A static `task-row-N` selector for the task at `index`, as `debug_bounds` requires.
+fn row_selector(index: usize) -> &'static str {
+    [
+        "task-row-0",
+        "task-row-1",
+        "task-row-2",
+        "task-row-3",
+        "task-row-4",
+        "task-row-5",
+    ]
+    .get(index)
+    .copied()
+    .expect("these tests keep fewer than six task rows")
+}
