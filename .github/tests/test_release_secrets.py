@@ -93,26 +93,33 @@ class ReleaseSecretsTest(unittest.TestCase):
         jobs = config["jobs"]
         source = jobs["nightly-source"]
         self.assertEqual(source["if"], "github.event_name == 'schedule'")
-        self.assertIn('[[ "$previous" != "$GITHUB_SHA" ]]', source["steps"][0]["run"])
+        compare = source["steps"][0]["run"]
+        self.assertIn('select(.name == "nightly")', compare)
+        self.assertIn('previous_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq .sha)', compare)
+        self.assertIn('[[ "$previous_sha" != "$GITHUB_SHA" ]]', compare)
         for platform in ("macos", "windows"):
             self.assertEqual(jobs[f"package-{platform}"]["needs"], ["nightly-source", "version-guard"])
             self.assertIn("needs.nightly-source.outputs.changed == 'true'", jobs[f"package-{platform}"]["if"])
         notarize = next(step for step in jobs["package-macos"]["steps"] if step.get("run") == "script/bundle-mac notarize")
         self.assertIn("github.event_name == 'schedule'", notarize["if"])
         nightly = jobs["publish-nightly"]
-        self.assertEqual(nightly["if"], "github.event_name == 'schedule'")
+        self.assertEqual(
+            nightly["if"],
+            "${{ !cancelled() && (github.event_name == 'schedule' || "
+            "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.nightly)) && "
+            "needs.package-macos.result == 'success' && needs.package-windows.result == 'success' }}",
+        )
+        self.assertIn("nightly", triggers["workflow_dispatch"]["inputs"])
         self.assertEqual(nightly["permissions"], {"contents": "write"})
         self.assertEqual(nightly["needs"], ["package-macos", "package-windows"])
         run = nightly["steps"][-1]["run"]
         self.assertIn("notes='Automated nightly build of main. Not a stable release.'", run)
         self.assertIn("--prerelease --latest=false", run)
-        self.assertIn(
-            'if gh release view nightly >/dev/null 2>&1; then\n'
-            '  gh release delete nightly --yes --cleanup-tag\n'
-            'fi\n'
-            'gh release create nightly "$zip" "$setup" --target "$GITHUB_SHA"',
-            run,
-        )
+        self.assertIn("tag=\"v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-nightly\"", run)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/git/tags" --method POST --input -', run)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST', run)
+        self.assertIn('gh release create "$tag" "$zip" "$setup" --verify-tag', run)
+        self.assertNotIn("gh release create nightly", run)
 
     def test_platform_checks_run_on_every_main_push_and_keep_other_triggers(self):
         workflows = Path(__file__).resolve().parents[1] / "workflows"

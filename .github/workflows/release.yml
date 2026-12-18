@@ -14,13 +14,17 @@ on:
       release_tag:
         description: Existing v* tag to build, notarize and stage as a draft (run from main)
         type: string
+      nightly:
+        description: Build and publish the nightly prerelease from main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) && 'nightly' || inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.nightly) }}
 
 jobs:
   nightly-source:
@@ -33,10 +37,15 @@ jobs:
       - id: compare
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/nightly" \
-            --jq 'map(select(.ref == "refs/tags/nightly"))[0].object.sha // ""')
-          if [[ "$previous" != "$GITHUB_SHA" ]]; then
+          previous=$(gh release list --limit 100 --json tagName,name \
+            --jq '.[] | select(.name == "nightly") | .tagName' | head -n 1)
+          previous_sha=''
+          if [[ -n "$previous" ]]; then
+            previous_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq .sha)
+          fi
+          if [[ "$previous_sha" != "$GITHUB_SHA" ]]; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -68,7 +77,7 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       - run: script/bundle-mac notarize
-        if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.notarize || startsWith(inputs.release_tag, 'v'))) }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.nightly) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.notarize || startsWith(inputs.release_tag, 'v'))) }}
         env:
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
@@ -101,7 +110,7 @@ jobs:
   package-windows:
     name: Package Windows
     needs: [nightly-source, version-guard]
-    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.nightly-source.outputs.changed == 'true') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v')) || needs.version-guard.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.nightly-source.outputs.changed == 'true') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.nightly) || needs.version-guard.result == 'success') }}
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
@@ -213,11 +222,16 @@ jobs:
   publish-nightly:
     name: Publish Nightly prerelease
     needs: [package-macos, package-windows]
-    if: github.event_name == 'schedule'
+    # version-guard is skipped on schedule events, and an implicit success() check would
+    # also see that skipped ancestor and skip this job. Check the package results directly.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.nightly)) && needs.package-macos.result == 'success' && needs.package-windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Logseq-Todo-macos-aarch64
@@ -226,7 +240,7 @@ jobs:
         with:
           name: Logseq-Todo-windows-x86_64-setup
           path: windows
-      - name: Recreate the nightly prerelease
+      - name: Publish the nightly prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -237,11 +251,38 @@ jobs:
           mv windows/Logseq-Todo-v*-windows-x86_64-setup.exe "$setup"
           notes='Automated nightly build of main. Not a stable release.'
 
-          # Recreate the release to move it to the top of the releases list.
-          if gh release view nightly >/dev/null 2>&1; then
-            gh release delete nightly --yes --cleanup-tag
+          # GitHub orders the Releases page by the tag's date and then SemVer; neither
+          # a lightweight tag's commit date nor the release creation time is "now".
+          # Tag the next patch as a prerelease, dated now, so the nightly sorts first.
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Cargo.toml has no X.Y.Z version: $version" >&2
+            exit 1
           fi
-          gh release create nightly "$zip" "$setup" --target "$GITHUB_SHA" \
+          tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-nightly"
+
+          while IFS= read -r previous; do
+            [[ -n "$previous" ]] || continue
+            gh release delete "$previous" --yes --cleanup-tag
+          done < <(gh release list --limit 100 --json tagName,name \
+            --jq '.[] | select(.name == "nightly") | .tagName')
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag"
+          fi
+
+          tag_object=$(jq -n --arg tag "$tag" \
+            --arg message "Nightly build of $GITHUB_SHA" \
+            --arg object "$GITHUB_SHA" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{tag: $tag, message: $message, object: $object, type: "commit",
+              tagger: {name: "github-actions[bot]",
+                       email: "41898282+github-actions[bot]@users.noreply.github.com",
+                       date: $date}}' |
+            gh api "repos/$GITHUB_REPOSITORY/git/tags" --method POST --input - --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST \
+            -f ref="refs/tags/$tag" -f sha="$tag_object"
+
+          gh release create "$tag" "$zip" "$setup" --verify-tag \
             --title nightly --prerelease --latest=false --notes "$notes"
 
   version-guard:

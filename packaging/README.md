@@ -16,9 +16,13 @@ both packages, then publish the draft manually. To rebuild a draft, run **Releas
 enter its existing `v*` tag. A manual run without a tag builds a macOS test artifact instead and
 only notarizes it if requested.
 
-At 03:17 Asia/Shanghai, the scheduled run replaces the two assets on the `nightly` prerelease
-and advances its tag to the built `main` commit. It skips packaging if that commit has not
-changed. The nightly macOS build is signed, notarized and stapled.
+At 03:17 Asia/Shanghai, the scheduled run replaces the two assets on the nightly prerelease and
+moves its tag to the built `main` commit. The tag is `vX.Y.(Z+1)-nightly` for a crate at
+`X.Y.Z`, and it is an annotated tag dated to the run: GitHub orders the Releases page by tag
+date and then SemVer, not by when a release was created, so this keeps the nightly first. It
+skips packaging if that commit has not changed. The nightly macOS build is signed, notarized
+and stapled. To run the nightly path by hand, dispatch Release from `main` with `nightly`
+checked.
 
 | Variable | Effect |
 | --- | --- |
