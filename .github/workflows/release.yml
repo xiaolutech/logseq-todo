@@ -253,13 +253,15 @@ jobs:
 
           # GitHub orders the Releases page by the tag's date and then SemVer; neither
           # a lightweight tag's commit date nor the release creation time is "now".
-          # Tag the next patch as a prerelease, dated now, so the nightly sorts first.
+          # Name the nightly after its UTC build time, and keep the next patch as the
+          # SemVer core so it also wins a same-day tie against the current stable tag.
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
             echo "Cargo.toml has no X.Y.Z version: $version" >&2
             exit 1
           fi
-          tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-nightly"
+          stamp=$(date -u +%Y%m%d-%H%M%S)
+          tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-nightly.$stamp"
 
           while IFS= read -r previous; do
             [[ -n "$previous" ]] || continue

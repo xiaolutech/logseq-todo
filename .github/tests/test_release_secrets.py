@@ -115,7 +115,11 @@ class ReleaseSecretsTest(unittest.TestCase):
         run = nightly["steps"][-1]["run"]
         self.assertIn("notes='Automated nightly build of main. Not a stable release.'", run)
         self.assertIn("--prerelease --latest=false", run)
-        self.assertIn("tag=\"v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-nightly\"", run)
+        self.assertIn('stamp=$(date -u +%Y%m%d-%H%M%S)', run)
+        self.assertIn(
+            'tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-nightly.$stamp"',
+            run,
+        )
         self.assertIn('gh api "repos/$GITHUB_REPOSITORY/git/tags" --method POST --input -', run)
         self.assertIn('gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST', run)
         self.assertIn('gh release create "$tag" "$zip" "$setup" --verify-tag', run)
