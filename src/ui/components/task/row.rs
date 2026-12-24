@@ -16,7 +16,6 @@ use super::bullet::{Bullet, BulletFront, STEP};
 use super::children::ChildPreview;
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
-use super::menu::{StatusMenuAnchor, status_menu};
 use super::meta::{TaskMeta, TaskProgress};
 use super::open::OpenTask;
 use super::planning::{DateAnchor, PlanningMenu};
@@ -126,31 +125,6 @@ impl RenderOnce for TaskRow {
             on_change: self.editable.then(|| self.on_event.map(TaskRowEvent::Edit)),
         };
         let group: SharedString = format!("bullet-{}", self.index).into();
-        let priority_slot = div()
-            .w(PRIORITY_WIDTH)
-            .flex_shrink_0()
-            .when_some(priority, |el, priority| {
-                el.child(PriorityChip {
-                    priority,
-                    key: self.index,
-                    enabled: self.editable,
-                    locale: self.locale,
-                    palette: p,
-                    on_change: self.on_event.map(TaskRowEvent::Edit),
-                })
-            })
-            .when(priority.is_none(), |el| {
-                el.debug_selector(|| "task-priority-slot".into())
-                    .child(PriorityGhostChip {
-                        group: group.clone(),
-                        key: self.index,
-                        selected,
-                        enabled: self.editable,
-                        locale: self.locale,
-                        palette: p,
-                        on_change: self.on_event.map(TaskRowEvent::Edit),
-                    })
-            });
         let content = div()
             .flex_1()
             .min_w_0()
@@ -190,7 +164,6 @@ impl RenderOnce for TaskRow {
                             })
                         }),
                 )
-                .child(div().w(PRIORITY_WIDTH).flex_shrink_0())
                 .child(div().flex_1().min_w_0().when(has_meta, |el| {
                     el.debug_selector(|| "task-metadata".into()).child(meta)
                 }))
@@ -217,7 +190,6 @@ impl RenderOnce for TaskRow {
                             on_change: activate.clone(),
                         }),
                     )
-                    .child(priority_slot)
                     .child(content)
                     .when(self.editable, |el| {
                         el.child(self.hover_actions(group.clone(), window, cx))
@@ -287,7 +259,9 @@ impl TaskRow {
     ) -> impl IntoElement + use<> {
         let p = self.palette;
         let lang = self.locale;
+        let priority = self.task.priority();
         let edit = self.on_event.map(TaskRowEvent::Edit);
+        let select = self.on_event.map(|()| TaskRowEvent::Select);
         let focus = window.use_keyed_state(("row-actions-focus", self.index), cx, |_, cx| {
             cx.focus_handle()
         });
@@ -303,55 +277,93 @@ impl TaskRow {
                 .tooltip(label)
                 .child(glyph(icon, 14., p.muted))
         };
+        let priority_slot = div()
+            .w(PRIORITY_WIDTH)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .when_some(priority, |el, priority| {
+                el.child(PriorityChip {
+                    priority,
+                    key: self.index,
+                    enabled: self.editable,
+                    locale: lang,
+                    palette: p,
+                    on_change: edit.clone(),
+                })
+            })
+            .when(priority.is_none(), |el| {
+                el.debug_selector(|| "task-priority-slot".into())
+                    .child(PriorityGhostChip {
+                        group: group.clone(),
+                        key: self.index,
+                        selected: self.selected,
+                        enabled: self.editable,
+                        locale: lang,
+                        palette: p,
+                        on_change: edit.clone(),
+                    })
+            });
+        let edit_label = lang.text("edit-task");
         div()
             .id("row-actions")
             .track_focus(focus)
             .flex()
+            .items_center()
             .flex_shrink_0()
             .mt(Tokens::SPACE_2)
-            .when(!focus.contains_focused(window, cx), |el| {
-                el.opacity(0.).group_hover(group, |style| style.opacity(1.))
-            })
             .on_click(|_, _, cx| cx.stop_propagation())
-            .children(
-                [
-                    (PlanningKind::Scheduled, "scheduled", "icons/calendar.svg"),
-                    (PlanningKind::Deadline, "deadline", "icons/clock.svg"),
-                ]
-                .map(|(kind, key, icon)| {
-                    div()
-                        .debug_selector(move || format!("row-action-{key}"))
-                        .child(
-                            PlanningMenu {
-                                id: (key, self.index).into(),
-                                kind,
-                                current: self.task.date(kind),
-                                today: self.today,
-                                locale: lang,
-                                palette: p,
-                                on_change: edit.map(move |day| TaskAction::Planning(kind, day)),
-                            }
-                            .attach(
-                                button(key, icon),
-                                DateAnchor::Icon,
-                                window,
-                                cx,
-                            ),
-                        )
-                }),
-            )
             .child(
                 div()
-                    .debug_selector(|| "row-action-status".into())
-                    .child(status_menu(
-                        self.task.status,
-                        button("status", "icons/status.svg"),
-                        (StatusMenuAnchor::Row(self.index), self.status_options),
-                        p,
-                        &edit,
-                        window,
-                        cx,
-                    )),
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .when(!focus.contains_focused(window, cx), |el| {
+                        el.opacity(0.).group_hover(group, |style| style.opacity(1.))
+                    })
+                    .children(
+                        [
+                            (PlanningKind::Scheduled, "scheduled", "icons/calendar.svg"),
+                            (PlanningKind::Deadline, "deadline", "icons/clock.svg"),
+                        ]
+                        .map(|(kind, key, icon)| {
+                            div()
+                                .debug_selector(move || format!("row-action-{key}"))
+                                .child(
+                                    PlanningMenu {
+                                        id: (key, self.index).into(),
+                                        kind,
+                                        current: self.task.date(kind),
+                                        today: self.today,
+                                        locale: lang,
+                                        palette: p,
+                                        on_change: edit
+                                            .clone()
+                                            .map(move |day| TaskAction::Planning(kind, day)),
+                                    }
+                                    .attach(
+                                        button(key, icon),
+                                        DateAnchor::Icon,
+                                        window,
+                                        cx,
+                                    ),
+                                )
+                        }),
+                    ),
+            )
+            .child(priority_slot)
+            .child(
+                div().debug_selector(|| "row-action-edit".into()).child(
+                    Button::new("edit")
+                        .xsmall()
+                        .ghost()
+                        .w(px(24.))
+                        .px_0()
+                        .accessibility_label(edit_label.clone())
+                        .tooltip(edit_label)
+                        .child(glyph("icons/pencil.svg", 14., p.faint))
+                        .on_click(select.stopping_listener(())),
+                ),
             )
     }
 }

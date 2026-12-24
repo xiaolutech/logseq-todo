@@ -1361,42 +1361,30 @@ fn row_hover_actions_edit_the_task_without_opening_details(cx: &mut gpui::TestAp
         cx,
         "- DOING Report\n  SCHEDULED: <2026-12-01 Tue> DEADLINE: <2026-12-01 Tue>\n",
     );
-    window.update(|_, cx| {
-        view.update(cx, |app, cx| {
-            app.workflow = super::super::workflow::Workflow::Todo;
-            app.config.show_waiting = true;
-            cx.notify();
-        })
-    });
     let click = |window: &mut gpui::VisualTestContext, selector| {
         let target = window.debug_bounds(selector).unwrap();
         window.simulate_click(target.center(), Modifiers::default());
         window.run_until_parked();
     };
-    click(&mut window, "row-action-status");
-    assert!(window.debug_bounds("status-choice-CANCELED").is_some());
-    assert_eq!(
-        window
-            .debug_bounds("status-choice-TODO")
-            .unwrap()
-            .size
-            .width,
-        window
-            .debug_bounds("status-choice-DOING")
-            .unwrap()
-            .size
-            .width,
-    );
-    click(&mut window, "status-choice-WAITING");
     click(&mut window, "row-action-scheduled");
     click(&mut window, "row-date-tomorrow");
     click(&mut window, "row-action-deadline");
     click(&mut window, "row-date-clear");
     assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
     let page = std::fs::read_to_string(page_path(&graph)).unwrap();
-    assert!(page.contains("WAITING Report"), "{page}");
     assert!(page.contains("SCHEDULED: <2026-12-02 Wed>"), "{page}");
     assert!(!page.contains("DEADLINE:"), "{page}");
+}
+
+#[gpui::test]
+fn the_row_edit_button_opens_the_task_editor(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING Plain task\n");
+    let edit = window.debug_bounds("row-action-edit").unwrap();
+    window.simulate_click(edit.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).editor.is_some()));
 }
 
 #[gpui::test]
@@ -1446,11 +1434,6 @@ fn task_popover_items_align_with_their_triggers(cx: &mut gpui::TestAppContext) {
 
     for (action, surface, choice) in [
         (
-            "row-action-status",
-            "task-picker-surface",
-            "status-choice-DOING",
-        ),
-        (
             "row-action-scheduled",
             "row-planning-menu",
             "date-option-today",
@@ -1471,9 +1454,7 @@ fn task_popover_items_align_with_their_triggers(cx: &mut gpui::TestAppContext) {
             menu.right() - trigger.right(),
         );
         assert_eq!(menu.right(), trigger.right(), "{action}");
-        if action != "row-action-status" {
-            measure(&mut window, action, item, &date_choices);
-        }
+        measure(&mut window, action, item, &date_choices);
         dismiss(&mut window);
     }
 
@@ -1550,25 +1531,7 @@ fn detail_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn row_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
-    use gpui::Modifiers;
-
-    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Report\n");
-    let trigger = window.debug_bounds("row-action-status").unwrap();
-    window.simulate_click(trigger.center(), Modifiers::default());
-    window.run_until_parked();
-    let canceled = window
-        .debug_bounds("status-choice-CANCELED")
-        .expect("the row status menu offers CANCELED like the detail status menu");
-    window.simulate_click(canceled.center(), Modifiers::default());
-    window.run_until_parked();
-    assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
-    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
-    assert!(page.contains("CANCELED Report"), "{page}");
-}
-
-#[gpui::test]
-fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
+fn the_priority_flag_trails_the_title(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
     let (_tmp, view, mut window) = open_graph(cx, "- DOING [#A] Priced task\n");
@@ -1577,13 +1540,14 @@ fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
     });
     let flag = window.debug_bounds("task-priority").unwrap();
     let title = window.debug_bounds("task-title").unwrap();
+    let edit = window.debug_bounds("row-action-edit").unwrap();
     assert!(
-        flag.right() <= title.left(),
-        "the flag sits before the title: {flag:?} -> {title:?}"
+        title.right() <= flag.left(),
+        "the flag sits after the title: {title:?} -> {flag:?}"
     );
     assert!(
-        window.debug_bounds("task-right-column").is_none(),
-        "the flag no longer floats at the far right of the row"
+        flag.right() <= edit.left(),
+        "the edit button sits after the flag: {flag:?} -> {edit:?}"
     );
 }
 
@@ -1623,9 +1587,12 @@ fn status_pills_leave_the_same_room_for_priority_title_and_metadata(cx: &mut gpu
         let priority = window.debug_bounds(priority_selector).unwrap();
         let title = window.debug_bounds("task-title").unwrap();
         let metadata = window.debug_bounds("task-metadata").unwrap();
-        assert_eq!(priority.left() - pill.right(), px(8.), "{marker:?}");
-        assert_eq!(title.left() - priority.right(), px(8.), "{marker:?}");
+        assert_eq!(title.left() - pill.right(), px(8.), "{marker:?}");
         assert_eq!(metadata.left(), title.left(), "{marker:?}");
+        assert!(
+            title.right() <= priority.left(),
+            "{marker:?}: the priority slot moved to the row's end"
+        );
         let columns = (
             pill.size.width,
             priority.size.width,
@@ -1685,12 +1652,12 @@ fn task_row_slots_align_for_every_status_with_or_without_priority(cx: &mut gpui:
                     "{scenario}: circle and status overlap"
                 );
                 assert!(
-                    status.right() <= priority.left(),
-                    "{scenario}: status and priority overlap"
+                    status.right() <= title.left(),
+                    "{scenario}: status and title overlap"
                 );
                 assert!(
-                    priority.right() <= title.left(),
-                    "{scenario}: priority and title overlap"
+                    title.right() <= priority.left(),
+                    "{scenario}: title and priority overlap"
                 );
                 assert!(
                     title.size.width > px(0.),
@@ -1751,8 +1718,8 @@ fn a_task_without_priority_keeps_the_slot_and_can_add_one(cx: &mut gpui::TestApp
         "the empty slot keeps the flag's column: {flag:?} -> {slot:?}"
     );
     assert!(
-        slot.right() <= title.left(),
-        "the slot sits before an unprioritised title: {slot:?} -> {title:?}"
+        title.right() <= slot.left(),
+        "the slot sits after an unprioritised title: {slot:?} -> {title:?}"
     );
 
     window.simulate_click(slot.center(), Modifiers::default());
@@ -1796,7 +1763,7 @@ fn a_prioritised_row_keeps_its_metadata_on_the_title_edge(cx: &mut gpui::TestApp
     let metadata = window.debug_bounds("task-metadata").unwrap();
     assert!(
         (metadata.left() - title.left()).abs() <= px(1.),
-        "the flag pushes the metadata with the title: {title:?} -> {metadata:?}"
+        "the metadata keeps the title's left edge: {title:?} -> {metadata:?}"
     );
 }
 

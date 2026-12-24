@@ -26,6 +26,7 @@ error-save-cards = 无法保存卡片设置：{ $detail }
 error-load-cards = 无法加载卡片：{ $detail }
 error-review-card = 无法保存复习记录：{ $detail }
 open-task = 打开任务
+edit-task = 编辑任务
 expand-subtasks = 展开子项
 collapse-subtasks = 收起子项
 language-name = 简体中文

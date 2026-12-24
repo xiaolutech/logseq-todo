@@ -1,5 +1,6 @@
 app-name = Logseq Todo
 open-task = Open task
+edit-task = Edit task
 expand-subtasks = Expand children
 collapse-subtasks = Collapse children
 language-name = English

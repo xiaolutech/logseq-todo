@@ -17,9 +17,7 @@ use super::TaskAction;
 use super::block_text::BlockText;
 use super::fold::FoldToggle;
 use super::marker::StatusPill;
-use super::menu::{
-    RepeatMenu, RepeatPickerEvent, StatusMenuAnchor, priority_menu, repeat_menu, status_menu,
-};
+use super::menu::{RepeatMenu, RepeatPickerEvent, priority_menu, repeat_menu, status_menu};
 use super::meta::{TaskDate, TaskProgress, TaskRepeat};
 use super::outline::{BlockTarget, OutlineDraft, OutlineRow, TaskOutline};
 use super::planning::{DateAnchor, PlanningMenu};
@@ -299,7 +297,7 @@ impl TaskDetails {
                     on_change: self.on_event.map(TaskDetailsEvent::Edit),
                 })
                 .disabled(self.busy),
-            (StatusMenuAnchor::Detail, self.status_options),
+            self.status_options,
             self.palette,
             &self.on_event.map(TaskDetailsEvent::Edit),
             window,
