@@ -1479,12 +1479,17 @@ fn task_popover_items_align_with_their_triggers(cx: &mut gpui::TestAppContext) {
         }
         let priority = window.debug_bounds("priority-flag-content").unwrap();
         open(&mut window, priority);
-        let priority_context = if detail {
-            "detail priority"
+        if detail {
+            measure(&mut window, "detail priority", priority, &priority_choices);
         } else {
-            "list priority"
-        };
-        measure(&mut window, priority_context, priority, &priority_choices);
+            let trigger = window.debug_bounds("task-priority").unwrap();
+            let menu = window.debug_bounds("task-picker-surface").unwrap();
+            assert_eq!(
+                menu.right(),
+                trigger.right(),
+                "list priority: the menu opens leftwards from the row-end flag"
+            );
+        }
         dismiss(&mut window);
         for (kind, selector) in [
             (
@@ -1548,6 +1553,14 @@ fn the_priority_flag_trails_the_title(cx: &mut gpui::TestAppContext) {
     assert!(
         flag.right() <= edit.left(),
         "the edit button sits after the flag: {flag:?} -> {edit:?}"
+    );
+    assert_eq!(
+        flag.size.height, edit.size.height,
+        "the flag and edit button share one height: {flag:?} -> {edit:?}"
+    );
+    assert!(
+        (flag.center().y - edit.center().y).abs() <= px(0.5),
+        "the flag and edit button share one vertical center: {flag:?} -> {edit:?}"
     );
 }
 

@@ -308,14 +308,21 @@ pub(super) fn priority_menu(
             })
             .collect()
     };
+    // The row's flag sits at the far right end of the row, so its menu opens leftwards from the
+    // trigger's right edge; the detail chip sits inline and keeps its left alignment.
+    let detail = key == usize::MAX;
     task_picker(
         Picker {
             id: ("priority-picker", key).into(),
-            anchor: Anchor::TopLeft,
-            inset: if key == usize::MAX {
+            anchor: if detail {
+                Anchor::TopLeft
+            } else {
+                Anchor::TopRight
+            },
+            inset: if detail {
                 MENU_ITEM_INSET - px(5.)
             } else {
-                MENU_ITEM_INSET
+                px(0.)
             },
             palette,
             selected: PRIORITIES.iter().position(|choice| *choice == priority),

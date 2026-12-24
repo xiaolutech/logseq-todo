@@ -311,6 +311,7 @@ impl TaskRow {
             .flex()
             .items_center()
             .flex_shrink_0()
+            .gap(px(2.))
             .mt(Tokens::SPACE_2)
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -319,7 +320,8 @@ impl TaskRow {
                     .items_center()
                     .gap(px(2.))
                     .when(!focus.contains_focused(window, cx), |el| {
-                        el.opacity(0.).group_hover(group, |style| style.opacity(1.))
+                        el.opacity(0.)
+                            .group_hover(group.clone(), |style| style.opacity(1.))
                     })
                     .children(
                         [
@@ -361,7 +363,14 @@ impl TaskRow {
                         .px_0()
                         .accessibility_label(edit_label.clone())
                         .tooltip(edit_label)
-                        .child(glyph("icons/pencil.svg", 14., p.faint))
+                        .child(
+                            gpui::svg()
+                                .path("icons/pencil.svg")
+                                .size(px(14.))
+                                .flex_shrink_0()
+                                .text_color(gpui::rgb(p.faint))
+                                .group_hover(group, |style| style.text_color(gpui::rgb(p.muted))),
+                        )
                         .on_click(select.stopping_listener(())),
                 ),
             )
