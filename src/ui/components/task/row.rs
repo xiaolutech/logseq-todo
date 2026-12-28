@@ -22,7 +22,7 @@ use super::open::OpenTask;
 use super::planning::{DateAnchor, PlanningMenu};
 use super::priority::{PRIORITY_WIDTH, PriorityChip, PriorityGhostChip};
 use super::title::TaskTitle;
-use super::{RowPicker, TaskAction};
+use super::{RowPicker, RowPickerOpen, TaskAction};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
@@ -49,6 +49,8 @@ pub(in crate::ui) enum TaskRowEvent {
     Edit(TaskAction),
     /// A row picker opened or closed, from a shortcut, the context menu or its trigger.
     Picker(RowPicker, bool),
+    /// Open a date picker directly in its calendar (the context menu's “Pick date…”).
+    PickDate(RowPicker),
     /// The row was right-clicked to select it without opening its details.
     Focus,
     /// Open the task's source block in Logseq.
@@ -66,7 +68,7 @@ pub(in crate::ui) struct TaskRow {
     pub status_options: StatusOptions,
     pub selected: bool,
     /// The picker a shortcut or the context menu asked this row to draw open.
-    pub picker: Option<RowPicker>,
+    pub picker: Option<RowPickerOpen>,
     pub compact: bool,
     /// The list column is narrow enough that deep indentation would squeeze the title.
     pub narrow: bool,
@@ -92,7 +94,8 @@ impl RenderOnce for TaskRow {
         let before = self.motion.map(|motion| motion.before);
         let activate = self.on_event.map(TaskRowEvent::Activate);
         let selected = self.selected;
-        let picker = self.picker;
+        let open_picker = self.picker;
+        let is_open = move |kind: RowPicker| open_picker.is_some_and(|p| p.picker == kind);
         let status_options = self.status_options;
         let today = self.today;
         let locale = self.locale;
@@ -210,7 +213,10 @@ impl RenderOnce for TaskRow {
                                 .child(StatusPill {
                                     status,
                                     before,
-                                    next: None,
+                                    next: status_options
+                                        .workflow
+                                        .toggle(status)
+                                        .filter(|_| editable),
                                     palette: p,
                                     on_change: activate.clone(),
                                 })
@@ -219,11 +225,14 @@ impl RenderOnce for TaskRow {
                             status_options,
                             p,
                             &self.on_event.map(TaskRowEvent::Edit),
-                            Some(picker == Some(RowPicker::Status)),
+                            Some(is_open(RowPicker::Status)),
                             Some(
                                 self.on_event
                                     .map(|open| TaskRowEvent::Picker(RowPicker::Status, open)),
                             ),
+                            // A left click keeps the pill's quick toggle; the full menu is on `s`,
+                            // the context menu, and (harmlessly) a middle click.
+                            MouseButton::Middle,
                             window,
                             cx,
                         )),
@@ -234,10 +243,9 @@ impl RenderOnce for TaskRow {
                     }),
             )
             .children(meta_line);
-        let row = div()
-            .id(("task", self.index))
-            .debug_selector(move || format!("task-row-{}", self.index))
-            .ml(px(self.depth.min(max_indent) as f32 * STEP))
+        let own_row = div()
+            .id(("task-own-row", self.index))
+            .debug_selector(move || format!("task-own-row-{}", self.index))
             .flex()
             .flex_col()
             .child(Bullet {
@@ -282,16 +290,15 @@ impl RenderOnce for TaskRow {
                 .into_any_element(),
                 body: body.into_any_element(),
                 on_click: Some(self.on_event.map(|()| TaskRowEvent::Select)),
-            })
-            .children(self.preview.filter(|_| self.expanded != Some(false)));
+            });
         let focus_row = self.on_event.map(|()| TaskRowEvent::Focus);
-        let row = row.capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| {
+        let own_row = own_row.capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| {
             if event.button == MouseButton::Right {
                 focus_row.emit((), window, cx);
             }
         });
         let menu_event = self.on_event.clone();
-        let menu = row.context_menu(move |menu, window, cx| {
+        let menu = own_row.context_menu(move |menu, window, cx| {
             row_context_menu(
                 RowMenu {
                     status,
@@ -309,7 +316,17 @@ impl RenderOnce for TaskRow {
                 cx,
             )
         });
-        collapse(menu.into_any_element(), self.motion, self.compact)
+        // The context menu belongs to the row's own body, not the nested preview bullets below
+        // it: right-clicking a preview line must not act on the parent task.
+        let row = div()
+            .id(("task", self.index))
+            .debug_selector(move || format!("task-row-{}", self.index))
+            .ml(px(self.depth.min(max_indent) as f32 * STEP))
+            .flex()
+            .flex_col()
+            .child(menu)
+            .children(self.preview.filter(|_| self.expanded != Some(false)));
+        collapse(row.into_any_element(), self.motion, self.compact)
     }
 }
 
@@ -323,6 +340,10 @@ impl TaskRow {
         let p = self.palette;
         let lang = self.locale;
         let priority = self.task.priority();
+        let open_picker = self.picker;
+        let is_open = move |kind: RowPicker| open_picker.is_some_and(|p| p.picker == kind);
+        let opens_calendar =
+            move |kind: RowPicker| open_picker.is_some_and(|p| p.picker == kind && p.calendar);
         let edit = self.on_event.map(TaskRowEvent::Edit);
         let select = self.on_event.map(|()| TaskRowEvent::Select);
         let focus = window.use_keyed_state(("row-actions-focus", self.index), cx, |_, cx| {
@@ -340,7 +361,7 @@ impl TaskRow {
                 .tooltip(label)
                 .child(glyph(icon, 14., p.muted))
         };
-        let priority_open = Some(self.picker == Some(RowPicker::Priority));
+        let priority_open = Some(is_open(RowPicker::Priority));
         let priority_visibility = Some(
             self.on_event
                 .map(|open| TaskRowEvent::Picker(RowPicker::Priority, open)),
@@ -421,7 +442,8 @@ impl TaskRow {
                                         on_change: edit
                                             .clone()
                                             .map(move |day| TaskAction::Planning(kind, day)),
-                                        open: Some(self.picker == Some(date_picker)),
+                                        open: Some(is_open(date_picker)),
+                                        open_calendar: opens_calendar(date_picker),
                                         on_open_change: Some(self.on_event.map(move |open| {
                                             TaskRowEvent::Picker(date_picker, open)
                                         })),

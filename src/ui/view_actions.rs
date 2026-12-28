@@ -9,7 +9,9 @@ use logseq_todo::{
 };
 
 use super::TodoApp;
-use super::components::task::{BlockTarget, MetaField, RepeatEditorAction, RowPicker, TaskAction};
+use super::components::task::{
+    BlockTarget, MetaField, RepeatEditorAction, RowPicker, RowPickerOpen, TaskAction,
+};
 use super::events::EventHandler;
 
 /// What the repeat menu's "custom" entry asks for.
@@ -39,7 +41,7 @@ pub(super) enum ViewAction {
     /// Select a row without opening its details, as a right click on it does.
     FocusRow(TaskId),
     /// Open one of the row's action pickers (status, priority, scheduled, deadline).
-    OpenRowPicker(TaskId, RowPicker),
+    OpenRowPicker(TaskId, RowPickerOpen),
     /// A row picker closed; only the picker that is open may clear it.
     CloseRowPicker(TaskId, RowPicker),
     /// Open the task's source block in Logseq.
@@ -76,6 +78,12 @@ impl ViewActions {
     ) -> EventHandler<E> {
         let actions = self.clone();
         EventHandler::new(move |event, window, cx| (actions.0)(map(event), window, cx))
+    }
+
+    /// Run one action through the same dispatch path the views use.
+    #[cfg(test)]
+    pub(super) fn emit(&self, action: ViewAction, window: &mut Window, cx: &mut App) {
+        (self.0)(action, window, cx);
     }
 }
 
@@ -175,6 +183,7 @@ impl TodoApp {
             ViewAction::OpenRowPicker(id, picker) => {
                 if let Some(index) = self.task_index(&id)
                     && self.row_editable(&self.tasks[index])
+                    && self.task_in_view(&self.tasks[index])
                 {
                     self.selected = Some(id.clone());
                     self.row_picker = Some((id, picker));
@@ -185,7 +194,7 @@ impl TodoApp {
                 if self
                     .row_picker
                     .as_ref()
-                    .is_some_and(|(open, open_picker)| *open == id && *open_picker == picker)
+                    .is_some_and(|(open, open_picker)| *open == id && open_picker.picker == picker)
                 {
                     self.row_picker = None;
                     cx.notify();

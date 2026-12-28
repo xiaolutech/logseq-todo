@@ -8,8 +8,8 @@ use logseq_todo::{
 
 use super::super::TodoApp;
 use super::super::components::task::{
-    ChildPreview, Crumb, OutlineRow, PreviewLine, PreviewTask, RowMotion, TaskDetails,
-    TaskDetailsEvent, TaskRow, TaskRowEvent,
+    ChildPreview, Crumb, OutlineRow, PreviewLine, PreviewTask, RowMotion, RowPickerOpen,
+    TaskDetails, TaskDetailsEvent, TaskRow, TaskRowEvent,
 };
 use super::super::events::EventHandler;
 use super::super::outliner::BlockDraft;
@@ -149,11 +149,24 @@ impl TodoApp {
             }
             TaskRowEvent::Picker(picker, open) => {
                 if open {
-                    ViewAction::OpenRowPicker(id.clone(), picker)
+                    ViewAction::OpenRowPicker(
+                        id.clone(),
+                        RowPickerOpen {
+                            picker,
+                            calendar: false,
+                        },
+                    )
                 } else {
                     ViewAction::CloseRowPicker(id.clone(), picker)
                 }
             }
+            TaskRowEvent::PickDate(picker) => ViewAction::OpenRowPicker(
+                id.clone(),
+                RowPickerOpen {
+                    picker,
+                    calendar: true,
+                },
+            ),
             TaskRowEvent::Focus => ViewAction::FocusRow(id.clone()),
             TaskRowEvent::OpenInLogseq => ViewAction::OpenInLogseq(id.clone()),
         })

@@ -165,4 +165,24 @@ impl TodoApp {
     pub(super) fn terminal_view(&self) -> bool {
         terminal_view(self.view)
     }
+
+    /// Whether the current view and filter give this task a row, including a row still animating
+    /// out after an edit moved it out of the view.
+    pub(super) fn task_in_view(&self, task: &Task) -> bool {
+        if self.view == View::Calendar || !self.filters.matches(task) {
+            return false;
+        }
+        if self.view.includes(task, self.today, self.horizon())
+            || self.completed_in_current_view(task)
+        {
+            return true;
+        }
+        self.motions.iter().any(|motion| {
+            motion.before.same_position(task)
+                && self
+                    .view
+                    .includes(&motion.before, self.today, self.horizon())
+                && self.filters.matches(&motion.before)
+        })
+    }
 }

@@ -133,6 +133,7 @@ impl RenderOnce for TaskMeta {
                                         on_change: on_change
                                             .map(move |day| TaskAction::Planning(planning, day)),
                                         open: None,
+                                        open_calendar: false,
                                         on_open_change: None,
                                     }
                                     .attach(

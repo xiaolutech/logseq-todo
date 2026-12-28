@@ -356,6 +356,7 @@ impl TaskDetails {
             &self.on_event.map(TaskDetailsEvent::Edit),
             None,
             None,
+            MouseButton::Left,
             window,
             cx,
         )
@@ -951,6 +952,7 @@ impl TaskDetails {
                         .on_event
                         .map(move |day| TaskDetailsEvent::SetDate(kind, day)),
                     open: None,
+                    open_calendar: false,
                     on_open_change: None,
                 }
                 .attach(trigger, DateAnchor::Tag(px(5.)), window, cx),
