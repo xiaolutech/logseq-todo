@@ -322,6 +322,9 @@ jobs:
   pypi-publish:
     name: Publish to PyPI
     needs: [version-guard, package-macos, package-windows]
+    # version-guard and the package jobs depend on the skipped nightly-source job on some events;
+    # check the results explicitly so a skipped ancestor cannot skip the PyPI upload.
+    if: ${{ !cancelled() && needs.version-guard.result == 'success' && needs.package-macos.result == 'success' && needs.package-windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Trusted Publishing: the job exchanges its GitHub identity for a short-lived PyPI token, so
