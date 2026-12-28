@@ -182,8 +182,26 @@ impl Tokens {
     pub const TITLEBAR_HEIGHT: gpui::Pixels = gpui::px(34.);
     /// Left inset of the title bar drag region, to leave room for window controls.
     pub const TITLEBAR_LEFT_INSET: gpui::Pixels = gpui::px(80.);
+    /// From this window width the Zoom opens beside the list instead of over it: the sidebar, a
+    /// list of `ZOOM_LIST_MIN_WIDTH` and a pane wide enough for its field line.
+    pub const ZOOM_PANE_MIN_WIDTH: gpui::Pixels = gpui::px(1180.);
+    /// Narrowest the list gets beside the Zoom pane before a nested row's words stop fitting.
+    pub const ZOOM_LIST_MIN_WIDTH: gpui::Pixels = gpui::px(460.);
+    /// Narrowest the side Zoom pane can be dragged or nudged to.
+    pub const ZOOM_PANE_MIN_WIDTH_PANE: gpui::Pixels = gpui::px(320.);
+    /// Widest the side Zoom pane grows, unless the room or the list minimum is tighter.
+    pub const ZOOM_PANE_MAX_WIDTH: gpui::Pixels = gpui::px(760.);
+    /// At most this share of the room beside the sidebar goes to the side Zoom pane.
+    pub const ZOOM_PANE_MAX_FRACTION: f32 = 0.60;
+    /// The default share of the room beside the sidebar the side Zoom pane takes.
+    pub const ZOOM_PANE_DEFAULT_FRACTION: f32 = 0.55;
+    /// How far one keyboard nudge moves the side Zoom pane divider.
+    pub const ZOOM_PANE_KEY_STEP: gpui::Pixels = gpui::px(16.);
     /// Narrow viewport breakpoint: below it, tasks indent less.
     pub const NARROW_VIEWPORT_WIDTH: gpui::Pixels = gpui::px(1040.);
+    /// In split mode, the list column is this narrow before deep nesting crowds out the title.
+    /// Kept separate from `NARROW_VIEWPORT_WIDTH`, which describes a whole viewport.
+    pub const ZOOM_LIST_NARROW_WIDTH: gpui::Pixels = gpui::px(600.);
     /// Narrow column used by the calendar filter area and the opening-graph path hint.
     pub const NARROW_COLUMN_WIDTH: gpui::Pixels = gpui::px(320.);
 }

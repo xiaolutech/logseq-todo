@@ -100,6 +100,16 @@ pub struct TodoApp {
     /// How a watcher is started for a graph root. A field so tests can make creation fail.
     watch: watch::Starter,
     editor: Option<Editor>,
+    /// The open Zoom was sent to the full page from the side pane (or was opened below the pane
+    /// breakpoint); closing it resets this so the next open uses the wide-window default again.
+    zoom_full_page: bool,
+    /// Keyboard focus for the side pane container, so F6 can move focus out of the list into it.
+    pane_focus: FocusHandle,
+    /// Keyboard focus for the divider between the list and the pane.
+    pane_separator_focus: FocusHandle,
+    /// The divider is being dragged, and whether this drag changed the width.
+    pane_resizing: bool,
+    pane_resize_dirty: bool,
     focus: FocusHandle,
     titlebar_pressed: bool,
     list: ListState,
@@ -216,6 +226,8 @@ impl TodoApp {
         appearance::apply_theme(dark, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let pane_focus = cx.focus_handle();
+        let pane_separator_focus = cx.focus_handle();
         let (_day_timer, _day_activation) = day::observe(window, cx);
         let (_mcp_endpoint_timer, _mcp_endpoint_activation) = mcp_endpoint::observe(window, cx);
         let today = clock().date_naive();
@@ -372,6 +384,11 @@ impl TodoApp {
             watch_failure: None,
             watch: watch::watch,
             editor: None,
+            zoom_full_page: false,
+            pane_focus,
+            pane_separator_focus,
+            pane_resizing: false,
+            pane_resize_dirty: false,
             focus,
             titlebar_pressed: false,
             list: ListState::new(0, ListAlignment::Top, px(240.)),
@@ -422,6 +439,7 @@ impl TodoApp {
         self.graph_generation += 1;
         self.error = None;
         self.editor = None;
+        self.zoom_full_page = false;
         self.open_after_save = None;
         self.selected = None;
         self.list_expansion.clear();
@@ -721,15 +739,64 @@ impl TodoApp {
         if self.surface.is_some() {
             return;
         }
+        let primary = (key.modifiers.platform || key.modifiers.control)
+            && !key.modifiers.alt
+            && !key.modifiers.shift;
+        if primary && key.key == "i" {
+            self.toggle_side_pane(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key.key == "f6" && !key.modifiers.modified() {
+            self.toggle_pane_focus(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.search_focused(window, cx) {
             return;
         }
-        if self.editor.is_some() {
-            if key.key == "escape" {
-                self.close_editor(window, cx);
+        if self.zoom_in_pane(window) && self.pane_separator_focus.is_focused(window) {
+            let delta = match key.key.as_str() {
+                "left" => Some(crate::ui::theme::Tokens::ZOOM_PANE_KEY_STEP),
+                "right" => Some(-crate::ui::theme::Tokens::ZOOM_PANE_KEY_STEP),
+                _ => None,
+            };
+            if let Some(delta) = delta {
+                self.nudge_zoom_pane_width(delta, window, cx);
                 cx.stop_propagation();
+                return;
             }
-            return;
+        }
+        let pane = self.editor.is_some();
+        if pane {
+            if key.key == "escape" {
+                let repeat_open = self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.repeat.is_some());
+                if repeat_open {
+                    if let Some(editor) = self.editor.as_mut() {
+                        editor.repeat = None;
+                    }
+                    cx.notify();
+                } else {
+                    self.close_editor(window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            // Beside the list, the list keeps its arrows and the Zoom follows the selection.
+            if !matches!(key.key.as_str(), "j" | "k" | "down" | "up")
+                || !self.zoom_in_pane(window)
+                || !self.focus.is_focused(window)
+                || self.zoom_typing(window, cx)
+                || self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.repeat.is_some())
+            {
+                return;
+            }
         }
         if key.modifiers.control || key.modifiers.platform || key.modifiers.alt {
             return;
@@ -754,7 +821,12 @@ impl TodoApp {
                     return;
                 };
                 match key {
-                    "j" | "k" | "down" | "up" => {}
+                    "j" | "k" | "down" | "up" => {
+                        if pane {
+                            self.show_editor(index, window, cx);
+                        }
+                        cx.notify();
+                    }
                     "e" | "enter" => self.show_editor(index, window, cx),
                     "o" => self.jump_to_source(self.tasks[index].id().clone(), cx),
                     "x" => self.update_graph(Some((index, Change::Complete)), cx),

@@ -1,9 +1,12 @@
 //! The task zoom's draft and planning inputs.
 
-use gpui::{Context, Entity, Focusable, KeyDownEvent, Subscription, Window, prelude::*};
+use gpui::{
+    Context, Entity, Focusable, KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Subscription,
+    Window, prelude::*, px,
+};
 use gpui_component::input::{InputEvent, TextareaState};
 use logseq_graph::domain::PlanningKind;
-use logseq_todo::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskId};
+use logseq_todo::tasks::{Cadence, Change, Repeat, RepeatUnit, TaskId, View};
 
 use super::components::task::MetaField;
 use super::components::task::{RepeatEditorAction, repeat_target};
@@ -13,6 +16,7 @@ use super::components::task::{RepeatEditorAction, repeat_target};
 const MAX_REPEAT_COUNT: u32 = 999;
 
 use super::TodoApp;
+use super::theme::Tokens;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AfterSave {
@@ -32,6 +36,8 @@ pub(super) struct Editor {
     pub(super) parked: Vec<super::outliner::BlockDraft>,
     /// Empty fields the reader asked to see in the metadata line.
     pub(super) revealed: Vec<MetaField>,
+    /// Escape already saved the title before blurring its field.
+    pub(super) title_escape: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,9 +135,20 @@ impl TodoApp {
             // Auto-grow geometry must reflow the zoom even before the title receives focus.
             cx.observe(&input, |_, _, cx| cx.notify()),
             cx.subscribe_in(&input, window, move |app, _, event, _, cx| match event {
-                InputEvent::Focus => cx.notify(),
+                InputEvent::Focus => {
+                    if let Some(editor) = app.editor.as_mut() {
+                        editor.title_escape = false;
+                    }
+                    cx.notify();
+                }
                 InputEvent::Blur if save_on_blur => {
-                    app.save_editor(false, cx);
+                    let escaped = app
+                        .editor
+                        .as_mut()
+                        .is_some_and(|editor| std::mem::take(&mut editor.title_escape));
+                    if !escaped {
+                        app.save_editor(false, cx);
+                    }
                     cx.notify();
                 }
                 InputEvent::Blur => cx.notify(),
@@ -147,6 +164,7 @@ impl TodoApp {
             block: None,
             parked: Vec::new(),
             revealed: Vec::new(),
+            title_escape: false,
             _subscriptions: subscriptions,
         });
         self.focus.focus(window, cx);
@@ -195,6 +213,8 @@ impl TodoApp {
                 return false;
             }
             self.editor = None;
+            self.zoom_full_page = false;
+            self.pane_resizing = false;
         }
         self.draft_shown = Some(draft.task.clone());
         self.open_editor(index, Some(draft.text), window, cx);
@@ -327,8 +347,234 @@ impl TodoApp {
             return;
         }
         self.editor = None;
+        self.zoom_full_page = false;
+        self.pane_resizing = false;
+        self.pane_resize_dirty = false;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Wide enough that a full-page Zoom can return to the pane and the pane can open.
+    pub(super) fn pane_available(&self, window: &Window) -> bool {
+        self.view != View::Calendar && window.viewport_size().width >= Tokens::ZOOM_PANE_MIN_WIDTH
+    }
+
+    /// Whether the open Zoom is drawn beside the list rather than over it.
+    pub(super) fn zoom_in_pane(&self, window: &Window) -> bool {
+        self.editor.is_some() && self.pane_available(window) && !self.zoom_full_page
+    }
+
+    /// The one source of truth for list-row and preview indentation, from the width the list
+    /// actually has rather than the whole viewport.
+    pub(super) fn list_narrow(&self, window: &Window) -> bool {
+        if self.zoom_in_pane(window) {
+            let room = Self::pane_room(window);
+            (room - self.zoom_pane_width(window)) < Tokens::ZOOM_LIST_NARROW_WIDTH
+        } else {
+            window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH
+        }
+    }
+
+    /// The room beside the sidebar, which the list and pane divide.
+    fn pane_room(window: &Window) -> Pixels {
+        (window.viewport_size().width - Tokens::SIDEBAR_WIDTH).max(px(0.))
+    }
+
+    /// The pane width when nothing has been dragged or nudged yet.
+    pub(super) fn default_zoom_pane_width(window: &Window) -> Pixels {
+        let room = Self::pane_room(window);
+        (room * Tokens::ZOOM_PANE_DEFAULT_FRACTION)
+            .min(room - Tokens::ZOOM_LIST_MIN_WIDTH)
+            .min(Tokens::ZOOM_PANE_MAX_WIDTH)
+    }
+
+    /// The clamped min and max pane width for this window's room.
+    pub(super) fn zoom_pane_width_limits(window: &Window) -> (Pixels, Pixels) {
+        let room = Self::pane_room(window);
+        let min = Tokens::ZOOM_PANE_MIN_WIDTH_PANE;
+        let max = (room * Tokens::ZOOM_PANE_MAX_FRACTION)
+            .min(room - Tokens::ZOOM_LIST_MIN_WIDTH)
+            .min(Tokens::ZOOM_PANE_MAX_WIDTH)
+            .max(min);
+        (min, max)
+    }
+
+    /// Hold a pane width inside what this window's room can give it.
+    pub(super) fn clamp_zoom_pane_width(window: &Window, width: Pixels) -> Pixels {
+        let (min, max) = Self::zoom_pane_width_limits(window);
+        width.clamp(min, max)
+    }
+
+    /// The pane's current width: the saved one, or the default formula.
+    pub(super) fn zoom_pane_width(&self, window: &Window) -> Pixels {
+        match self.config.zoom_pane_width {
+            Some(width) => Self::clamp_zoom_pane_width(window, px(width as f32)),
+            None => Self::default_zoom_pane_width(window),
+        }
+    }
+
+    fn set_zoom_pane_width(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let width = Self::clamp_zoom_pane_width(window, width);
+        let width = width.as_f32().round() as u32;
+        if self.config.zoom_pane_width != Some(width) {
+            self.config.zoom_pane_width = Some(width);
+            self.pane_resize_dirty = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn start_pane_resize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane_resizing = true;
+        self.pane_resize_dirty = false;
+        self.pane_separator_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn pane_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.pane_resizing {
+            return;
+        }
+        // A window shrunk below the pane threshold mid-drag must not save a width computed
+        // against the new, narrower room.
+        if event.pressed_button != Some(MouseButton::Left) || !self.zoom_in_pane(window) {
+            self.finish_pane_resize(window, cx);
+            return;
+        }
+        let width = window.viewport_size().width - event.position.x;
+        self.set_zoom_pane_width(width, window, cx);
+    }
+
+    pub(super) fn pane_mouse_up(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.pane_resizing {
+            self.finish_pane_resize(window, cx);
+        }
+    }
+
+    fn finish_pane_resize(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.pane_resizing = false;
+        if !self.zoom_in_pane(window) {
+            self.pane_resize_dirty = false;
+            cx.notify();
+            return;
+        }
+        if std::mem::take(&mut self.pane_resize_dirty) {
+            let width = self.config.zoom_pane_width;
+            self.save_config(
+                |config| config.zoom_pane_width = width,
+                "error-save-settings",
+            );
+        }
+        cx.notify();
+    }
+
+    /// Move the divider by one keyboard step, saving the new width at once.
+    pub(super) fn nudge_zoom_pane_width(
+        &mut self,
+        delta: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.zoom_pane_width(window);
+        let clamped = Self::clamp_zoom_pane_width(window, before + delta);
+        if clamped == before {
+            return;
+        }
+        let width = clamped.as_f32().round() as u32;
+        if self.config.zoom_pane_width != Some(width) {
+            self.save_config(
+                |config| config.zoom_pane_width = Some(width),
+                "error-save-settings",
+            );
+            cx.notify();
+        }
+    }
+
+    /// Return the pane to the default formula and forget the dragged width.
+    pub(super) fn reset_zoom_pane_width(&mut self, cx: &mut Context<Self>) {
+        if self.config.zoom_pane_width.is_some() {
+            self.save_config(
+                |config| config.zoom_pane_width = None,
+                "error-save-settings",
+            );
+            cx.notify();
+        }
+    }
+
+    /// Toggle the side pane: close it, open the selected task in it, or return a full-page Zoom
+    /// to it on a wide window.
+    pub(super) fn toggle_side_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface.is_some() || !self.pane_available(window) {
+            return;
+        }
+        if self.editor.is_some() {
+            if self.zoom_in_pane(window) {
+                self.close_editor(window, cx);
+            } else {
+                self.zoom_full_page = false;
+                self.focus.focus(window, cx);
+                cx.notify();
+            }
+            return;
+        }
+        if let Some(index) = self.step_selection("enter", cx) {
+            self.zoom_full_page = false;
+            self.show_editor(index, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Move keyboard focus between the list and the side pane.
+    pub(super) fn toggle_pane_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.zoom_in_pane(window) {
+            return;
+        }
+        // Anything inside the pane (its container, title/outline inputs, buttons, menus) or on
+        // the divider counts as pane focus; everything else, including list buttons and the held
+        // draft notice, is list-side focus and goes to the pane in one press.
+        let in_pane = self.pane_focus.contains_focused(window, cx)
+            || self.pane_focus.is_focused(window)
+            || self.pane_separator_focus.is_focused(window)
+            || self.zoom_typing(window, cx);
+        if in_pane {
+            self.focus.focus(window, cx);
+        } else {
+            self.pane_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// From the pane: show this task as the full-page Zoom.
+    pub(super) fn open_full_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() && self.pane_available(window) {
+            self.zoom_full_page = true;
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// From the full-page Zoom on a wide window: return this task to the side pane.
+    pub(super) fn open_in_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() && self.pane_available(window) {
+            self.zoom_full_page = false;
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The Zoom's title or one of its blocks has the keyboard.
+    pub(super) fn zoom_typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.editor.as_ref().is_some_and(|editor| {
+            editor.input.read(cx).focus_handle(cx).is_focused(window)
+                || editor
+                    .block
+                    .as_ref()
+                    .is_some_and(|draft| draft.input.read(cx).focus_handle(cx).is_focused(window))
+        })
     }
 
     pub(super) fn editor_key_down(
@@ -353,7 +599,12 @@ impl TodoApp {
                     cx.stop_propagation();
                 }
                 "escape" => {
-                    self.close_editor(window, cx);
+                    // First Escape leaves the title editor; the next one closes the Zoom.
+                    if let Some(editor) = self.editor.as_mut() {
+                        editor.title_escape = true;
+                    }
+                    self.save_editor(false, cx);
+                    self.focus.focus(window, cx);
                     cx.stop_propagation();
                 }
                 _ => {}

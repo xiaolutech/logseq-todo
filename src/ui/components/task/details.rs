@@ -43,6 +43,10 @@ pub(in crate::ui) enum TaskDetailsEvent {
     EditRepeat,
     /// One change inside the hand-written repeat editor.
     RepeatEditor(RepeatEditorAction),
+    /// Show this task as the full-page Zoom instead of the pane beside the list.
+    OpenFullPage,
+    /// Return this task to the side pane on a wide window.
+    OpenInPane,
 }
 
 /// A field of the metadata line, shown once it is set or the reader asks for it.
@@ -92,7 +96,7 @@ fn next_occurrence(
     }
 }
 
-/// The task Zoom page. The caller owns the drafts, planning
+/// The task Zoom, a whole page or a pane beside the list. The caller owns the drafts, planning
 /// inputs and resolved outline.
 #[derive(IntoElement)]
 pub(in crate::ui) struct TaskDetails {
@@ -102,6 +106,10 @@ pub(in crate::ui) struct TaskDetails {
     pub page: String,
     pub view: String,
     pub trail: Vec<Crumb>,
+    /// Shown beside the list, which stays the way back, so the header offers only a close.
+    pub pane: bool,
+    /// Wide enough that the full-page Zoom can return to the side pane.
+    pub pane_available: bool,
     pub outline: Vec<OutlineRow>,
     pub draft: Option<OutlineDraft>,
     pub revealed: Vec<MetaField>,
@@ -245,33 +253,70 @@ fn directive_preview(draft: &str) -> Option<(&str, &str)> {
 }
 
 impl TaskDetails {
-    /// The way out and the outline path: `← Page › … › parent`.
+    /// The way out and the outline path: `← Page › … › parent`, or the path and a close in a pane.
     fn header(&self) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let back = format!("{} {}", lang.text("back-to-list"), self.view);
-        div()
+        // One close control, used on the left of a full-page trail or on the right of a pane.
+        let (close_icon, close_label) = if self.pane {
+            ("icons/close.svg", lang.text("back-to-list"))
+        } else {
+            ("icons/arrow-left.svg", back)
+        };
+        let close = Button::new("close-details")
+            .debug_selector(|| "close-details".into())
+            .small()
+            .ghost()
+            .icon(Icon::empty().path(close_icon))
+            .accessibility_label(close_label.clone())
+            .tooltip(close_label)
+            .on_click(self.on_event.listener(TaskDetailsEvent::Close));
+        let source = div().flex_1().min_w_0().child(TaskSource {
+            page: self.page.clone(),
+            trail: self.trail.clone(),
+            locale: lang,
+            palette: p,
+            on_select: self.on_event.map(TaskDetailsEvent::Select),
+        });
+        let mut row = div()
             .flex()
             .items_center()
             .gap_2()
             .h(px(52.))
             .px_5()
-            .flex_shrink_0()
-            .child(
-                Button::new("close-details")
-                    .small()
-                    .ghost()
-                    .icon(Icon::empty().path("icons/arrow-left.svg"))
-                    .accessibility_label(back.clone())
-                    .tooltip(back)
-                    .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
-            )
-            .child(div().flex_1().min_w_0().child(TaskSource {
-                page: self.page.clone(),
-                trail: self.trail.clone(),
-                locale: lang,
-                palette: p,
-                on_select: self.on_event.map(TaskDetailsEvent::Select),
-            }))
+            .flex_shrink_0();
+        if self.pane {
+            let full_page = lang.text("open-full-page");
+            row = row
+                .child(source)
+                .child(
+                    Button::new("open-full-page")
+                        .debug_selector(|| "open-full-page".into())
+                        .small()
+                        .ghost()
+                        .icon(Icon::empty().path("icons/maximize-2.svg"))
+                        .accessibility_label(full_page.clone())
+                        .tooltip(full_page)
+                        .on_click(self.on_event.listener(TaskDetailsEvent::OpenFullPage)),
+                )
+                .child(close);
+        } else {
+            row = row.child(close).child(source);
+            if self.pane_available {
+                let in_pane = lang.text("open-in-pane");
+                row = row.child(
+                    Button::new("open-in-pane")
+                        .debug_selector(|| "open-in-pane".into())
+                        .small()
+                        .ghost()
+                        .icon(Icon::empty().path("icons/panel-right.svg"))
+                        .accessibility_label(in_pane.clone())
+                        .tooltip(in_pane)
+                        .on_click(self.on_event.listener(TaskDetailsEvent::OpenInPane)),
+                );
+            }
+        }
+        row
     }
 
     fn status_control(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {

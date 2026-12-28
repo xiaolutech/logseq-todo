@@ -30,6 +30,8 @@ use crate::ui::updates::{restart_action, restart_copy};
 use crate::ui::widgets::glyph;
 use crate::ui::workflow::Workflow;
 use crate::update::VERSION;
+#[cfg(test)]
+use gpui_base::TestSupportExt as _;
 
 /// What a choice does when it is picked.
 type OnPick = Box<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -488,6 +490,7 @@ impl TodoApp {
     pub(super) fn settings_page(
         &self,
         p: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let lang = self.locale;
@@ -627,6 +630,32 @@ impl TodoApp {
                 }
             }));
 
+        // Show what the pane actually uses on this window, so a saved width that is clamped by
+        // the current window's room is not mistaken for the rendered width.
+        let pane_value = if config.zoom_pane_width.is_some() {
+            format!(
+                "{} px",
+                self.zoom_pane_width(window).as_f32().round() as u32
+            )
+        } else {
+            lang.text("settings-pane-width-value")
+        };
+        let pane_reset = Button::new("settings-pane-width-reset")
+            .debug_selector(|| "settings-pane-width-reset".into())
+            .small()
+            .ghost()
+            .disabled(config.zoom_pane_width.is_none())
+            .label(lang.text("settings-pane-width-reset"))
+            .on_click(cx.listener(|app, _, _, cx| app.reset_zoom_pane_width(cx)));
+        let pane_value_node = div()
+            .id("settings-pane-width-value")
+            .debug_selector(|| "settings-pane-width-value".into())
+            .aria_value(pane_value.clone())
+            .text_size(Tokens::TEXT_SMALL)
+            .text_color(rgb(p.muted))
+            .child(pane_value);
+        #[cfg(test)]
+        let pane_value_node = pane_value_node.test_support();
         let appearance = self.settings_section(
             "settings-appearance",
             vec![
@@ -646,6 +675,18 @@ impl TodoApp {
                     lang.text("settings-language"),
                     None,
                     self.choices("settings-language", languages, p),
+                    p,
+                ),
+                self.settings_row(
+                    lang.text("settings-pane-width"),
+                    Some(lang.text("settings-pane-width-hint")),
+                    div()
+                        .debug_selector(|| "settings-pane-width".into())
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(pane_value_node)
+                        .child(pane_reset),
                     p,
                 ),
             ],

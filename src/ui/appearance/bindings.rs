@@ -36,11 +36,12 @@ impl TodoApp {
         index: usize,
         hierarchy: TaskHierarchy,
         preview: Option<&PreviewGroup>,
+        narrow: bool,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let task = &self.tasks[index];
-        let preview = preview.map(|group| self.child_preview(group, 0, p, cx));
+        let preview = preview.map(|group| self.child_preview(group, 0, narrow, p, cx));
         let motion = self.row_motion(task);
         let view_task = motion.map_or(task, |motion| &motion.before);
         TaskRow {
@@ -55,6 +56,7 @@ impl TodoApp {
             status_options: self.status_options(),
             selected: self.selected.as_ref() == Some(task.id()),
             compact: self.compact,
+            narrow,
             depth: hierarchy.depth,
             progress: hierarchy.progress,
             expanded: (hierarchy.children > 0 || preview.is_some())
@@ -88,6 +90,7 @@ impl TodoApp {
         &self,
         group: &PreviewGroup,
         base_depth: usize,
+        narrow: bool,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> ChildPreview {
@@ -118,6 +121,7 @@ impl TodoApp {
             start: group.start,
             hidden: group.hidden,
             base_depth,
+            narrow,
             locale: self.locale,
             palette: p,
             on_open: self
@@ -141,7 +145,13 @@ impl TodoApp {
         })
     }
 
-    pub(super) fn details(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn details(
+        &self,
+        pane: bool,
+        pane_available: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(editor) = self.editor.as_ref() else {
             return div().id("task-details-missing").into_any_element();
         };
@@ -169,6 +179,8 @@ impl TodoApp {
             page: page_label(task, self.locale),
             view: self.locale.view(self.view),
             trail,
+            pane,
+            pane_available,
             outline: outline_rows(task, &self.tasks),
             draft: editor.block.as_ref().map(BlockDraft::view),
             revealed: editor.revealed.clone(),
@@ -198,6 +210,8 @@ impl TodoApp {
                 TaskDetailsEvent::RepeatEditor(action) => {
                     ViewAction::RepeatEditor(id.clone(), action)
                 }
+                TaskDetailsEvent::OpenFullPage => ViewAction::OpenFullPage,
+                TaskDetailsEvent::OpenInPane => ViewAction::OpenInPane,
             }),
         }
         .into_any_element()
@@ -391,6 +405,11 @@ fn shortcuts(lang: Locale) -> Vec<Shortcut> {
     } else {
         "Ctrl+F"
     };
+    let toggle_pane = if cfg!(target_os = "macos") {
+        "⌘I"
+    } else {
+        "Ctrl+I"
+    };
     [
         ("j/k ↑↓", lang.text("shortcut-move")),
         ("x", lang.text("shortcut-complete")),
@@ -401,6 +420,8 @@ fn shortcuts(lang: Locale) -> Vec<Shortcut> {
         ("c", lang.view(View::Calendar)),
         ("/", lang.text("shortcut-search")),
         (focus_search, lang.text("shortcut-focus-search")),
+        (toggle_pane, lang.text("shortcut-toggle-pane")),
+        ("F6", lang.text("shortcut-focus-pane")),
         ("Esc", lang.text("shortcut-clear-search")),
         ("d", lang.text("settings-density")),
     ]

@@ -797,13 +797,14 @@ fn switching_tasks_with_an_unsaved_title_saves_and_opens_the_clicked_task(
 }
 
 #[gpui::test]
-fn zoom_task_ancestors_are_crumbs_that_zoom_in(cx: &mut gpui::TestAppContext) {
+fn wide_zoom_opens_beside_the_list_and_task_ancestors_zoom_in(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 
     let (_graph, view, mut window) = open_rooted_graph(
         cx,
         "- DOING Parent\n  - A note\n    - TODO Child\n      - Detail\n",
     );
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
     window.update(|window, cx| {
         view.update(cx, |app, cx| {
             let child = app
@@ -815,6 +816,13 @@ fn zoom_task_ancestors_are_crumbs_that_zoom_in(cx: &mut gpui::TestAppContext) {
         });
     });
     window.run_until_parked();
+    let list = window
+        .debug_bounds("task-list-viewport")
+        .expect("the list stays");
+    let pane = window
+        .debug_bounds("zoom-pane")
+        .expect("the zoom opens in a pane");
+    assert!(list.right() <= pane.left(), "{list:?} {pane:?}");
     assert!(window.debug_bounds("task-trail-page").is_some());
     let parent = window
         .debug_bounds("task-trail-task")
@@ -830,6 +838,31 @@ fn zoom_task_ancestors_are_crumbs_that_zoom_in(cx: &mut gpui::TestAppContext) {
             "a crumb does not move the list's selection"
         );
     });
+    window.simulate_keystrokes("j");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.selected.as_ref(),
+            Some(&app.editor.as_ref().unwrap().task),
+            "beside the list, the Zoom follows the list's selection"
+        );
+    });
+    window.simulate_resize(gpui::size(
+        crate::ui::theme::Tokens::ZOOM_PANE_MIN_WIDTH,
+        px(800.),
+    ));
+    window.run_until_parked();
+    let list = window.debug_bounds("task-list-viewport").unwrap();
+    assert!(window.debug_bounds("zoom-pane").is_some());
+    assert!(
+        list.size.width >= crate::ui::theme::Tokens::ZOOM_LIST_MIN_WIDTH,
+        "the list keeps room for its rows at the narrowest pane width: {list:?}"
+    );
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.run_until_parked();
+    assert!(window.debug_bounds("zoom-pane").is_none());
+    assert!(window.debug_bounds("task-list-viewport").is_none());
 }
 
 #[gpui::test]
@@ -2116,4 +2149,1095 @@ fn row_selector(index: usize) -> &'static str {
     .get(index)
     .copied()
     .expect("these tests keep fewer than six task rows")
+}
+
+#[gpui::test]
+fn wide_pane_resizes_by_drag_and_keyboard_and_persists_the_width(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, px, size};
+
+    let (tmp, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    let config_file = tmp.path().join("config.json");
+    window.update(|_, cx| {
+        view.update(cx, |app, _| app.config_file = Some(config_file.clone()));
+    });
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j");
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+
+    let pane = window.debug_bounds("zoom-pane").expect("wide window pane");
+    assert_eq!(pane.size.width, px(638.), "default formula at 1400px");
+    let separator = window
+        .debug_bounds("zoom-pane-separator")
+        .expect("the divider is painted");
+    let at = separator.center();
+    window.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::default());
+    window.simulate_mouse_move(
+        point(at.x - px(40.), at.y),
+        Some(gpui::MouseButton::Left),
+        Modifiers::default(),
+    );
+    window.simulate_mouse_up(
+        point(at.x - px(40.), at.y),
+        gpui::MouseButton::Left,
+        Modifiers::default(),
+    );
+    window.run_until_parked();
+    let pane = window.debug_bounds("zoom-pane").unwrap();
+    assert_eq!(pane.size.width, px(678.), "dragging left grows the pane");
+    assert_eq!(
+        Config::load_from(&config_file).zoom_pane_width,
+        Some(678),
+        "the dragged width is written to settings"
+    );
+
+    // The divider is keyboard-focusable and nudges by a fixed step.
+    let separator = window.debug_bounds("zoom-pane-separator").unwrap();
+    window.simulate_click(separator.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_keystrokes("left");
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(694.),
+        "Left widens the pane"
+    );
+    assert_eq!(Config::load_from(&config_file).zoom_pane_width, Some(694));
+
+    // The saved width is read back by a fresh launch.
+    let (tasks, root) = window.update(|_, cx| {
+        let app = view.read(cx);
+        (app.tasks.clone(), app.root.clone())
+    });
+    let saved = Config::load_from(&config_file);
+    let (_view, mut reopened) = window_view(cx, |window, cx| {
+        let mut app = TodoApp::with_config(
+            Locale::resolve(None),
+            fixture_clock,
+            saved,
+            Some(config_file),
+            window,
+            cx,
+        );
+        app.tasks = tasks;
+        app.root = root;
+        app
+    });
+    reopened.simulate_resize(size(px(1400.), px(800.)));
+    reopened.run_until_parked();
+    reopened.update(|window, cx| {
+        _view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    reopened.run_until_parked();
+    assert_eq!(
+        reopened.debug_bounds("zoom-pane").unwrap().size.width,
+        px(694.),
+        "the width survives a restart"
+    );
+}
+
+#[gpui::test]
+fn wide_pane_toggle_full_page_escape_hatch_and_focus_move(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, size};
+
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j");
+    for keys in ["ctrl-i", "cmd-i"] {
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("zoom-pane").is_some(),
+            "{keys} opens the side pane"
+        );
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("zoom-pane").is_none(),
+            "{keys} closes the side pane"
+        );
+    }
+
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    let full = window.debug_bounds("open-full-page").expect("escape hatch");
+    window.simulate_click(full.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("zoom-pane").is_none(),
+        "the full page replaces the split"
+    );
+    assert!(
+        window.debug_bounds("open-in-pane").is_some(),
+        "the full page offers the way back to the pane"
+    );
+    let back = window.debug_bounds("open-in-pane").unwrap();
+    window.simulate_click(back.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(window.debug_bounds("zoom-pane").is_some());
+    assert!(window.debug_bounds("open-full-page").is_some());
+
+    // F6 moves focus between the list and the pane; j/k only follows while the list has focus.
+    window.simulate_keystrokes("f6");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.pane_focus.is_focused(window), "F6 focuses the pane");
+        assert!(!app.focus.is_focused(window));
+    });
+    window.simulate_keystrokes("j");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.tasks[app.task_index(app.selected.as_ref().unwrap()).unwrap()].title,
+            "First task",
+            "j in the pane does not move the list selection"
+        );
+        assert_eq!(
+            app.tasks[app.task_index(&app.editor.as_ref().unwrap().task).unwrap()].title,
+            "First task"
+        );
+    });
+    window.simulate_keystrokes("f6");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(view.read(cx).focus.is_focused(window), "F6 returns to list");
+    });
+    window.simulate_keystrokes("j");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.tasks[app.task_index(app.selected.as_ref().unwrap()).unwrap()].title,
+            "Second task"
+        );
+        assert_eq!(
+            app.tasks[app.task_index(&app.editor.as_ref().unwrap().task).unwrap()].title,
+            "Second task",
+            "j in the list follows into the pane"
+        );
+    });
+
+    // First Escape leaves the title field; the next closes the pane back to the list.
+    let title = window
+        .debug_bounds("zoom-title-editor")
+        .expect("the title field");
+    window.simulate_click(title.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_input("!");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.zoom_typing(window, cx));
+        assert_eq!(
+            app.tasks
+                .iter()
+                .find(|task| task.title.starts_with("Second task"))
+                .unwrap()
+                .title,
+            "Second task",
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_some(), "first Escape keeps the Zoom open");
+        assert!(!app.zoom_typing(window, cx), "the title field is left");
+        assert!(app.focus.is_focused(window));
+    });
+    assert!(window.debug_bounds("zoom-pane").is_some());
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none(), "second Escape closes the pane");
+        assert!(app.focus.is_focused(window), "focus returns to the list");
+    });
+    assert!(window.debug_bounds("zoom-pane").is_none());
+}
+
+#[gpui::test]
+fn wide_pane_does_not_follow_jk_while_detail_controls_are_open(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, size};
+
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING [#A] First task\n  SCHEDULED: <2026-12-01 Tue>\n- DOING Second task\n  SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let id = window.update(|_, cx| view.read(cx).editor.as_ref().unwrap().task.clone());
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| app.open_repeat_editor(&id, cx));
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("repeat-editor").is_some());
+    window.simulate_keystrokes("j");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.tasks[app.task_index(&id).unwrap()].title, "First task");
+        assert_eq!(app.editor.as_ref().unwrap().task, id);
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.as_ref().unwrap().repeat.is_none());
+        assert!(!app.zoom_typing(window, cx));
+    });
+    assert!(window.debug_bounds("repeat-editor").is_none());
+
+    // A priority menu has focus while open; j must not change the task behind it.
+    let priority = window.debug_bounds("priority-flag-content").unwrap();
+    window.simulate_click(priority.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("task-picker-surface").is_some(),
+        "the priority menu is open"
+    );
+    let before = window.update(|_, cx| {
+        let app = view.read(cx);
+        (
+            app.selected.clone(),
+            app.editor.as_ref().unwrap().task.clone(),
+        )
+    });
+    window.simulate_keystrokes("j");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected, before.0);
+        assert_eq!(app.editor.as_ref().unwrap().task, before.1);
+    });
+}
+
+#[gpui::test]
+fn wide_pane_caps_and_centers_the_list_on_ultrawide(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    window.simulate_resize(size(px(2400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let list = window.debug_bounds("task-list-viewport").unwrap();
+    let row = window.debug_bounds("task-row-0").unwrap();
+    assert!(list.size.width > crate::ui::theme::Tokens::LIST_COLUMN_WIDTH);
+    assert!(
+        row.size.width <= px(700.),
+        "row content stays inside the capped column: {row:?}"
+    );
+    let row_center = (row.left() + row.right()) / 2.;
+    let list_center = (list.left() + list.right()) / 2.;
+    assert!(
+        (row_center - list_center).as_f32().abs() <= 1.5,
+        "the capped column is centered: {row:?} in {list:?}"
+    );
+}
+
+#[gpui::test]
+fn wide_pane_deep_nesting_fits_at_the_narrowest_width(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    let source: String = (0..8)
+        .map(|level| format!("{}- DOING Level {level}\n", "  ".repeat(level)))
+        .collect();
+    let (_graph, view, mut window) = open_rooted_graph(cx, &source);
+    let ids: Vec<_> = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .map(|task| task.id().clone())
+            .collect()
+    });
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            for id in ids {
+                app.list_expansion.insert(id, true);
+            }
+            cx.notify();
+        });
+    });
+    window.simulate_resize(size(px(1180.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let first = window.debug_bounds("task-row-0").unwrap();
+    let last = window.debug_bounds("task-row-7").unwrap();
+    let list = window.debug_bounds("task-list-viewport").unwrap();
+    assert!(
+        (last.left() - first.left()).as_f32() <= 3.0 * 26.0 + 0.5,
+        "narrow pane mode caps indentation: {first:?} -> {last:?}"
+    );
+    assert!(
+        last.right() <= list.right() + px(0.5),
+        "the deepest row stays inside the list: {last:?} in {list:?}"
+    );
+}
+
+#[gpui::test]
+fn wide_pane_keeps_the_previous_task_when_the_selected_one_has_a_held_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::size;
+
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let first = window.update(|_, cx| view.read(cx).editor.as_ref().unwrap().task.clone());
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let second = app.tasks[1].id().clone();
+            app.recovered_drafts
+                .push(draft_for_first_task(app, "held draft"));
+            app.recovered_drafts[0].task = second;
+            cx.notify();
+        });
+    });
+    window.simulate_keystrokes("j");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.tasks[app.task_index(app.selected.as_ref().unwrap()).unwrap()].title,
+            "Second task",
+            "the list selection still moves"
+        );
+        assert_eq!(
+            app.editor.as_ref().unwrap().task,
+            first,
+            "the pane stays on the task it may edit"
+        );
+    });
+}
+
+#[gpui::test]
+fn calendar_keeps_full_page_zoom_on_wide_windows(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Calendar, window, cx);
+            app.show_editor(0, window, cx);
+        });
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("zoom-pane").is_none());
+    assert!(window.debug_bounds("task-zoom").is_some());
+}
+
+#[gpui::test]
+fn resetting_the_pane_width_from_settings_restores_the_default(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    cx.update(gpui_component::init);
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config.json");
+    let config = Config {
+        zoom_pane_width: Some(520),
+        ..Config::default()
+    };
+    config.save_to(&file).unwrap();
+    let (app, mut window) = window_view(cx, |window, cx| {
+        TodoApp::with_config(
+            Locale::resolve(None),
+            fixture_clock,
+            Config::load_from(&file),
+            Some(file.clone()),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        app.update(cx, |app, cx| app.open_settings(window, cx));
+    });
+    window.run_until_parked();
+    let reset = window
+        .debug_bounds("settings-pane-width-reset")
+        .expect("the reset action is on the settings page");
+    window.simulate_click(reset.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(app.read(cx).config.zoom_pane_width, None);
+    });
+    assert_eq!(Config::load_from(&file).zoom_pane_width, None);
+}
+
+/// Tabs until `id` is the focused control, so a test can start from a list-side child control
+/// rather than from the list root.
+fn tab_until_focused(window: &mut gpui::VisualTestContext, id: &'static str) {
+    for _ in 0..64 {
+        let focused = window.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &id.into())
+                .expect("control is painted")
+                .focused()
+                == Some(true)
+        });
+        if focused {
+            return;
+        }
+        window.simulate_keystrokes("tab");
+    }
+    panic!("{id:?} was not reachable by Tab");
+}
+
+#[gpui::test]
+fn narrow_preview_indentation_uses_the_same_list_width_as_rows(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    let notes: String = (1..=8)
+        .map(|level| format!("{}- Note {level}\n", "  ".repeat(level)))
+        .collect();
+    let source = format!("- DOING Parent\n{notes}");
+    let (_graph, view, mut window) = open_rooted_graph(cx, &source);
+    window.simulate_resize(size(px(1180.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+
+    let first = window
+        .debug_bounds("task-child-0")
+        .expect("first preview note");
+    let deepest = window
+        .debug_bounds("task-child-7")
+        .expect("eighth preview note");
+    let list = window.debug_bounds("task-list-viewport").unwrap();
+    assert!(
+        (deepest.left() - first.left()).as_f32() <= 3.0 * 26.0,
+        "narrow split caps preview indentation: {first:?} -> {deepest:?}"
+    );
+    assert!(
+        deepest.right() <= list.right() + px(0.5),
+        "preview stays inside the narrow list: {deepest:?} in {list:?}"
+    );
+
+    // A roomier split window has a list wider than the narrow threshold and restores full indent.
+    window.simulate_resize(size(px(1700.), px(800.)));
+    window.run_until_parked();
+    let first = window.debug_bounds("task-child-0").unwrap();
+    let deepest = window.debug_bounds("task-child-7").unwrap();
+    let list = window.debug_bounds("task-list-viewport").unwrap();
+    assert!(
+        (deepest.left() - first.left()).as_f32() > 3.0 * 26.0,
+        "a roomy list keeps deeper preview indentation: {first:?} -> {deepest:?}"
+    );
+    assert!(
+        deepest.right() <= list.right() + px(0.5),
+        "preview still fits: {deepest:?} in {list:?}"
+    );
+}
+
+#[gpui::test]
+fn roomier_split_window_keeps_deep_task_row_indentation(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    let source: String = (0..8)
+        .map(|level| format!("{}- DOING Level {level}\n", "  ".repeat(level)))
+        .collect();
+    let (_graph, view, mut window) = open_rooted_graph(cx, &source);
+    let ids: Vec<_> = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .map(|task| task.id().clone())
+            .collect()
+    });
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            for id in ids {
+                app.list_expansion.insert(id, true);
+            }
+            cx.notify();
+        });
+    });
+    window.simulate_resize(size(px(1700.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    let first = window.debug_bounds("task-row-0").unwrap();
+    let last = window.debug_bounds("task-row-7").unwrap();
+    let list = window.debug_bounds("task-list-viewport").unwrap();
+    assert!(
+        (last.left() - first.left()).as_f32() > 3.0 * 26.0,
+        "a 700px list is not capped to three indent levels: {first:?} -> {last:?}"
+    );
+    assert!(last.right() <= list.right() + px(0.5));
+}
+
+#[gpui::test]
+fn f6_moves_from_list_and_pane_child_controls_and_shows_pane_focus(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    window.simulate_resize(gpui::size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+
+    // A focused list-side child button goes to the pane in one press.
+    tab_until_focused(&mut window, "settings");
+    window.update(|window, cx| {
+        assert!(!view.read(cx).focus.is_focused(window));
+    });
+    window.simulate_keystrokes("f6");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(view.read(cx).pane_focus.is_focused(window));
+    });
+    assert!(
+        window.debug_bounds("zoom-pane-focus-ring").is_some(),
+        "keyboard focus on the pane is visible"
+    );
+
+    // A focused pane child (the title field) returns to the list root in one press.
+    let title = window.debug_bounds("zoom-title-editor").unwrap();
+    window.simulate_click(title.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(view.read(cx).zoom_typing(window, cx));
+    });
+    window.simulate_keystrokes("f6");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(view.read(cx).focus.is_focused(window));
+    });
+    assert!(window.debug_bounds("zoom-pane-focus-ring").is_none());
+
+    // The same one-press move works from the held draft notice's button.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.recovered_drafts
+                .push(draft_for_first_task(app, "held draft"));
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    tab_until_focused(&mut window, "copy-draft");
+    window.simulate_keystrokes("f6");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(view.read(cx).pane_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn zoom_pane_splitter_exposes_description_and_width_to_accessibility(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_graph, view, mut window) = open_rooted_graph(cx, "- DOING First task\n");
+    window.simulate_resize(gpui::size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+
+    let hint = Locale::resolve(None).text("resize-pane-hint");
+    let splitter = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"zoom-pane-separator".into())
+            .expect("the splitter is painted")
+    });
+    assert_eq!(splitter.role(), Some(gpui::Role::Splitter));
+    assert_eq!(splitter.description(), Some(hint.as_str()));
+    assert_eq!(splitter.numeric_value(), Some(638.));
+}
+
+#[gpui::test]
+fn saved_pane_width_clamps_to_the_current_window_and_restores_on_widen(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::size;
+
+    let (_graph, view, mut window) = open_rooted_graph(cx, "- DOING First task\n");
+    let _config_tmp = tempfile::tempdir().unwrap();
+    let config_file = _config_tmp.path().join("config.json");
+    std::fs::write(
+        &config_file,
+        serde_json::to_string_pretty(&Config {
+            zoom_pane_width: Some(1200),
+            ..Config::default()
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            app.config = Config::load_from(&config_file);
+            app.config_file = Some(config_file.clone());
+        });
+    });
+    window.simulate_resize(size(px(1180.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(480.),
+        "a saved width larger than the window is clamped to leave 460px for the list"
+    );
+
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(696.),
+        "clamped to the 60%/760px ceiling at 1400px"
+    );
+
+    window.simulate_resize(size(px(1800.), px(800.)));
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(760.),
+        "clamped to the absolute 760px ceiling"
+    );
+
+    // Below-min saved width and restore-on-widen with a width that fits.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.config.zoom_pane_width = Some(100);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(320.),
+        "saved width below the minimum is clamped up"
+    );
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.config.zoom_pane_width = Some(678);
+            cx.notify();
+        });
+    });
+    window.simulate_resize(size(px(1180.), px(800.)));
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(480.)
+    );
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(678.),
+        "the saved width comes back when the window widens"
+    );
+}
+
+#[gpui::test]
+fn divider_drag_clamps_double_click_resets_and_shrinking_mid_drag_does_not_save(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton, point, size};
+
+    let (tmp, view, mut window) = open_rooted_graph(cx, "- DOING First task\n");
+    let config_file = tmp.path().join("config.json");
+    window.update(|_, cx| {
+        view.update(cx, |app, _| app.config_file = Some(config_file.clone()));
+    });
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+
+    let separator = window.debug_bounds("zoom-pane-separator").unwrap();
+    let at = separator.center();
+    window.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    window.simulate_mouse_move(
+        point(px(1360.), at.y),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    window.simulate_mouse_up(
+        point(px(1360.), at.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(320.)
+    );
+    assert_eq!(Config::load_from(&config_file).zoom_pane_width, Some(320));
+
+    let separator = window.debug_bounds("zoom-pane-separator").unwrap();
+    let at = separator.center();
+    window.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    window.simulate_mouse_move(
+        point(px(20.), at.y),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    window.simulate_mouse_up(
+        point(px(20.), at.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(696.)
+    );
+    assert_eq!(Config::load_from(&config_file).zoom_pane_width, Some(696));
+
+    let separator = window.debug_bounds("zoom-pane-separator").unwrap();
+    let at = separator.center();
+    window.simulate_event(gpui::MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    window.simulate_event(gpui::MouseUpEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    window.run_until_parked();
+    assert_eq!(
+        Config::load_from(&config_file).zoom_pane_width,
+        None,
+        "double-click on the divider resets to the default"
+    );
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(638.)
+    );
+
+    // Start another drag, shrink below the threshold before release, and check nothing is saved.
+    let separator = window.debug_bounds("zoom-pane-separator").unwrap();
+    let at = separator.center();
+    window.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    window.simulate_mouse_move(
+        point(at.x - px(40.), at.y),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    window.simulate_resize(size(px(1040.), px(800.)));
+    window.run_until_parked();
+    window.simulate_mouse_up(
+        point(at.x - px(40.), at.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    window.run_until_parked();
+    assert_eq!(Config::load_from(&config_file).zoom_pane_width, None);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(!app.pane_resizing);
+        assert!(!app.pane_resize_dirty);
+    });
+}
+
+#[gpui::test]
+fn nudge_at_clamp_max_does_not_persist_a_default_width(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (tmp, view, mut window) = open_rooted_graph(cx, "- DOING First task\n");
+    let config_file = tmp.path().join("config.json");
+    window.update(|_, cx| {
+        view.update(cx, |app, _| app.config_file = Some(config_file.clone()));
+    });
+    window.simulate_resize(gpui::size(px(1180.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(480.)
+    );
+
+    let separator = window.debug_bounds("zoom-pane-separator").unwrap();
+    window.simulate_click(separator.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_keystrokes("left");
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(480.)
+    );
+    assert_eq!(
+        Config::load_from(&config_file).zoom_pane_width,
+        None,
+        "a nudge blocked by the clamp does not save a redundant width"
+    );
+}
+
+#[gpui::test]
+fn side_pane_toggle_is_a_noop_below_threshold_and_on_calendar(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    window.simulate_resize(size(px(1040.), px(800.)));
+    window.run_until_parked();
+    window.simulate_keystrokes("j");
+    for keys in ["ctrl-i", "cmd-i"] {
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+        window.update(|_, cx| assert!(view.read(cx).editor.is_none(), "{keys} below threshold"));
+    }
+
+    window.simulate_resize(size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            app.switch_view(View::Calendar, window, cx);
+        });
+    });
+    window.run_until_parked();
+    for keys in ["ctrl-i", "cmd-i"] {
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+        window.update(|_, cx| assert!(view.read(cx).editor.is_none(), "{keys} on Calendar"));
+        assert!(window.debug_bounds("zoom-pane").is_none());
+    }
+}
+
+#[gpui::test]
+fn full_page_escape_hatch_state_resets_when_the_zoom_closes(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (_graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING First task\n- DOING Second task\n");
+    window.simulate_resize(gpui::size(px(1400.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+
+    let full = window.debug_bounds("open-full-page").unwrap();
+    window.simulate_click(full.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(view.read(cx).zoom_full_page);
+    });
+    assert!(window.debug_bounds("zoom-pane").is_none());
+
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none());
+        assert!(
+            !app.zoom_full_page,
+            "closing the full-page Zoom clears the override"
+        );
+    });
+
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("zoom-pane").is_some(),
+        "reopening on a wide window returns to the side pane"
+    );
+    window.update(|_, cx| assert!(!view.read(cx).zoom_full_page));
+}
+
+#[gpui::test]
+fn settings_reset_changes_the_rendered_pane_width_and_shows_effective_width(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Modifiers;
+
+    let (tmp, view, mut window) = open_rooted_graph(cx, "- DOING First task\n");
+    let config_file = tmp.path().join("config.json");
+    window.update(|_, cx| {
+        view.update(cx, |app, _| {
+            app.config.zoom_pane_width = Some(520);
+            app.config_file = Some(config_file.clone());
+        });
+    });
+    window.simulate_resize(gpui::size(px(1180.), px(800.)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(480.)
+    );
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.open_settings(window, cx));
+    });
+    window.run_until_parked();
+    let shown = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"settings-pane-width-value".into())
+            .expect("the settings row shows the effective width")
+            .value()
+            == Some("480 px")
+    });
+    assert!(shown, "Settings shows the clamped effective width");
+
+    let reset = window.debug_bounds("settings-pane-width-reset").unwrap();
+    window.simulate_click(reset.center(), Modifiers::default());
+    window.run_until_parked();
+    assert_eq!(Config::load_from(&config_file).zoom_pane_width, None);
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.close_surface(window, cx));
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(480.),
+        "the default formula at 1180px is also 480px"
+    );
+
+    // At 1400px the same reset is visible: saved 520 vs default 638.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.config.zoom_pane_width = Some(520);
+            cx.notify();
+        });
+    });
+    window.simulate_resize(gpui::size(px(1400.), px(800.)));
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(520.)
+    );
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.open_settings(window, cx));
+    });
+    window.run_until_parked();
+    let reset = window.debug_bounds("settings-pane-width-reset").unwrap();
+    window.simulate_click(reset.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.close_surface(window, cx));
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("e");
+    window.run_until_parked();
+    assert_eq!(
+        window.debug_bounds("zoom-pane").unwrap().size.width,
+        px(638.),
+        "Settings Reset restores the default rendered width"
+    );
 }

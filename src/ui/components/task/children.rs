@@ -43,6 +43,8 @@ pub(in crate::ui) struct ChildPreview {
     pub start: usize,
     pub hidden: usize,
     pub base_depth: usize,
+    /// The list column is narrow enough that deep indentation would squeeze previewed prose.
+    pub narrow: bool,
     pub locale: Locale,
     pub palette: Palette,
     /// `⋯` on a note enters the task that owns it.
@@ -50,18 +52,20 @@ pub(in crate::ui) struct ChildPreview {
 }
 
 impl RenderOnce for ChildPreview {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
             row,
             lines,
             start,
             hidden,
             base_depth,
+            narrow,
             locale,
             palette: p,
             on_open,
         } = self;
 
+        let max_indent = if narrow { 3 } else { 8 };
         let has_rows = !lines.is_empty();
         let lines = lines.into_iter().enumerate().map(|(index, line)| {
             let index = start + index;
@@ -132,7 +136,7 @@ impl RenderOnce for ChildPreview {
                 id: ElementId::Name(format!("task-child-{row}-{index}").into()),
                 debug: format!("task-child-{index}"),
                 // The row already sits at its own depth; a level-1 note is one step further in.
-                depth: line.level as usize,
+                depth: (line.level as usize).min(max_indent),
                 group: group.clone(),
                 padding: 3.,
                 selected: false,
@@ -157,11 +161,6 @@ impl RenderOnce for ChildPreview {
                 .text_color(rgb(p.faint))
                 .child(locale.count("more-bullets", hidden))
         });
-        let max_indent = if window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH {
-            3
-        } else {
-            8
-        };
         div()
             .debug_selector(|| "task-children".into())
             .ml(px(base_depth.min(max_indent) as f32 * STEP))

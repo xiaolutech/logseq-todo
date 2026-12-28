@@ -135,6 +135,8 @@ pub struct Config {
     pub due_soon_days: i64,
     /// Days after today that Upcoming covers before Someday begins.
     pub upcoming_days: i64,
+    /// The side Zoom pane's width in logical pixels; `None` uses the default formula.
+    pub zoom_pane_width: Option<u32>,
 }
 
 impl Default for Config {
@@ -152,6 +154,7 @@ impl Default for Config {
             mcp: Mcp::default(),
             due_soon_days: horizon.due_soon(),
             upcoming_days: horizon.upcoming(),
+            zoom_pane_width: None,
         }
     }
 }
@@ -328,6 +331,7 @@ mod tests {
             },
             due_soon_days: 5,
             upcoming_days: 30,
+            zoom_pane_width: Some(520),
         };
 
         config.save_to(&file).unwrap();

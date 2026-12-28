@@ -58,6 +58,8 @@ pub(in crate::ui) struct TaskRow {
     pub status_options: StatusOptions,
     pub selected: bool,
     pub compact: bool,
+    /// The list column is narrow enough that deep indentation would squeeze the title.
+    pub narrow: bool,
     pub depth: usize,
     pub progress: Option<(usize, usize)>,
     pub expanded: Option<bool>,
@@ -85,8 +87,7 @@ impl RenderOnce for TaskRow {
         } else {
             task.title.clone()
         };
-        let narrow = window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH;
-        let max_indent = if narrow { 3 } else { 8 };
+        let max_indent = if self.narrow { 3 } else { 8 };
         let priority = task.priority();
         // A row without dates, progress or an activity stamp keeps one line: the metadata strip is
         // omitted instead of leaving an empty band under every task.

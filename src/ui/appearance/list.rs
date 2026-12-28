@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Render, WeakEntity, Window,
-    deferred, div, list, prelude::*, px, rgb,
+    AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Orientation, Render, Role,
+    WeakEntity, Window, deferred, div, list, prelude::*, px, rgb,
 };
-use gpui_component::InteractiveElementExt as _;
+#[cfg(test)]
+use gpui_base::TestSupportExt as _;
+use gpui_component::{InteractiveElementExt as _, tooltip::Tooltip};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
     presentation::{PreviewLine, TaskHierarchy, nest_task_groups, row_previews, task_hierarchy},
@@ -176,6 +178,7 @@ impl TodoApp {
         entry: Entry,
         previews: &[PreviewGroup],
         hierarchy_by_index: &HashMap<usize, TaskHierarchy>,
+        narrow: bool,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -191,7 +194,7 @@ impl TodoApp {
                 .into_any_element(),
             Entry::Task { index } => {
                 let primary = previews.first().filter(|group| group.owner == index);
-                let row = self.task_row(index, hierarchy_by_index[&index], primary, p, cx);
+                let row = self.task_row(index, hierarchy_by_index[&index], primary, narrow, p, cx);
                 let trailers = &previews[usize::from(primary.is_some())..];
                 if trailers.is_empty() {
                     row
@@ -199,7 +202,13 @@ impl TodoApp {
                     div()
                         .child(row)
                         .children(trailers.iter().map(|group| {
-                            self.child_preview(group, hierarchy_by_index[&group.owner].depth, p, cx)
+                            self.child_preview(
+                                group,
+                                hierarchy_by_index[&group.owner].depth,
+                                narrow,
+                                p,
+                                cx,
+                            )
                         }))
                         .into_any_element()
                 }
@@ -299,8 +308,9 @@ impl TodoApp {
             }))
             .on_double_click(|_, window, _| window.titlebar_double_click())
     }
-    fn task_list(&mut self, p: Palette, cx: &Context<Self>) -> Div {
+    fn task_list(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
         let rows = self.prepare_entries();
+        let narrow = self.list_narrow(window);
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
@@ -310,7 +320,7 @@ impl TodoApp {
                         .task_index()
                         .and_then(|index| rows.previews.get(&index))
                         .map_or(&[][..], Vec::as_slice);
-                    app.entry_row(entry, preview, &rows.hierarchy, p, cx)
+                    app.entry_row(entry, preview, &rows.hierarchy, narrow, p, cx)
                 } else {
                     app.heading_notices(rows.total, rows.completed, p, cx)
                         .into_any_element()
@@ -392,16 +402,104 @@ impl Render for TodoApp {
                 Surface::Cards => self.cards_page(p, window, cx).into_any_element(),
                 #[cfg(any(test, target_os = "macos"))]
                 Surface::About => self.about_page(p, cx).into_any_element(),
-                Surface::Settings => self.settings_page(p, cx).into_any_element(),
+                Surface::Settings => self.settings_page(p, window, cx).into_any_element(),
                 Surface::ReleaseNotes => self.release_notes_page(p, cx).into_any_element(),
             }
         } else if self.editor.is_some() {
-            self.details(p, cx)
+            if self.zoom_in_pane(window) {
+                let pane = self.zoom_pane_width(window);
+                let (min, max) = TodoApp::zoom_pane_width_limits(window);
+                let resizing = self.pane_resizing || self.pane_separator_focus.is_focused(window);
+                let hint = self.locale.text("resize-pane-hint");
+                let separator = div()
+                    .id("zoom-pane-separator")
+                    .debug_selector(|| "zoom-pane-separator".into())
+                    .track_focus(&self.pane_separator_focus)
+                    .tab_index(0)
+                    .tab_stop(true)
+                    .role(Role::Splitter)
+                    .aria_label(self.locale.text("resize-pane"))
+                    .aria_description(hint.clone())
+                    .aria_keyshortcuts("Left Right")
+                    .aria_orientation(Orientation::Vertical)
+                    .aria_numeric_value(pane.as_f32() as f64)
+                    .aria_min_numeric_value(min.as_f32() as f64)
+                    .aria_max_numeric_value(max.as_f32() as f64)
+                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                    .cursor_col_resize()
+                    .absolute()
+                    .top_0()
+                    .left(px(-2.5))
+                    .w(px(5.))
+                    .h_full()
+                    .flex()
+                    .justify_center()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|app, _: &gpui::MouseDownEvent, window, cx| {
+                            app.start_pane_resize(window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_double_click(cx.listener(|app, _: &gpui::ClickEvent, _, cx| {
+                        app.reset_zoom_pane_width(cx);
+                    }))
+                    .child(div().w(px(1.)).h_full().bg(rgb(if resizing {
+                        p.blue
+                    } else {
+                        p.line
+                    })));
+                #[cfg(test)]
+                let separator = separator.test_support();
+                let focus_ring = self.pane_focus.is_focused(window).then(|| {
+                    div()
+                        .debug_selector(|| "zoom-pane-focus-ring".into())
+                        .absolute()
+                        .inset(px(2.))
+                        .border_2()
+                        .border_color(rgb(p.blue))
+                });
+                div()
+                    .size_full()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.task_list(p, window, cx)),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(0.))
+                            .h_full()
+                            .flex_shrink_0()
+                            .child(separator),
+                    )
+                    .child(
+                        div()
+                            .id("zoom-pane")
+                            .debug_selector(|| "zoom-pane".into())
+                            .track_focus(&self.pane_focus)
+                            .tab_index(0)
+                            .tab_stop(true)
+                            .aria_label(self.locale.text("task-details"))
+                            .w(pane)
+                            .h_full()
+                            .flex_shrink_0()
+                            .when_some(focus_ring, |el, ring| el.child(ring))
+                            .child(self.details(true, true, p, cx)),
+                    )
+                    .into_any_element()
+            } else {
+                self.details(false, self.pane_available(window), p, cx)
+            }
         } else if self.view == View::Calendar {
             self.entries.clear();
             self.calendar(p, cx).into_any_element()
         } else {
-            self.task_list(p, cx).into_any_element()
+            self.task_list(p, window, cx).into_any_element()
         };
         let toast = if self.surface.is_some() {
             None
@@ -430,6 +528,23 @@ impl Render for TodoApp {
             }))
             .capture_key_down(cx.listener(Self::surface_key_down))
             .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_move(
+                cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
+                    app.pane_mouse_move(event, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _: &gpui::MouseUpEvent, window, cx| {
+                    app.pane_mouse_up(window, cx)
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|app, _: &gpui::MouseUpEvent, window, cx| {
+                    app.pane_mouse_up(window, cx)
+                }),
+            )
             .relative()
             .size_full()
             .flex()
