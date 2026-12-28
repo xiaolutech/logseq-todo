@@ -355,7 +355,11 @@ fn long_zoom_titles_fit_before_receiving_focus(cx: &mut gpui::TestAppContext) {
     window.simulate_keystrokes("j e");
     window.run_until_parked();
     let input = window.update(|_, cx| view.read(cx).editor.as_ref().unwrap().input.clone());
-    let before = window.update(|_, cx| input.read(cx).input_bounds().size.height);
+    let before = window
+        .debug_bounds("zoom-title-preview")
+        .expect("the rendered title wraps before focus")
+        .size
+        .height;
     window.update(|window, cx| input.update(cx, |input, cx| input.focus(window, cx)));
     window.run_until_parked();
     let after = window.update(|_, cx| input.read(cx).input_bounds().size.height);
@@ -2367,10 +2371,11 @@ fn wide_pane_toggle_full_page_escape_hatch_and_focus_move(cx: &mut gpui::TestApp
 
     // First Escape leaves the title field; the next closes the pane back to the list.
     let title = window
-        .debug_bounds("zoom-title-editor")
-        .expect("the title field");
+        .debug_bounds("zoom-title-preview")
+        .expect("the rendered title");
     window.simulate_click(title.center(), Modifiers::default());
     window.run_until_parked();
+    assert!(window.debug_bounds("zoom-title-editor").is_some());
     window.simulate_input("!");
     window.update(|window, cx| {
         let app = view.read(cx);
@@ -2798,7 +2803,7 @@ fn f6_moves_from_list_and_pane_child_controls_and_shows_pane_focus(cx: &mut gpui
     );
 
     // A focused pane child (the title field) returns to the list root in one press.
-    let title = window.debug_bounds("zoom-title-editor").unwrap();
+    let title = window.debug_bounds("zoom-title-preview").unwrap();
     window.simulate_click(title.center(), Modifiers::default());
     window.run_until_parked();
     window.update(|window, cx| {

@@ -133,7 +133,12 @@ impl RenderOnce for TaskDetails {
         let input = self.input.read(cx);
         let focus = input.focus_handle(cx);
         let draft = (!focus.is_focused(window)).then(|| input.value());
-        let preview = draft.as_deref().and_then(directive_preview);
+        let preview = draft.as_deref().map(title_preview);
+        // A plain title's preview has no body; only a block with lines under its headline
+        // renders the own-block preview.
+        let preview_body = preview
+            .map(|(_, body)| body)
+            .filter(|body| !body.is_empty());
         // Fixed header: top bar plus the centered title/chips column. It never scrolls.
         let header = div()
             .w_full()
@@ -184,52 +189,54 @@ impl RenderOnce for TaskDetails {
             .flex()
             .items_start()
             .justify_center()
-            .when(!self.task.fold().collapsed() || preview.is_some(), |el| {
-                el.child(
-                    div()
-                        .w_full()
-                        .max_w(Tokens::DETAILS_COLUMN_WIDTH)
-                        .px_6()
-                        .pb_10()
-                        .when_some(preview, |el, (_, body)| {
-                            el.child(
-                                div()
-                                    .ml(px(32.))
-                                    .mt_3()
-                                    .debug_selector(|| "zoom-own-preview".into())
-                                    .child(BlockText {
-                                        name: "zoom-own-preview".into(),
-                                        text: body.to_owned(),
-                                        clamp_prose: false,
-                                        locale: self.locale,
-                                        palette: p,
-                                    }),
-                            )
-                        })
-                        .when(!self.task.fold().collapsed(), |el| {
-                            el.child(div().mt_3().child(TaskOutline {
-                                locale: self.locale,
-                                rows: std::mem::take(&mut self.outline),
-                                root: self.task.id().clone(),
-                                draft: self.draft.take(),
-                                busy: self.busy,
-                                workflow: self.status_options.workflow,
-                                palette: p,
-                                on_select: self.on_event.map(TaskDetailsEvent::Select),
-                                on_change:
-                                    self.on_event.map(|(id, action)| {
+            .when(
+                !self.task.fold().collapsed() || preview_body.is_some(),
+                |el| {
+                    el.child(
+                        div()
+                            .w_full()
+                            .max_w(Tokens::DETAILS_COLUMN_WIDTH)
+                            .px_6()
+                            .pb_10()
+                            .when_some(preview_body, |el, body| {
+                                el.child(
+                                    div()
+                                        .ml(px(32.))
+                                        .mt_3()
+                                        .debug_selector(|| "zoom-own-preview".into())
+                                        .child(BlockText {
+                                            name: "zoom-own-preview".into(),
+                                            text: body.to_owned(),
+                                            clamp_prose: false,
+                                            locale: self.locale,
+                                            palette: p,
+                                        }),
+                                )
+                            })
+                            .when(!self.task.fold().collapsed(), |el| {
+                                el.child(div().mt_3().child(TaskOutline {
+                                    locale: self.locale,
+                                    rows: std::mem::take(&mut self.outline),
+                                    root: self.task.id().clone(),
+                                    draft: self.draft.take(),
+                                    busy: self.busy,
+                                    workflow: self.status_options.workflow,
+                                    palette: p,
+                                    on_select: self.on_event.map(TaskDetailsEvent::Select),
+                                    on_change: self.on_event.map(|(id, action)| {
                                         TaskDetailsEvent::EditSubtask(id, action)
                                     }),
-                                on_fold: self.on_event.map(|(block, collapsed)| {
-                                    TaskDetailsEvent::FoldBlock(block, collapsed)
-                                }),
-                                on_edit: self.on_event.map(|(owner, target)| {
-                                    TaskDetailsEvent::EditBlock(owner, target)
-                                }),
-                            }))
-                        }),
-                )
-            });
+                                    on_fold: self.on_event.map(|(block, collapsed)| {
+                                        TaskDetailsEvent::FoldBlock(block, collapsed)
+                                    }),
+                                    on_edit: self.on_event.map(|(owner, target)| {
+                                        TaskDetailsEvent::EditBlock(owner, target)
+                                    }),
+                                }))
+                            }),
+                    )
+                },
+            );
         div()
             .id("task-details")
             .debug_selector(|| "task-zoom".into())
@@ -242,14 +249,14 @@ impl RenderOnce for TaskDetails {
     }
 }
 
-fn directive_preview(draft: &str) -> Option<(&str, &str)> {
-    let mut sections = content_sections(draft);
-    match sections.next()? {
-        ContentSection::Directive(_) => Some(("", draft)),
-        ContentSection::Text(_) if sections.any(|s| matches!(s, ContentSection::Directive(_))) => {
-            draft.split_once('\n')
-        }
-        ContentSection::Text(_) => None,
+/// The read-only headline and the body below it.
+///
+/// A block that opens with a directive has no headline, so the whole block is body; any other
+/// block shows its first line as the title, rendered inline, and the remaining lines as body.
+fn title_preview(draft: &str) -> (&str, &str) {
+    match content_sections(draft).next() {
+        Some(ContentSection::Directive(_)) => ("", draft),
+        _ => draft.split_once('\n').unwrap_or((draft, "")),
     }
 }
 
