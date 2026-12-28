@@ -6,7 +6,9 @@ use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use tempfile::TempDir;
 
 use super::*;
-use crate::tasks::{Cadence, Change, Horizon, Repeat, RepeatUnit, TaskSearch, View};
+use crate::presentation::calendar_buckets;
+use crate::tasks::test_support::assert_no_app_properties;
+use crate::tasks::{Cadence, Change, DateKind, Horizon, Repeat, RepeatUnit, TaskSearch, View};
 
 fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
@@ -1438,30 +1440,6 @@ fn outliner_edits_write_notes_under_the_task() {
     );
 }
 
-/// Assert that no app bookkeeping property has entered any Markdown file in the graph.
-fn assert_no_app_properties(root: &Path) {
-    for entry in fs::read_dir(root.join("pages")).unwrap() {
-        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
-        for property in ["id::", "source::", "op::"] {
-            assert!(
-                !text.contains(property),
-                "{property} appeared in the no-UID graph:\n{text}"
-            );
-        }
-    }
-    if root.join("journals").is_dir() {
-        for entry in fs::read_dir(root.join("journals")).unwrap() {
-            let text = fs::read_to_string(entry.unwrap().path()).unwrap();
-            for property in ["id::", "source::", "op::"] {
-                assert!(
-                    !text.contains(property),
-                    "{property} appeared in the no-UID journal:\n{text}"
-                );
-            }
-        }
-    }
-}
-
 #[test]
 fn an_idless_task_can_be_edited_through_every_store_path_without_a_property_write() {
     let (_tmp, mut store, file) = fixture();
@@ -1526,6 +1504,30 @@ fn an_idless_task_can_be_edited_through_every_store_path_without_a_property_writ
             .iter()
             .any(|task| task.reference_id() == before_title)
     );
+    let before_stale_write = fs::read_to_string(&file).unwrap();
+    assert!(
+        store
+            .append_child(&before_title, "stale note", date(1))
+            .unwrap_err()
+            .downcast_ref::<StaleReference>()
+            .is_some(),
+        "a title edit must expire the old reference for append_child"
+    );
+    assert!(
+        store
+            .create_task(
+                NewTaskParent::Task(&before_title),
+                "Stale child",
+                TaskMarker::Todo,
+                date(1),
+            )
+            .err()
+            .expect("create_task with a stale parent must fail")
+            .downcast_ref::<StaleReference>()
+            .is_some(),
+        "a title edit must expire the old reference for create_task"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), before_stale_write);
     last_reference = renamed.reference_id();
 
     // Both MCP write paths address the same idless task and write only the caller's text.
@@ -1592,6 +1594,7 @@ fn an_external_rewrite_expires_an_idless_reference_and_never_aliases_a_neighbour
         .reload_paths(date(1), &[PathBuf::from("pages/Studio.md")])
         .unwrap()
         .unwrap();
+    assert_eq!(after.len(), 3);
     assert!(
         after.iter().all(|task| task.reference_id() != first_ref),
         "the rewritten block's reference stayed live"
@@ -1614,12 +1617,27 @@ fn an_external_rewrite_expires_an_idless_reference_and_never_aliases_a_neighbour
             .is_some(),
         "the rewritten block's reference must answer stale"
     );
+    assert!(
+        store
+            .create_task(
+                NewTaskParent::Task(&first_ref),
+                "Stale child",
+                TaskMarker::Todo,
+                date(1),
+            )
+            .err()
+            .expect("create_task with a stale parent must fail")
+            .downcast_ref::<StaleReference>()
+            .is_some(),
+        "the rewritten block's reference must answer stale for create_task"
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), rewritten);
 
     // Inserting a block above leaves the surviving blocks' own text intact; any old reference
     // still resolves only to content it named, never to the newly inserted neighbour.
     fs::write(&file, format!("- TODO Inserted above\n{rewritten}")).unwrap();
     let inserted = store.list(date(1), true).unwrap();
+    assert_eq!(inserted.len(), 4);
     let by_reference: HashMap<_, _> = after
         .iter()
         .map(|task| (task.reference_id(), task.block_text().to_owned()))
@@ -1641,6 +1659,7 @@ fn an_external_rewrite_expires_an_idless_reference_and_never_aliases_a_neighbour
     let twin_refs: Vec<_> = twins.iter().map(Task::reference_id).collect();
     fs::write(&file, "- TODO Same\n- TODO Same\n").unwrap();
     let shrunk = store.list(date(1), true).unwrap();
+    assert_eq!(shrunk.len(), 2);
     for reference in &twin_refs {
         assert!(
             shrunk.iter().all(|task| task.reference_id() != *reference),
@@ -1653,6 +1672,20 @@ fn an_external_rewrite_expires_an_idless_reference_and_never_aliases_a_neighbour
                 .downcast_ref::<StaleReference>()
                 .is_some(),
             "{reference} must answer stale"
+        );
+        assert!(
+            store
+                .create_task(
+                    NewTaskParent::Task(reference),
+                    "Stale child",
+                    TaskMarker::Todo,
+                    date(1),
+                )
+                .err()
+                .expect("create_task with a stale parent must fail")
+                .downcast_ref::<StaleReference>()
+                .is_some(),
+            "{reference} must answer stale for create_task"
         );
     }
     assert_eq!(
@@ -1704,4 +1737,144 @@ fn chained_reference_remaps_for_an_idless_task_point_straight_at_the_current_one
         assert!(store.append_child(reference, "late", date(1)).is_err());
     }
     assert_eq!(fs::read_to_string(&file).unwrap(), "- TODO Beta\n");
+}
+
+/// A created task is re-listed where the views and the calendar read it, for every parent
+/// variant and with no `id::` written on the way.
+#[test]
+fn create_task_places_every_parent_variant_in_views_and_the_calendar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("graph");
+    fs::create_dir_all(root.join("pages")).unwrap();
+    fs::create_dir_all(root.join("journals")).unwrap();
+    let page_file = root.join("pages/Studio.md");
+    let journal_file = root.join("journals/2026_12_03.md");
+    fs::write(&page_file, "- todos\n  - TODO Seeded\n").unwrap();
+    fs::write(&journal_file, "- todos\n  - TODO Journal seeded\n").unwrap();
+    let mut store = TaskStore::open_at(&root, &tmp.path().join("index.sqlite")).unwrap();
+    assert_no_app_properties(store.root());
+    let today = date(3);
+    let horizon = Horizon::default();
+
+    let page_root = store
+        .create_task(
+            NewTaskParent::Page("Studio"),
+            "Page root",
+            TaskMarker::Todo,
+            today,
+        )
+        .unwrap();
+    assert_eq!(page_root.page, "Studio");
+    assert_eq!(page_root.section, None);
+    assert!(page_root.id.starts_with("ephemeral:"));
+    let tasks = store.list(today, true).unwrap();
+    let page_task = tasks.iter().find(|task| task.title == "Page root").unwrap();
+    assert_eq!(page_task.page(), "Studio");
+    assert_eq!(page_task.journal_date(), None);
+    assert!(!View::Today.includes(page_task, today, horizon));
+    assert_eq!(page_task.calendar_dates().collect::<Vec<_>>(), []);
+
+    let page_section = store
+        .create_task(
+            NewTaskParent::Section {
+                page: "Studio",
+                section: "todos",
+            },
+            "Page section",
+            TaskMarker::Todo,
+            today,
+        )
+        .unwrap();
+    assert_eq!(page_section.page, "Studio");
+    assert_eq!(page_section.section.as_deref(), Some("todos"));
+    assert!(page_section.id.starts_with("ephemeral:"));
+    let page_text = fs::read_to_string(&page_file).unwrap();
+    let section_line = page_text
+        .lines()
+        .find(|line| line.contains("TODO Page section"))
+        .unwrap();
+    assert!(section_line.starts_with("  -"), "{page_text}");
+    let tasks = store.list(today, true).unwrap();
+    let page_section_task = tasks
+        .iter()
+        .find(|task| task.title == "Page section")
+        .unwrap();
+    assert_eq!(page_section_task.page(), "Studio");
+    assert_eq!(page_section_task.journal_date(), None);
+    assert!(!View::Today.includes(page_section_task, today, horizon));
+    assert_eq!(page_section_task.calendar_dates().collect::<Vec<_>>(), []);
+
+    let journal_root = store
+        .create_task(
+            NewTaskParent::Journal(today),
+            "Journal root",
+            TaskMarker::Todo,
+            today,
+        )
+        .unwrap();
+    assert_eq!(journal_root.section, None);
+    assert!(journal_root.id.starts_with("ephemeral:"));
+    let tasks = store.list(today, true).unwrap();
+    let journal_task = tasks
+        .iter()
+        .find(|task| task.title == "Journal root")
+        .unwrap();
+    assert_eq!(journal_task.journal_date(), Some(today));
+    assert_eq!(journal_task.page(), journal_root.page);
+    assert!(View::Today.includes(journal_task, today, horizon));
+    assert_eq!(
+        journal_task.calendar_dates().collect::<Vec<_>>(),
+        [(today, DateKind::Written)]
+    );
+    let journal_index = tasks
+        .iter()
+        .position(|task| task.title == "Journal root")
+        .unwrap();
+    let buckets = calendar_buckets(tasks.iter().enumerate());
+    assert!(
+        buckets[&today].contains(&(journal_index, DateKind::Written)),
+        "{buckets:?}"
+    );
+
+    let journal_section = store
+        .create_task(
+            NewTaskParent::JournalSection {
+                date: today,
+                section: "todos",
+            },
+            "Journal section",
+            TaskMarker::Todo,
+            today,
+        )
+        .unwrap();
+    assert_eq!(journal_section.section.as_deref(), Some("todos"));
+    assert!(journal_section.id.starts_with("ephemeral:"));
+    let journal_text = fs::read_to_string(&journal_file).unwrap();
+    let journal_section_line = journal_text
+        .lines()
+        .find(|line| line.contains("TODO Journal section"))
+        .unwrap();
+    assert!(journal_section_line.starts_with("  -"), "{journal_text}");
+    let tasks = store.list(today, true).unwrap();
+    let journal_section_task = tasks
+        .iter()
+        .find(|task| task.title == "Journal section")
+        .unwrap();
+    assert_eq!(journal_section_task.journal_date(), Some(today));
+    assert_eq!(journal_section_task.page(), journal_section.page);
+    assert!(View::Today.includes(journal_section_task, today, horizon));
+    assert_eq!(
+        journal_section_task.calendar_dates().collect::<Vec<_>>(),
+        [(today, DateKind::Written)]
+    );
+    let journal_section_index = tasks
+        .iter()
+        .position(|task| task.title == "Journal section")
+        .unwrap();
+    let buckets = calendar_buckets(tasks.iter().enumerate());
+    assert!(
+        buckets[&today].contains(&(journal_section_index, DateKind::Written)),
+        "{buckets:?}"
+    );
+    assert_no_app_properties(store.root());
 }

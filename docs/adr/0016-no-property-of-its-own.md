@@ -28,5 +28,6 @@ automatically; only the explicit jump-to-Logseq source link in ADR-0003 may assi
 user's action.
 
 The behavioral contract and its two identity layers are in ADR-0006's no-UID amendment; regression
-tests assert the absence of app properties in the written bytes in `src/tasks/store/tests.rs`,
+tests assert the absence of app properties in the written bytes, the retry non-idempotence of
+appends and creates, and the create-to-view/calendar chain in `src/tasks/store/tests.rs`,
 `src/mcp/tools.rs` and `tests/no_uid_reliability.rs`.

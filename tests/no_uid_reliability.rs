@@ -284,6 +284,7 @@ fn external_edits_on_an_idless_graph_expire_references_instead_of_aliasing() {
         .reload_paths(day(), &[std::path::PathBuf::from("pages/Studio.md")])
         .unwrap()
         .unwrap();
+    assert_eq!(after.len(), 4);
     // Content exactness: every old reference that still resolves names the block it was read
     // with, never a neighbour, and the rewritten block's reference is gone.
     assert!(after.iter().all(|task| task.reference_id() != first_ref));

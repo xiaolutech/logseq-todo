@@ -714,6 +714,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::tasks::test_support::assert_no_app_properties;
     use crate::tasks::{Change, TaskStore};
 
     fn day() -> NaiveDate {
@@ -732,7 +733,7 @@ mod tests {
     #[test]
     fn an_idless_task_has_a_hash_id_and_an_ephemeral_reference() {
         let source = "- TODO Write docs\n  - A note\n";
-        let (tmp, root, file) = graph(source);
+        let (tmp, root, _file) = graph(source);
         let index = tmp.path().join("index.sqlite");
         let mut store = TaskStore::open_at(&root, &index).unwrap();
         let task = store.list(day(), true).unwrap().remove(0);
@@ -745,7 +746,7 @@ mod tests {
         );
         assert_eq!(task.activity_key(), task.id().as_ref());
         assert_eq!(task.title_text(), "Write docs");
-        assert!(!std::fs::read_to_string(&file).unwrap().contains("id::"));
+        assert_no_app_properties(&root);
 
         // The hash id is a function of page, position and text, so a reload of unchanged bytes
         // reproduces it; the ephemeral reference is projection-scoped and survives that reload.
@@ -771,7 +772,7 @@ mod tests {
             after.reference_id()
         );
         assert_eq!(store.resolve_id(&task.reference_id()), after.reference_id());
-        assert!(!std::fs::read_to_string(&file).unwrap().contains("id::"));
+        assert_no_app_properties(&root);
     }
 
     #[test]
@@ -794,7 +795,7 @@ mod tests {
 
     #[test]
     fn a_hash_id_survives_an_index_rebuild_but_an_ephemeral_reference_does_not() {
-        let (tmp, root, file) = graph("- TODO Keep me\n");
+        let (tmp, root, _file) = graph("- TODO Keep me\n");
         let first_index = tmp.path().join("first.sqlite");
         let mut store = TaskStore::open_at(&root, &first_index).unwrap();
         let before = store.list(day(), true).unwrap().remove(0);
@@ -814,6 +815,6 @@ mod tests {
                 .iter()
                 .any(|task| task.reference_id() == before.reference_id())
         );
-        assert!(!std::fs::read_to_string(&file).unwrap().contains("id::"));
+        assert_no_app_properties(&root);
     }
 }

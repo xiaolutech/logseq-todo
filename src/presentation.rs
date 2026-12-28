@@ -1244,7 +1244,6 @@ mod tests {
             "- TODO Twin\n",
         );
         let (_tmp, tasks) = load(source);
-        assert!(!source.contains("id::"));
         for task in &tasks {
             assert!(task.id().as_ref().starts_with("block:"), "{}", task.id());
             assert!(task.reference_id().starts_with("ephemeral:"));
