@@ -1,5 +1,6 @@
 app-name = Logseq Todo
 open-task = Open task
+edit-task = Edit task
 expand-subtasks = Expand children
 collapse-subtasks = Collapse children
 language-name = English
@@ -224,7 +225,7 @@ error-folder-picker = Could not open the folder picker. You can pass the graph f
 error-record-activity = Task saved, but activity could not be recorded: { $detail }
 error-refresh = Could not refresh tasks: { $detail }
 skipped-pages = Could not read these files. Their tasks are not shown: { $files }
-error-watch-graph = Could not watch graph files. Use Refresh to load external changes: { $detail }
+error-watch-graph = Could not watch graph files. External changes from Logseq will not load automatically until the watcher is reconnected: { $detail }
 error-save-language = Could not save language preference: { $detail }
 error-save-theme = Could not save theme preference: { $detail }
 error-save-density = Could not save density preference: { $detail }
@@ -238,7 +239,7 @@ error-write-recovery = The task edit reached disk, but the page may have changed
 error-write-recovery-sync = The task edit reached disk, but the page may have changed at the same time and the recovery file could not be confirmed durable. Check the recovery file at { $path }.
 error-write-recovery-interrupted = Could not finish replacing the page. The previous version is available at { $path }.
 error-invalid-title = Enter non-empty task text.
-error-stale-task = This task changed in Logseq. Refresh the graph before editing it again.
+error-stale-task = This task changed in Logseq. Your unsaved text is kept as a draft.
 copy-draft = Copy unsaved draft
 error-task-metadata = Change priority or dates with the dedicated controls, not in task text.
 error-repeat-needs-date = Give the task a date before making it repeat.
@@ -365,3 +366,20 @@ settings-on = On
 settings-off = Off
 error-save-settings = Could not save settings: { $detail }
 error-mcp-listen = Could not start the MCP server: { $detail }
+
+draft-current-title = Logseq now has: { $title }
+open-draft-task = Open the conflicting task
+dismiss-draft = Dismiss draft
+draft-held = Unsaved text from a task changed in Logseq is kept here until you copy or dismiss it.
+draft-held-of = Showing draft { $shown }.
+move-draft = Next draft
+move-draft-hint = Show the other held draft.
+draft-kept-without-saving = This title holds your draft. Save with Cmd/Ctrl+Enter, or Esc to leave it here.
+watch-reconnect = Refresh & Reconnect
+shortcut-focus-search = Focus search
+# Shown above a card whose page changed outside the app, once the card is back at its prompt to be read from the page as it is now.
+cards-reread = This page changed outside the app. Read the card again before grading it.
+
+# Shown after a grade when a card left the review without one: its page was edited, or it was
+# graded somewhere else.
+cards-gone = A card changed or was removed outside the app and left the review.

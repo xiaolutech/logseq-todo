@@ -26,6 +26,7 @@ error-save-cards = 无法保存卡片设置：{ $detail }
 error-load-cards = 无法加载卡片：{ $detail }
 error-review-card = 无法保存复习记录：{ $detail }
 open-task = 打开任务
+edit-task = 编辑任务
 expand-subtasks = 展开子项
 collapse-subtasks = 收起子项
 language-name = 简体中文
@@ -215,7 +216,7 @@ error-folder-picker = 无法打开文件夹选择器。你可以通过命令行�
 error-record-activity = 已保存任务，但无法记录操作时间：{ $detail }
 error-refresh = 无法刷新任务：{ $detail }
 skipped-pages = 无法读取以下文件，暂不显示其中的任务：{ $files }
-error-watch-graph = 无法监控图谱文件。请手动刷新以加载外部更改：{ $detail }
+error-watch-graph = 无法监控图谱文件。重新连接文件监控前，Logseq 中的外部更改不会自动加载：{ $detail }
 error-save-language = 无法保存语言设置：{ $detail }
 error-save-theme = 无法保存主题设置：{ $detail }
 error-save-density = 无法保存密度设置：{ $detail }
@@ -229,7 +230,7 @@ error-write-recovery = 任务修改已写入，但页面可能同时被更改。
 error-write-recovery-sync = 任务修改已写入，但页面可能同时被更改，且无法确认恢复文件已持久保存。请先检查恢复文件 { $path }。
 error-write-recovery-interrupted = 未能完成替换页面。之前的版本保存在 { $path }。
 error-invalid-title = 请输入非空的任务内容。
-error-stale-task = 此任务已在 Logseq 中更改，请刷新图谱后重试。
+error-stale-task = 此任务已在 Logseq 中更改，未保存的内容已保留为草稿。
 copy-draft = 复制未保存的草稿
 error-task-metadata = 请使用专用控件修改优先级或日期，而不是在任务内容中修改。
 error-repeat-needs-date = 先给这条任务一个日期，它才能重复。
@@ -327,3 +328,20 @@ settings-on = 开
 settings-off = 关
 error-save-settings = 无法保存设置：{ $detail }
 error-mcp-listen = 无法启动 MCP 服务：{ $detail }
+
+draft-current-title = Logseq 中当前为：{ $title }
+open-draft-task = 打开冲突的任务
+dismiss-draft = 丢弃草稿
+draft-held = Logseq 中改动过的任务留下了未保存的内容，复制或丢弃后才会消失。
+draft-held-of = 正在查看第 { $shown } 份草稿。
+move-draft = 下一份草稿
+move-draft-hint = 查看另一份保留的草稿。
+draft-kept-without-saving = 此标题中是你的草稿。按 Cmd/Ctrl+Enter 保存，按 Esc 则留在原处。
+watch-reconnect = 刷新并重连
+shortcut-focus-search = 聚焦搜索
+# Shown above a card whose page changed outside the app, once the card is back at its prompt to be read from the page as it is now.
+cards-reread = 此页面已在应用外更改。请重新查看卡片后再评分。
+
+# Shown after a grade when a card left the review without one: its page was edited, or it was
+# graded somewhere else.
+cards-gone = 有卡片在应用外被修改或删除，已退出本次复习。

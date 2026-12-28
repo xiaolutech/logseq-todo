@@ -27,7 +27,7 @@ Download from [Releases](https://github.com/xiaolutech/logseq-todo/releases) or 
 | macOS (Apple silicon) | `Logseq-Todo-vX.Y.Z-macos-aarch64.zip` | Unzip it, then move `Logseq Todo.app` to Applications |
 | Windows (x64) | `Logseq-Todo-vX.Y.Z-windows-x86_64-setup.exe` | Run the installer; it installs for the current user and needs no administrator rights |
 
-The [nightly prerelease](https://github.com/xiaolutech/logseq-todo/releases/tag/nightly) contains
+The [nightly prerelease](https://github.com/xiaolutech/logseq-todo/releases?q=nightly&expanded=true) contains
 development builds for both platforms and is not offered by the auto-updater. Both the release and
 nightly macOS builds are Developer ID signed and notarized. The Windows installer is not code-signed
 yet, so SmartScreen warns before it runs.

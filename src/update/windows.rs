@@ -79,6 +79,20 @@ impl Installed {
     }
 }
 
+#[cfg(test)]
+impl Installed {
+    /// A stand-in for a UI test that replaces the launch itself; it is never started.
+    pub(crate) fn for_test() -> Self {
+        Self {
+            staging: tempfile::tempdir().unwrap(),
+            installation: Installation {
+                directory: PathBuf::new(),
+                scope: "/CURRENTUSER",
+            },
+        }
+    }
+}
+
 fn clean_stale_installers(root: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(root) else {
         return;

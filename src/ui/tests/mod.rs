@@ -8,6 +8,7 @@ mod completed;
 mod concurrent;
 mod editor;
 mod focus;
+mod leave;
 mod notices;
 mod performance;
 mod queue;
@@ -252,8 +253,6 @@ fn refresh(
     view: &Entity<TodoApp>,
     window: &mut gpui::VisualTestContext,
 ) {
-    use gpui::{point, size};
-
     std::fs::write(page_path(tmp), source).unwrap();
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
@@ -262,9 +261,10 @@ fn refresh(
             app.apply_external(tasks, cx);
         });
     });
-    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
-        view.clone().into_element()
-    });
+    // Draw the window's own element, not the view: a window rooted under
+    // `gpui_component::Root` lays its view out in a second frame, and drawing the view here would
+    // leave that frame holding an arena this draw cleared.
+    window.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn ids_by_title(
@@ -278,6 +278,37 @@ fn ids_by_title(
             .map(|task| (task.title.clone(), task.id().clone()))
             .collect()
     })
+}
+
+/// The conflict-recovery draft the app holds for the first listed task, tagged the way a refused
+/// title save tags it: its text, task and the graph currently open.
+fn draft_for_first_task(app: &TodoApp, text: &str) -> RecoveredDraft {
+    RecoveredDraft {
+        graph: app.root.clone().expect("a graph is open"),
+        task: app.tasks[0].id().clone(),
+        text: text.to_owned(),
+        edit: u64::MAX,
+    }
+}
+
+/// The draft held for `task`, as a test reads it.
+fn held_draft<'a>(app: &'a TodoApp, task: &TaskId) -> Option<&'a RecoveredDraft> {
+    app.recovered_drafts
+        .iter()
+        .find(|draft| &draft.task == task)
+}
+
+/// Every held draft's text, in the order the conflicts happened.
+fn held_draft_texts(app: &TodoApp) -> Vec<String> {
+    app.recovered_drafts
+        .iter()
+        .map(|draft| draft.text.clone())
+        .collect()
+}
+
+/// Whether the last painted frame contains the control with this element id.
+fn painted(window: &mut gpui::VisualTestContext, id: &'static str) -> bool {
+    window.update(|window, _| gpui_base::test_support::find(window, &[], &id.into()).is_some())
 }
 
 /// The graph [`graph`] wrote, opened in a window of a chosen size.

@@ -1,6 +1,6 @@
 [package]
 name = "logseq-todo"
-version = "0.9.11"
+version = "0.9.14"
 edition = "2024"
 publish = false
 default-run = "logseq-todo"
@@ -18,7 +18,7 @@ gpui-platform = { package = "gpui_platform", version = "=0.3.0", features = ["fo
 hex = "0.4"
 include_dir = "0.7.4"
 jiff = "1"
-logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "8cfc3ae4ddcbe51abdbc84c89d03cb5990cfdbbb" }
+logseq-graph = { git = "https://github.com/xiaolutech/logseq-graph", rev = "a450d8da4e052cd5605b5cd94ddcdb107d2afa4d" }
 notify = "9"
 percent-encoding = "2.3"
 semver = "1"
@@ -42,8 +42,8 @@ windows-registry = "0.101.0"
 [dev-dependencies]
 fluent-syntax = "=0.12.0"
 gpui = { version = "=0.3.0", features = ["test-support"] }
-gpui-base = { version = "=1.0.0", features = ["test-support"] }
-gpui-component = { version = "=1.0.0", features = ["test-support"] }
+gpui-base = { version = "=1.1.0", features = ["test-support"] }
+gpui-component = { version = "=1.1.0", features = ["test-support"] }
 tempfile = "=3.27.0"
 
 # Named in the manifest so a release build leaves it out: maturin packages every binary of the

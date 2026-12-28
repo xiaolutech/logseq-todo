@@ -49,12 +49,7 @@ impl Workflow {
         }
     }
 
-    pub(super) fn choices(
-        self,
-        current: TaskMarker,
-        waiting: bool,
-        detail: bool,
-    ) -> Vec<TaskMarker> {
+    pub(super) fn choices(self, current: TaskMarker, waiting: bool) -> Vec<TaskMarker> {
         let [first, second] = self.pair();
         let current = status_group(current);
         [
@@ -69,8 +64,7 @@ impl Workflow {
         ]
         .into_iter()
         .filter(|&marker| match marker {
-            TaskMarker::Canceled => detail,
-            TaskMarker::Done => true,
+            TaskMarker::Done | TaskMarker::Canceled => true,
             TaskMarker::Waiting if waiting => true,
             _ => marker == current || marker == first || marker == second,
         })
@@ -86,20 +80,20 @@ mod tests {
     #[test]
     fn choices_keep_the_exact_current_status_outside_the_workflow() {
         assert_eq!(
-            Workflow::Todo.choices(Now, false, false),
-            [Todo, Doing, Now, Done]
+            Workflow::Todo.choices(Now, false),
+            [Todo, Doing, Now, Done, Canceled]
         );
         assert_eq!(
-            Workflow::Todo.choices(Wait, false, false),
-            [Todo, Doing, Waiting, Done]
+            Workflow::Todo.choices(Wait, false),
+            [Todo, Doing, Waiting, Done, Canceled]
         );
         assert_eq!(
-            Workflow::Now.choices(InProgress, true, true),
+            Workflow::Now.choices(InProgress, true),
             [Later, Now, Waiting, InProgress, Done, Canceled]
         );
         assert_eq!(
-            Workflow::Now.choices(Canceled, false, false),
-            [Later, Now, Done]
+            Workflow::Now.choices(Canceled, false),
+            [Later, Now, Done, Canceled]
         );
         assert_eq!(Workflow::Now.toggle(Todo), None);
         assert_eq!(Workflow::Now.toggle(Now), Some(Later));

@@ -7,18 +7,35 @@ use std::{
 };
 
 use chrono::NaiveDate;
-use gpui::Context;
+use gpui::{Context, Window};
 use logseq_graph::engine::WriteError;
 use logseq_todo::mcp;
 use logseq_todo::tasks::{
     Card, Change, Horizon, SourceAssignment, StatusUndo, Task, TaskEditError, TaskId, TaskStore,
-    View, write_error,
+    View, stale_page, write_error,
 };
 
-use super::{TodoApp, activity::Activity, command, command::Command, watch};
+use super::{TodoApp, activity::Activity, cards::CardScope, command, command::Command, watch};
+
+/// Where the app goes once the open editor's draft has been written and the queue has drained.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Leave {
+    /// Leave the app: the menu's Quit or a native window close.
+    Quit,
+    /// Open another graph.
+    Open(PathBuf),
+    /// Restart into the installed update.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Restart,
+}
 
 impl TodoApp {
     /// Whether any work is queued or running; every disabled control and loading line reads this.
+    #[cfg(test)]
+    pub(super) fn busy_for_test(&self) -> bool {
+        self.busy()
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.in_flight || !self.pending.is_empty()
     }
@@ -27,6 +44,104 @@ impl TodoApp {
     /// this only between commands; `root` is set once the first read succeeds and is never taken.
     pub(super) fn graph_open(&self) -> bool {
         self.root.is_some()
+    }
+
+    /// Whether leaving now would drop something: a held recovered draft only the clipboard can
+    /// keep, work still queued or running, or the open Zoom's uncommitted draft.
+    pub(super) fn has_unsaved_work(&self, cx: &Context<Self>) -> bool {
+        !self.recovered_drafts.is_empty()
+            || self.busy()
+            || self.drafts_waiting(None)
+            || self.editor.as_ref().is_some_and(|editor| {
+                editor.block.is_some()
+                    || (!self.editor_has_pending_title_sync(cx)
+                        && self.task_index(&editor.task).is_some_and(|index| {
+                            editor.input.read(cx).value().trim()
+                                != self.tasks[index].editable_text()
+                        }))
+            })
+    }
+
+    /// Ask to leave the current graph or the app, writing the open Zoom before going.
+    ///
+    /// Nothing is torn down here: the request waits on [`Self::leave`] until [`Self::pump`] has
+    /// drained the queue and the last draft has landed. A held recovered draft can only be kept
+    /// by copying or dismissing it, so the request is refused and the draft stays on screen.
+    /// Returns whether the leave was accepted.
+    pub(super) fn request_leave(&mut self, leave: Leave, cx: &mut Context<Self>) -> bool {
+        if !self.recovered_drafts.is_empty() {
+            if self.surface.take().is_some() {
+                cx.notify();
+            }
+            return false;
+        }
+        if self.leave.is_some() {
+            return false;
+        }
+        self.close_block(cx);
+        self.leave = Some(leave);
+        self.pump(cx);
+        true
+    }
+
+    /// Carry out the pending leave once the queue is empty: save any newer title draft first.
+    fn settle_leave(&mut self, cx: &mut Context<Self>) {
+        let Some(leave) = self.leave.clone() else {
+            return;
+        };
+        if !self.recovered_drafts.is_empty() {
+            self.leave = None;
+            cx.notify();
+            return;
+        }
+        // The Zoom stays live while the leave waits, so an outline block can be opened and typed
+        // into after the leave was asked for; typing queues nothing until `close_block` commits
+        // it. Commit it now and wait for the write before leaving, or the text would be dropped.
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.block.is_some())
+        {
+            self.close_block(cx);
+            if self.busy() {
+                return;
+            }
+        }
+        // A write queued when the leave was asked for may have landed already, leaving a newer
+        // draft in the field. A title an external refresh changed is not ours to write back.
+        if !self.editor_has_pending_title_sync(cx) && self.save_editor(true, cx) {
+            return;
+        }
+        self.leave = None;
+        match leave {
+            Leave::Quit => {
+                #[cfg(test)]
+                {
+                    self.quit_completed = true;
+                }
+                cx.quit();
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Leave::Restart => self.launch_update_restart(cx),
+            Leave::Open(path) => {
+                // Switching graphs resyncs the search placeholder, which needs a window; the next
+                // frame opens the graph instead of acting on a context this completion lacks.
+                self.open_graph_after_save = Some(path);
+                cx.notify();
+            }
+        }
+    }
+
+    /// The native window is about to close: allow it when there is nothing to write, otherwise
+    /// write first and quit through the same leave path once the write lands.
+    pub(super) fn should_close_window(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.leave.is_some() || self.has_unsaved_work(cx) {
+            if self.leave.is_none() {
+                self.request_leave(Leave::Quit, cx);
+            }
+            return false;
+        }
+        true
     }
 
     /// Queues one command and lets the worker take it if it is idle.
@@ -47,20 +162,8 @@ impl TodoApp {
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
         while !self.in_flight {
             let Some(command) = self.pending.pop_front() else {
-                if self.quit_after_save {
-                    if self.external_draft.is_some() {
-                        self.quit_after_save = false;
-                        return;
-                    }
-                    if !self.editor_has_pending_title_sync(cx) && self.save_editor(cx) {
-                        return;
-                    }
-                    self.quit_after_save = false;
-                    #[cfg(test)]
-                    {
-                        self.quit_completed = true;
-                    }
-                    cx.quit();
+                if self.leave.is_some() {
+                    self.settle_leave(cx);
                 }
                 return;
             };
@@ -78,6 +181,8 @@ impl TodoApp {
                             if let Some(editor) = &mut self.editor {
                                 editor.after_save = None;
                             }
+                            // The draft did not land and is back on screen: do not leave it behind.
+                            self.leave = None;
                         }
                         continue;
                     };
@@ -86,7 +191,9 @@ impl TodoApp {
                     };
                     let target = self.tasks[index].clone();
                     self.in_flight = true;
-                    self.spawn_edit(store, target, change, cx);
+                    self.next_edit += 1;
+                    let edit = self.next_edit;
+                    self.spawn_edit(store, target, change, edit, cx);
                 }
                 Command::Jump(id) => {
                     let Some(index) = self.task_index(&id) else {
@@ -137,14 +244,19 @@ impl TodoApp {
                         continue;
                     };
                     self.in_flight = true;
-                    self.spawn_cards(store, None, cx);
+                    // A deck read feeds the list, not a review's queue, so it names no session.
+                    let scope = CardScope {
+                        generation: self.graph_generation,
+                        session: None,
+                    };
+                    self.spawn_cards(store, None, scope, cx);
                 }
-                Command::ReviewCard { card, score } if self.config.cards_enabled => {
+                Command::ReviewCard { card, score, scope } if self.config.cards_enabled => {
                     let Some(store) = self.store.take() else {
                         continue;
                     };
                     self.in_flight = true;
-                    self.spawn_cards(store, Some((card, score)), cx);
+                    self.spawn_cards(store, Some((card, score)), scope, cx);
                 }
                 Command::LoadCards | Command::ReviewCard { .. } => {}
                 Command::Mcp { request, reply } => match &request.kind {
@@ -293,6 +405,9 @@ impl TodoApp {
         if let Some(editor) = &mut self.editor {
             remap_id(&mut editor.task);
         }
+        for draft in &mut self.recovered_drafts {
+            remap_id(&mut draft.task);
+        }
         self.list_expansion = std::mem::take(&mut self.list_expansion)
             .into_iter()
             .map(|(mut id, expanded)| {
@@ -321,9 +436,10 @@ impl TodoApp {
 
     fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let today = (self.clock)().date_naive();
+        let start_watch = self.watch;
         let operation = cx.background_executor().spawn(async move {
             let path = dunce::canonicalize(path)?;
-            let watcher = watch::watch(&path);
+            let watcher = start_watch(&path);
             let mut store = TaskStore::open(&path)?;
             let tasks = store.list(today, false)?;
             let activity = Activity::open(store.root());
@@ -337,17 +453,13 @@ impl TodoApp {
                 app.opening = None;
                 match result {
                     Ok((store, tasks, activity, watcher, workflow)) => {
-                        app.watcher = None;
                         let root = store.root().to_owned();
-                        match watcher {
-                            Ok((watcher, events)) => {
-                                app.watcher = Some((watcher, watch::listen(root, events, cx)));
-                            }
-                            Err(error) => {
-                                app.error = Some(app.locale.error("error-watch-graph", error));
-                            }
-                        }
-                        if let Err(error) = crate::last_graph::save(store.root()) {
+                        app.install_watcher(root, watcher, cx);
+                        // Tests open throwaway graphs; remembering one would point the next
+                        // launch at a directory the test deletes.
+                        if !cfg!(test)
+                            && let Err(error) = crate::last_graph::save(store.root())
+                        {
                             app.error = Some(app.locale.error("error-save-last-graph", error));
                         }
                         app.root = Some(store.root().to_owned());
@@ -355,7 +467,7 @@ impl TodoApp {
                         app.store = Some(store);
                         app.workflow = Default::default();
                         app.apply_workflow(workflow);
-                        if app.config.cards_enabled && !app.quit_after_save {
+                        if app.config.cards_enabled && app.leave.is_none() {
                             command::enqueue(&mut app.pending, Command::LoadCards);
                         }
                         app.tasks = tasks;
@@ -382,6 +494,83 @@ impl TodoApp {
         .detach();
     }
 
+    /// Installs the watcher for the open graph, or records why it could not start.
+    ///
+    /// A watcher failure lives in `watch_failure`, not `error`: a manual refresh clears a
+    /// transient error, but only a newly installed watcher proves external changes sync again.
+    pub(super) fn install_watcher(
+        &mut self,
+        root: PathBuf,
+        watcher: notify::Result<(watch::Watch, watch::Events)>,
+        cx: &mut Context<Self>,
+    ) {
+        match watcher {
+            Ok((watcher, events)) => {
+                self.watcher = Some((watcher, watch::listen(root, events, cx)));
+                self.watch_failure = None;
+            }
+            Err(error) => {
+                self.watcher = None;
+                self.watch_failure = Some(self.locale.error("error-watch-graph", error));
+            }
+        }
+    }
+
+    /// Re-arms the file watcher for the open graph and reloads the graph in full.
+    ///
+    /// Starting a watcher can block while the platform registers every directory under the root
+    /// (inotify walks the tree), so the starter runs on the background executor like `spawn_open`,
+    /// and never on the UI thread. Its result is installed only if the same graph is still open:
+    /// a reader can switch graphs while the watcher is being created, and a watcher for the
+    /// previous graph must never be installed over the new one.
+    ///
+    /// The reload is queued as usual and starts even when the watcher still cannot start, so the
+    /// click always brings the list up to date; the persistent notice stays until a watcher is
+    /// actually installed.
+    pub(super) fn reconnect_watcher(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone().filter(|_| self.opening.is_none()) else {
+            return;
+        };
+        let generation = self.graph_generation;
+        let start_watch = self.watch;
+        let operation = cx.background_executor().spawn(async move {
+            let watcher = start_watch(&root);
+            (root, watcher)
+        });
+        cx.spawn(async move |this, cx| {
+            let (root, watcher) = operation.await;
+            this.update(cx, |app, cx| {
+                if app.install_watcher_if_current(generation, root, watcher, cx) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.update_graph(None, cx);
+    }
+
+    /// Installs a watcher that was started for `root` at `generation`, if that is still the open
+    /// graph, and queues the full reload that follows a reconnect.
+    ///
+    /// Returns whether the watcher was accepted. A result for a graph the reader has since left is
+    /// dropped: installing it would watch the old graph and clear or overwrite the new graph's
+    /// health.
+    pub(super) fn install_watcher_if_current(
+        &mut self,
+        generation: u64,
+        root: PathBuf,
+        watcher: notify::Result<(watch::Watch, watch::Events)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.graph_generation != generation || self.root.as_ref() != Some(&root) {
+            return false;
+        }
+        self.install_watcher(root, watcher, cx);
+        self.update_graph(None, cx);
+        true
+    }
+
     /// Queues an edit of the task at `index`, or a full refresh when no change is given.
     pub(super) fn update_graph(&mut self, change: Option<(usize, Change)>, cx: &mut Context<Self>) {
         match change {
@@ -405,8 +594,9 @@ impl TodoApp {
     }
 
     pub(super) fn jump_to_source(&mut self, id: TaskId, cx: &mut Context<Self>) {
+        // A seeded title is a held draft: jumping to the task's source does not write it.
         if self.editor.as_ref().is_some_and(|editor| editor.task == id) {
-            self.save_editor(cx);
+            self.save_editor(false, cx);
         }
         if self.enqueue(Command::Jump(id), cx) {
             self.error = None;
@@ -502,6 +692,13 @@ impl TodoApp {
             if let Some(editor) = self.editor.as_mut().filter(|editor| &editor.task == old_id) {
                 editor.task = id.clone();
             }
+            for draft in self
+                .recovered_drafts
+                .iter_mut()
+                .filter(|draft| &draft.task == old_id)
+            {
+                draft.task = id.clone();
+            }
             if let Some(undo) = self.undo.as_mut().filter(|undo| undo.task.id() == old_id) {
                 undo.task = after.clone();
                 assignment.rebase_undo(&mut undo.undo);
@@ -573,7 +770,7 @@ impl TodoApp {
                 if let Some(workflow) = workflow {
                     app.apply_workflow(workflow);
                 }
-                if app.config.cards_enabled && !app.quit_after_save {
+                if app.config.cards_enabled && app.leave.is_none() {
                     command::enqueue(&mut app.pending, Command::LoadCards);
                 }
             },
@@ -581,27 +778,39 @@ impl TodoApp {
         );
     }
 
+    /// Reads the cards for one command, and reports the result to the review that asked.
+    ///
+    /// A grade is followed by a read of the deck: a save feeds the next card's preview and the
+    /// queue's reconciliation, and a refusal because the page moved on is recovered by matching
+    /// the queue to the page as it is now. Both are issued under the review session, so a result
+    /// arriving after the reader left that review changes nothing.
     fn spawn_cards(
         &mut self,
         mut store: TaskStore,
         review: Option<(Card, u8)>,
+        scope: CardScope,
         cx: &mut Context<Self>,
     ) {
         let now = self.card_time();
-        let generation = self.graph_generation;
         let operation = cx.background_executor().spawn(async move {
-            let result = review.map(|(card, score)| store.review_card(&card, score, &now));
-            let deck = store.cards(&now);
+            let (result, deck) = match review {
+                None => (None, Some(store.cards(&now))),
+                Some((card, score)) => {
+                    let result = store.review_card(&card, score, &now);
+                    let deck = match &result {
+                        Ok(()) => Some(store.cards(&now)),
+                        Err(error) if stale_page(error).is_some() => Some(store.cards(&now)),
+                        Err(_) => None,
+                    };
+                    (Some(result), deck)
+                }
+            };
             (store, (result, deck))
         });
         Self::finish_worker(
             operation,
             false,
-            move |app, (review, deck), _| {
-                if app.graph_generation == generation && app.config.cards_enabled {
-                    app.cards_loaded(review, deck);
-                }
-            },
+            move |app, (reviewed, deck), cx| app.cards_loaded(scope, reviewed, deck, cx),
             cx,
         );
     }
@@ -611,6 +820,7 @@ impl TodoApp {
         mut store: TaskStore,
         target: Task,
         change: Change,
+        edit: u64,
         cx: &mut Context<Self>,
     ) {
         let today = (self.clock)().date_naive();
@@ -618,6 +828,19 @@ impl TodoApp {
         let saving_title = match &change {
             Change::Title(title) => Some(title.clone()),
             _ => None,
+        };
+        // The write that resolves a draft is the retry from the Zoom seeded with it: an explicit
+        // save of that task's title while the draft is held. The draft version is captured now
+        // so a later conflict on the same task is not wiped by this write landing.
+        let draft_edit = if saving_title.is_some()
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.task == *before.id())
+        {
+            self.held_draft_of(before.id()).map(|draft| draft.edit)
+        } else {
+            None
         };
         let pending_undo = self.undo.as_ref().map(|undo| undo.undo.clone());
         let block_write = super::outliner::Queued::of(&change);
@@ -661,6 +884,7 @@ impl TodoApp {
                         app.hold_conflicting_draft(
                             before.id(),
                             editor.input.read(cx).value().to_string(),
+                            edit,
                         );
                         if matches!(error.downcast_ref(), Some(TaskEditError::Stale))
                             || matches!(
@@ -678,20 +902,38 @@ impl TodoApp {
                     }
                 }
                 if edit_error.is_some() || tasks.is_err() {
-                    app.quit_after_save = false;
+                    app.leave = None;
                 }
                 match tasks {
                     Ok(tasks) => {
                         // Only a write that stayed on disk can be reconciled as a completed edit.
+                        let landed = edit_error.is_none() || written;
                         app.apply_edit(
                             tasks,
                             &before,
                             edited,
-                            edit_error.is_none() || written,
+                            landed,
                             saving_title.is_some(),
                             block_write.as_ref(),
                             cx,
                         );
+                        // A landed write resolves the draft only when it was the retry from the
+                        // Zoom seeded with that exact draft version. Any other title write for
+                        // the task (an inline edit that started from the task text, or a retry
+                        // that met a newer conflict) leaves the held text alone. A failure above
+                        // has already replaced the draft with what the editor held.
+                        if landed
+                            && let Some(token) = draft_edit
+                            && let Some(index) = app
+                                .recovered_drafts
+                                .iter()
+                                .position(|draft| draft.edit == token)
+                        {
+                            app.recovered_drafts.remove(index);
+                            if app.draft_shown.as_ref() == Some(before.id()) {
+                                app.draft_shown = None;
+                            }
+                        }
                         let title_queued = app.editor.as_ref().is_some_and(|editor| {
                             app.pending.iter().any(|command| {
                                 matches!(
@@ -701,9 +943,11 @@ impl TodoApp {
                                 )
                             })
                         });
+                        let outline_waiting = app.has_outline_draft();
                         if edit_error.is_none()
-                            && app.quit_after_save
+                            && app.leave.is_some()
                             && !title_queued
+                            && !outline_waiting
                             && let Some(saved_title) = saving_title
                             && app
                                 .editor
@@ -817,6 +1061,7 @@ impl TodoApp {
                     editor.after_save = None;
                 }
             } else if let Some(editor) = &self.editor
+                && editor.block.is_none()
                 && !self.drafts_waiting(block_write.map(|write| (target.id(), write)))
                 && self.task_index(&editor.task).is_some_and(|index| {
                     editor.input.read(cx).value().trim() == self.tasks[index].editable_text()
@@ -833,14 +1078,154 @@ impl TodoApp {
         }
     }
 
-    fn hold_conflicting_draft(&mut self, id: &TaskId, draft: String) {
-        self.external_draft = Some(draft);
+    /// Keep the text of a title write that did not land, and close the editor that held it.
+    ///
+    /// The draft remembers the task, the graph and the write it belongs to, so the banner can
+    /// reopen that task for comparison and retry while an unrelated write for the same task
+    /// cannot be mistaken for the retry.
+    fn hold_conflicting_draft(&mut self, id: &TaskId, text: String, edit: u64) {
+        self.hold_recovered_draft(id, text, edit);
         self.editor = None;
         self.open_after_save = None;
-        self.quit_after_save = false;
+        self.leave = None;
+        self.sync_title = None;
         self.pending.retain(|command| {
             !matches!(command, Command::Edit { id: target, change: Change::Title(_) } if target == id)
         });
+    }
+
+    /// Hold unsaved text whose write was refused, tagged with the task, graph and write it came
+    /// from.
+    ///
+    /// There is one draft per task: a second conflict on the same task replaces the text, because
+    /// the later text is the current version of the same unsaved work rather than more of it.
+    /// Text for another task gets a draft of its own, so no rewrite can carry one task's text
+    /// into another.
+    pub(super) fn hold_recovered_draft(&mut self, task: &TaskId, text: String, edit: u64) {
+        // A draft held before any graph is known gets an empty path, which no open graph root
+        // matches, so it can only be copied or dismissed.
+        let graph = self.root.clone().unwrap_or_default();
+        let draft = super::RecoveredDraft {
+            graph,
+            task: task.clone(),
+            text,
+            edit,
+        };
+        match self
+            .recovered_drafts
+            .iter()
+            .position(|held| &held.task == task)
+        {
+            Some(index) => self.recovered_drafts[index] = draft,
+            None => self.recovered_drafts.push(draft),
+        }
+        // A held draft blocks leaving, so a leave the refused write was waiting on is cancelled.
+        self.leave = None;
+    }
+
+    /// The held draft the banner shows, and whose task the Zoom may be editing.
+    ///
+    /// Several drafts can be held at once; the notice works on one at a time. The reader picks
+    /// one with the next-draft button; until then it follows the Zoom when the Zoom is on a held
+    /// draft's task, and otherwise stays on the last draft it showed.
+    pub(super) fn held_draft_index(&self) -> Option<usize> {
+        let shown = self
+            .draft_shown
+            .as_ref()
+            .and_then(|task| self.recovered_drafts.iter().position(|d| &d.task == task));
+        let zoomed = self.editor.as_ref().and_then(|editor| {
+            self.recovered_drafts
+                .iter()
+                .position(|draft| draft.task == editor.task)
+        });
+        shown.or(zoomed).or_else(|| {
+            self.recovered_drafts
+                .iter()
+                .rposition(|draft| self.draft_task_index_of(draft).is_some())
+                .or(self.recovered_drafts.len().checked_sub(1))
+        })
+    }
+
+    /// The task one held draft belongs to, when the draft's graph is the graph open now and the
+    /// task still resolves.
+    fn draft_task_index_of(&self, draft: &super::RecoveredDraft) -> Option<usize> {
+        if self.opening.is_some() || self.root.as_deref() != Some(draft.graph.as_path()) {
+            return None;
+        }
+        self.task_index(&draft.task)
+    }
+
+    /// The banner's draft, when its graph is open and its task still resolves.
+    pub(super) fn shown_draft_task_index(&self) -> Option<usize> {
+        let index = self.held_draft_index()?;
+        self.draft_task_index_of(&self.recovered_drafts[index])
+    }
+
+    /// Whether the banner should offer to reopen the shown draft's task: it resolves in the open
+    /// graph and the Zoom is not already on it.
+    pub(super) fn draft_can_reopen(&self) -> bool {
+        self.shown_draft_task_index().is_some()
+            && !self
+                .editor
+                .as_ref()
+                .zip(self.held_draft_index())
+                .is_some_and(|(editor, index)| editor.task == self.recovered_drafts[index].task)
+    }
+
+    /// The held draft for a task, if any: a Zoom on that task is the one seeded from it.
+    ///
+    /// A seeded Zoom is not an ordinary unsaved title: the text is already kept, so blurring or
+    /// leaving it must not queue a write that rewrites the outside change the draft was held
+    /// away from.
+    pub(super) fn held_draft_of(&self, id: &TaskId) -> Option<&super::RecoveredDraft> {
+        self.recovered_drafts.iter().find(|draft| &draft.task == id)
+    }
+
+    /// The text the copy action puts on the clipboard: the reopened editor's live text while it
+    /// holds the shown draft, otherwise the held text itself.
+    pub(super) fn draft_copy_text(&self, cx: &Context<Self>) -> Option<String> {
+        let draft = self.recovered_drafts.get(self.held_draft_index()?)?;
+        match &self.editor {
+            Some(editor) if editor.task == draft.task => {
+                Some(editor.input.read(cx).value().to_string())
+            }
+            _ => Some(draft.text.clone()),
+        }
+    }
+
+    /// Drop the shown draft: the reader has decided its text is no longer needed.
+    ///
+    /// The notice describes the draft being dropped (a stale task or a refused title), so it goes
+    /// with it. A reopened Zoom was seeded from the draft, so its title goes back to what the task
+    /// reads now and the Zoom closes the way leaving it does: the dismissed text cannot be saved
+    /// over the outside change by a later Escape or Back.
+    pub(super) fn dismiss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.held_draft_index() else {
+            return;
+        };
+        let draft = self.recovered_drafts.remove(index);
+        self.draft_shown = None;
+        if self.recovered_drafts.is_empty() {
+            self.error = None;
+        }
+        self.sync_title = None;
+        self.drop_queued_title(&draft.task, cx);
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.task == draft.task)
+        {
+            if let Some(index) = self.task_index(&draft.task) {
+                let title = self.tasks[index].editable_text();
+                if let Some(editor) = &self.editor {
+                    editor
+                        .input
+                        .update(cx, |input, cx| input.set_value(title, window, cx));
+                }
+            }
+            self.close_editor(window, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn apply_external(&mut self, tasks: Vec<Task>, cx: &mut Context<Self>) {
@@ -864,8 +1249,9 @@ impl TodoApp {
             if changed && draft.trim() != previous.editable_text() {
                 // An external rewrite must not swallow the user's unsaved text.
                 let id = previous.id().clone();
-                self.hold_conflicting_draft(&id, draft);
-                self.sync_title = None;
+                self.next_edit += 1;
+                let edit = self.next_edit;
+                self.hold_conflicting_draft(&id, draft, edit);
             } else if found.is_none() {
                 self.editor = None;
                 self.sync_title = None;

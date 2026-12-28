@@ -679,6 +679,292 @@ fn an_active_filter_keeps_naming_the_view_it_filters(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn arrow_down_enters_search_results_and_enter_opens_the_selected_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    let filtered = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            app.entries
+                .iter()
+                .filter_map(|entry| entry.task_index())
+                .map(|index| app.tasks[index].id().clone())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    let rows = filtered(&mut window);
+    assert_eq!(
+        rows.len(),
+        2,
+        "the query filters the list to its two matches"
+    );
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert!(app.selected.is_none());
+        assert!(!app.focus.is_focused(window));
+    });
+
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.filters.input.read(cx).value().as_ref(),
+            "report",
+            "entering the results keeps the query"
+        );
+        assert_eq!(app.selected.as_ref(), Some(&rows[0]));
+        assert!(!app.search_focused(window, cx));
+        assert!(app.focus.is_focused(window));
+    });
+
+    window.simulate_keystrokes("down");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected.as_ref(), Some(&rows[1]));
+    });
+
+    window.simulate_keystrokes("up");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.selected.as_ref(), Some(&rows[0]));
+    });
+
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.editor.as_ref().map(|editor| editor.task.clone()),
+            Some(rows[0].clone())
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert_eq!(app.view, View::Today);
+    });
+}
+
+#[gpui::test]
+fn enter_from_the_search_box_opens_the_first_match(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    let first = window.update(|_, cx| {
+        let app = view.read(cx);
+        let index = app
+            .entries
+            .iter()
+            .find_map(|entry| entry.task_index())
+            .expect("the query has a match");
+        app.tasks[index].id().clone()
+    });
+
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.editor.as_ref().map(|editor| editor.task.clone()),
+            Some(first)
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+    });
+}
+
+#[gpui::test]
+fn typing_after_moving_into_search_results_returns_to_the_search_box(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_tmp, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+    });
+
+    window.simulate_keystrokes("space a");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.search_focused(window, cx),
+            "typing returns the keyboard to the search box"
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report a");
+        assert!(
+            app.selected.is_none(),
+            "refining the query clears the old selection"
+        );
+        assert!(app.editor.is_none());
+    });
+
+    // Even a letter that is a list command elsewhere refines the query while a result is
+    // selected, rather than acting on the row.
+    let statuses = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .map(|task| task.status)
+            .collect::<Vec<_>>()
+    });
+    window.simulate_keystrokes("down x");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report ax");
+        assert_eq!(
+            app.tasks.iter().map(|task| task.status).collect::<Vec<_>>(),
+            statuses,
+            "typing x refines the query instead of completing the row"
+        );
+    });
+}
+
+#[gpui::test]
+fn an_active_filter_kept_across_a_view_switch_stays_visible_and_clears_from_its_button(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, point, size};
+    use logseq_graph::domain::TaskMarker;
+
+    let (_tmp, view, mut window) = open_graph_in(
+        cx,
+        locale("en"),
+        "- DOING Alpha report\n- DOING Beta report\n- DOING Gamma other\n",
+    );
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+            view.clone().into_element()
+        });
+    };
+
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Doing), window, cx)
+        })
+    });
+    draw(&mut window);
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.filters.is_active());
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert!(!app.search_focused(window, cx));
+        assert!(app.focus.is_focused(window));
+    });
+    assert!(window.debug_bounds("search-scope-DOING").is_some());
+    let clear = window
+        .debug_bounds("search-clear")
+        .expect("the active filter offers a clear control");
+    let field = window
+        .debug_bounds("toolbar-search")
+        .expect("the search field");
+    assert!(
+        clear.left() >= field.right(),
+        "the clear control sits beside the field: {clear:?} beside {field:?}"
+    );
+
+    // A view shortcut still wins while no result row is selected; the query stays across it.
+    window.simulate_keystrokes("c");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.view, View::Calendar);
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+    });
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.switch_view(View::Status(TaskMarker::Doing), window, cx)
+        })
+    });
+    draw(&mut window);
+
+    // Arrow keys still move the selection through the filtered rows; a typed letter then returns
+    // to the box and refines the query.
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.selected.as_ref(),
+            app.entries
+                .iter()
+                .find_map(|entry| entry.task_index())
+                .map(|index| app.tasks[index].id())
+        );
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+        assert!(app.focus.is_focused(window));
+    });
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "reports");
+    });
+
+    draw(&mut window);
+    let clear = window.debug_bounds("search-clear").expect("still filtered");
+    window.simulate_click(clear.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(!app.filters.is_active());
+        assert!(app.filters.input.read(cx).value().is_empty());
+        assert_eq!(app.view, View::Status(TaskMarker::Doing));
+        assert_eq!(app.entries.iter().filter_map(|e| e.task_index()).count(), 3);
+        assert!(app.search_focused(window, cx));
+    });
+    draw(&mut window);
+    assert!(window.debug_bounds("search-clear").is_none());
+    assert!(window.debug_bounds("search-scope-DOING").is_none());
+}
+
+#[gpui::test]
+fn ctrl_or_cmd_f_focuses_the_search_box_from_the_list(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) =
+        open_rooted_graph(cx, "- DOING Alpha report\n- DOING Beta report\n");
+    window.simulate_keystrokes("j");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+    });
+
+    for keys in ["ctrl-f", "cmd-f"] {
+        window.simulate_keystrokes(keys);
+        window.update(|window, cx| {
+            let app = view.read(cx);
+            assert!(app.search_focused(window, cx), "after {keys}");
+            assert!(app.filters.input.read(cx).value().is_empty());
+        });
+        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            assert!(
+                view.read(cx).focus.is_focused(window),
+                "escape leaves the empty field after {keys}"
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn completed_rows_keep_their_content_height_at_the_bottom(cx: &mut gpui::TestAppContext) {
     use gpui::{ListOffset, point, px, size};
 
@@ -1076,42 +1362,30 @@ fn row_hover_actions_edit_the_task_without_opening_details(cx: &mut gpui::TestAp
         cx,
         "- DOING Report\n  SCHEDULED: <2026-12-01 Tue> DEADLINE: <2026-12-01 Tue>\n",
     );
-    window.update(|_, cx| {
-        view.update(cx, |app, cx| {
-            app.workflow = super::super::workflow::Workflow::Todo;
-            app.config.show_waiting = true;
-            cx.notify();
-        })
-    });
     let click = |window: &mut gpui::VisualTestContext, selector| {
         let target = window.debug_bounds(selector).unwrap();
         window.simulate_click(target.center(), Modifiers::default());
         window.run_until_parked();
     };
-    click(&mut window, "row-action-status");
-    assert!(window.debug_bounds("status-choice-CANCELED").is_none());
-    assert_eq!(
-        window
-            .debug_bounds("status-choice-TODO")
-            .unwrap()
-            .size
-            .width,
-        window
-            .debug_bounds("status-choice-DOING")
-            .unwrap()
-            .size
-            .width,
-    );
-    click(&mut window, "status-choice-WAITING");
     click(&mut window, "row-action-scheduled");
     click(&mut window, "row-date-tomorrow");
     click(&mut window, "row-action-deadline");
     click(&mut window, "row-date-clear");
     assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
     let page = std::fs::read_to_string(page_path(&graph)).unwrap();
-    assert!(page.contains("WAITING Report"), "{page}");
     assert!(page.contains("SCHEDULED: <2026-12-02 Wed>"), "{page}");
     assert!(!page.contains("DEADLINE:"), "{page}");
+}
+
+#[gpui::test]
+fn the_row_edit_button_opens_the_task_editor(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING Plain task\n");
+    let edit = window.debug_bounds("row-action-edit").unwrap();
+    window.simulate_click(edit.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).editor.is_some()));
 }
 
 #[gpui::test]
@@ -1161,11 +1435,6 @@ fn task_popover_items_align_with_their_triggers(cx: &mut gpui::TestAppContext) {
 
     for (action, surface, choice) in [
         (
-            "row-action-status",
-            "task-picker-surface",
-            "status-choice-DOING",
-        ),
-        (
             "row-action-scheduled",
             "row-planning-menu",
             "date-option-today",
@@ -1186,9 +1455,7 @@ fn task_popover_items_align_with_their_triggers(cx: &mut gpui::TestAppContext) {
             menu.right() - trigger.right(),
         );
         assert_eq!(menu.right(), trigger.right(), "{action}");
-        if action != "row-action-status" {
-            measure(&mut window, action, item, &date_choices);
-        }
+        measure(&mut window, action, item, &date_choices);
         dismiss(&mut window);
     }
 
@@ -1213,12 +1480,17 @@ fn task_popover_items_align_with_their_triggers(cx: &mut gpui::TestAppContext) {
         }
         let priority = window.debug_bounds("priority-flag-content").unwrap();
         open(&mut window, priority);
-        let priority_context = if detail {
-            "detail priority"
+        if detail {
+            measure(&mut window, "detail priority", priority, &priority_choices);
         } else {
-            "list priority"
-        };
-        measure(&mut window, priority_context, priority, &priority_choices);
+            let trigger = window.debug_bounds("task-priority").unwrap();
+            let menu = window.debug_bounds("task-picker-surface").unwrap();
+            assert_eq!(
+                menu.right(),
+                trigger.right(),
+                "list priority: the menu opens leftwards from the row-end flag"
+            );
+        }
         dismiss(&mut window);
         for (kind, selector) in [
             (
@@ -1265,7 +1537,7 @@ fn detail_status_menu_includes_canceled(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
+fn the_priority_flag_trails_the_title(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
 
     let (_tmp, view, mut window) = open_graph(cx, "- DOING [#A] Priced task\n");
@@ -1274,13 +1546,22 @@ fn the_priority_flag_leads_the_title(cx: &mut gpui::TestAppContext) {
     });
     let flag = window.debug_bounds("task-priority").unwrap();
     let title = window.debug_bounds("task-title").unwrap();
+    let edit = window.debug_bounds("row-action-edit").unwrap();
     assert!(
-        flag.right() <= title.left(),
-        "the flag sits before the title: {flag:?} -> {title:?}"
+        title.right() <= flag.left(),
+        "the flag sits after the title: {title:?} -> {flag:?}"
     );
     assert!(
-        window.debug_bounds("task-right-column").is_none(),
-        "the flag no longer floats at the far right of the row"
+        flag.right() <= edit.left(),
+        "the edit button sits after the flag: {flag:?} -> {edit:?}"
+    );
+    assert_eq!(
+        flag.size.height, edit.size.height,
+        "the flag and edit button share one height: {flag:?} -> {edit:?}"
+    );
+    assert!(
+        (flag.center().y - edit.center().y).abs() <= px(0.5),
+        "the flag and edit button share one vertical center: {flag:?} -> {edit:?}"
     );
 }
 
@@ -1320,9 +1601,12 @@ fn status_pills_leave_the_same_room_for_priority_title_and_metadata(cx: &mut gpu
         let priority = window.debug_bounds(priority_selector).unwrap();
         let title = window.debug_bounds("task-title").unwrap();
         let metadata = window.debug_bounds("task-metadata").unwrap();
-        assert_eq!(priority.left() - pill.right(), px(8.), "{marker:?}");
-        assert_eq!(title.left() - priority.right(), px(8.), "{marker:?}");
+        assert_eq!(title.left() - pill.right(), px(8.), "{marker:?}");
         assert_eq!(metadata.left(), title.left(), "{marker:?}");
+        assert!(
+            title.right() <= priority.left(),
+            "{marker:?}: the priority slot moved to the row's end"
+        );
         let columns = (
             pill.size.width,
             priority.size.width,
@@ -1382,12 +1666,12 @@ fn task_row_slots_align_for_every_status_with_or_without_priority(cx: &mut gpui:
                     "{scenario}: circle and status overlap"
                 );
                 assert!(
-                    status.right() <= priority.left(),
-                    "{scenario}: status and priority overlap"
+                    status.right() <= title.left(),
+                    "{scenario}: status and title overlap"
                 );
                 assert!(
-                    priority.right() <= title.left(),
-                    "{scenario}: priority and title overlap"
+                    title.right() <= priority.left(),
+                    "{scenario}: title and priority overlap"
                 );
                 assert!(
                     title.size.width > px(0.),
@@ -1448,8 +1732,8 @@ fn a_task_without_priority_keeps_the_slot_and_can_add_one(cx: &mut gpui::TestApp
         "the empty slot keeps the flag's column: {flag:?} -> {slot:?}"
     );
     assert!(
-        slot.right() <= title.left(),
-        "the slot sits before an unprioritised title: {slot:?} -> {title:?}"
+        title.right() <= slot.left(),
+        "the slot sits after an unprioritised title: {slot:?} -> {title:?}"
     );
 
     window.simulate_click(slot.center(), Modifiers::default());
@@ -1493,7 +1777,7 @@ fn a_prioritised_row_keeps_its_metadata_on_the_title_edge(cx: &mut gpui::TestApp
     let metadata = window.debug_bounds("task-metadata").unwrap();
     assert!(
         (metadata.left() - title.left()).abs() <= px(1.),
-        "the flag pushes the metadata with the title: {title:?} -> {metadata:?}"
+        "the metadata keeps the title's left edge: {title:?} -> {metadata:?}"
     );
 }
 

@@ -1,6 +1,8 @@
 use anyhow::Error;
 use chrono::NaiveDate;
-use logseq_graph::domain::{PageVersion, PlanningKind, Priority, RootedSnapshot, TaskMarker};
+use logseq_graph::domain::{
+    PageSnapshot, PageVersion, PlanningKind, Priority, RootedSnapshot, TaskMarker,
+};
 use logseq_graph::engine::{WriteError, WriteState};
 
 use super::{BlockFold, Repeat, TaskId};
@@ -124,6 +126,20 @@ pub fn write_error(error: &Error) -> Option<&WriteError> {
     error
         .chain()
         .find_map(|cause| cause.downcast_ref::<WriteError>())
+}
+
+/// The page as the file holds it now, when a write was refused because it was addressed against
+/// bytes the page no longer has.
+///
+/// The graph answers `StaleVersion` with a snapshot parsed from the bytes it just read, so the
+/// caller can re-aim at the current blocks and retry instead of reading the page again. That is
+/// the one way to recover from a write the page moved underneath: the check itself stays, because
+/// the paths it would otherwise apply name blocks by position.
+pub fn stale_page(error: &Error) -> Option<&PageSnapshot> {
+    match write_error(error) {
+        Some(WriteError::StaleVersion { current, .. }) => Some(current),
+        _ => None,
+    }
 }
 
 /// Whether a failed edit may already have changed the page file.

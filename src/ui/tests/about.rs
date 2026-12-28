@@ -126,7 +126,7 @@ fn quitting_from_the_menu_saves_an_unsaved_task_draft_before_exiting(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -165,20 +165,28 @@ fn quitting_stays_open_with_the_draft_when_saving_fails(cx: &mut gpui::TestAppCo
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(!app.quit_completed);
-        assert!(!app.quit_after_save);
-        assert_eq!(app.external_draft.as_deref(), Some("Book Friday train"));
+        assert!(app.leave.is_none());
+        let draft = app.recovered_drafts.first().expect("the draft is kept");
+        assert_eq!(draft.text, "Book Friday train");
+        assert_eq!(&draft.task, app.tasks[0].id());
+        assert_eq!(Some(draft.graph.as_path()), app.root.as_deref());
     });
 
-    // Retrying Quit before collecting the conflicting draft must stay open too.
+    // Retrying Quit while the draft is still held must stay open too.
     window.update(|_, cx| cx.dispatch_action(&crate::app_menu::Quit));
     window.run_until_parked();
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(!app.quit_completed);
-        assert_eq!(app.external_draft.as_deref(), Some("Book Friday train"));
+        assert_eq!(
+            app.recovered_drafts
+                .first()
+                .map(|draft| draft.text.as_str()),
+            Some("Book Friday train")
+        );
     });
 
-    // Once the draft is copied and cleared, Quit exits normally.
+    // Copying is repeatable and no longer collects the draft, so Quit stays open.
     let copy = window.update(|window, _| {
         gpui_base::test_support::find(window, &[], &"copy-draft".into())
             .unwrap()
@@ -187,6 +195,33 @@ fn quitting_stays_open_with_the_draft_when_saving_fails(cx: &mut gpui::TestAppCo
     });
     window.simulate_click(copy, gpui::Modifiers::default());
     window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("Book Friday train")
+        );
+        assert_eq!(app.read(cx).recovered_drafts.len(), 1);
+    });
+    window.update(|_, cx| cx.dispatch_action(&crate::app_menu::Quit));
+    window.run_until_parked();
+    window.update(|_, cx| assert!(!app.read(cx).quit_completed));
+
+    // Dismissing the draft is what lets Quit exit normally.
+    let dismiss = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"dismiss-draft".into())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = app.read(cx);
+        assert!(app.recovered_drafts.is_empty());
+        assert!(app.error.is_none());
+    });
     window.update(|_, cx| cx.dispatch_action(&crate::app_menu::Quit));
     window.run_until_parked();
     window.update(|_, cx| assert!(app.read(cx).quit_completed));
@@ -205,7 +240,7 @@ fn quitting_saves_a_newer_draft_after_an_in_flight_idless_rename(cx: &mut gpui::
             input.focus_handle(cx).focus(window, cx);
             input.set_value("Book Friday train", window, cx);
         });
-        app.update(cx, |app, cx| assert!(app.save_editor(cx)));
+        app.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
         assert!(app.read(cx).in_flight);
         input.update(cx, |input, cx| {
             input.set_value("Book Saturday train", window, cx);
@@ -217,7 +252,7 @@ fn quitting_saves_a_newer_draft_after_an_in_flight_idless_rename(cx: &mut gpui::
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -245,12 +280,12 @@ fn quitting_keeps_the_field_draft_when_a_different_title_was_already_queued(
             input.focus_handle(cx).focus(window, cx);
             input.set_value("Book Friday train", window, cx);
         });
-        app.update(cx, |app, cx| assert!(app.save_editor(cx)));
+        app.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
         assert!(app.read(cx).in_flight);
         input.update(cx, |input, cx| {
             input.set_value("Book Saturday train", window, cx);
         });
-        app.update(cx, |app, cx| assert!(app.save_editor(cx)));
+        app.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
         input.update(cx, |input, cx| {
             input.set_value("Book Friday train", window, cx);
         });
@@ -261,7 +296,7 @@ fn quitting_keeps_the_field_draft_when_a_different_title_was_already_queued(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -289,7 +324,7 @@ fn quitting_does_not_overwrite_a_newer_external_title_seen_by_a_queued_refresh(
             input.focus_handle(cx).focus(window, cx);
             input.set_value("Book Friday train", window, cx);
         });
-        app.update(cx, |app, cx| assert!(app.save_editor(cx)));
+        app.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
     });
     window.run_until_parked();
     // Simulate Logseq saving a newer title on disk while a refresh is in flight and Quit arrives.
@@ -310,7 +345,7 @@ fn quitting_does_not_overwrite_a_newer_external_title_seen_by_a_queued_refresh(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     assert!(
@@ -350,7 +385,7 @@ fn quitting_saves_a_reverted_draft_after_a_priority_only_refresh_and_queued_save
             input.focus_handle(cx).focus(window, cx);
             input.set_value("Book Friday train", window, cx);
         });
-        app.update(cx, |app, cx| assert!(app.save_editor(cx)));
+        app.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
         input.update(cx, |input, cx| {
             input.set_value("Book train", window, cx);
         });
@@ -361,7 +396,7 @@ fn quitting_saves_a_reverted_draft_after_a_priority_only_refresh_and_queued_save
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     let text = std::fs::read_to_string(page_path(&graph)).unwrap();
@@ -405,7 +440,7 @@ fn quitting_preserves_a_refreshed_external_title_across_a_queued_priority_edit(
     window.update(|_, cx| {
         let app = app.read(cx);
         assert!(app.quit_completed);
-        assert!(!app.quit_after_save);
+        assert!(app.leave.is_none());
         assert!(app.error.is_none(), "{:?}", app.error);
     });
     let text = std::fs::read_to_string(page_path(&graph)).unwrap();

@@ -44,6 +44,7 @@ use command::Command;
 use editor::Editor;
 use filter::Filters;
 use motion::{StatusMotion, UndoStatus};
+use session::Leave;
 
 /// A page of the window that is not one of the task views.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,10 +87,18 @@ pub struct TodoApp {
     mcp_server: Option<mcp::Server>,
     pending: VecDeque<Command>,
     in_flight: bool,
-    quit_after_save: bool,
+    /// What the app does once the queue has drained and the open editor's draft has landed.
+    leave: Option<Leave>,
+    /// The graph to open on the next frame, after a leave's last write landed.
+    open_graph_after_save: Option<PathBuf>,
     #[cfg(test)]
     quit_completed: bool,
     error: Option<String>,
+    /// Why the file watcher is not running, if it failed to start. Kept apart from `error`: a
+    /// manual refresh clears `error`, but only a newly installed watcher clears this.
+    watch_failure: Option<String>,
+    /// How a watcher is started for a graph root. A field so tests can make creation fail.
+    watch: watch::Starter,
     editor: Option<Editor>,
     focus: FocusHandle,
     titlebar_pressed: bool,
@@ -120,19 +129,47 @@ pub struct TodoApp {
     completed: Vec<(View, Task)>,
     list_expansion: HashMap<TaskId, bool>,
     entries: Vec<appearance::Entry>,
-    watcher: Option<(notify::RecommendedWatcher, gpui::Task<()>)>,
+    watcher: Option<(watch::Watch, gpui::Task<()>)>,
     external_anchor: Option<(ListOffset, Option<(TaskId, bool)>)>,
-    external_draft: Option<String>,
+    recovered_drafts: Vec<RecoveredDraft>,
+    /// The next sequence number a queued edit is tagged with, so a completion can be traced
+    /// back to the draft it resolved.
+    next_edit: u64,
+    /// The draft's task the notice is acting on while several are held.
+    draft_shown: Option<TaskId>,
     skipped_pages: Vec<PathBuf>,
     sync_title: Option<PendingTitleSync>,
     open_after_save: Option<TaskId>,
     updates: updates::Updates,
+    /// Test stand-in for launching an installed update, so a restart test does not start a process.
+    #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+    update_restart: Option<UpdateRestartLaunch>,
 }
+
+/// How a test starts an installed update, in place of the real platform launch.
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+type UpdateRestartLaunch = Box<dyn FnMut(Option<&std::path::Path>) -> anyhow::Result<()>>;
 
 struct PendingTitleSync {
     task: TaskId,
     field: String,
     persisted: String,
+}
+
+/// Unsaved task text kept back because its task changed elsewhere before the write could land.
+///
+/// The graph and task the text came from travel with it: the banner can reopen that task for a
+/// comparison and a retry only while the same graph is open and the task still resolves, and
+/// falls back to copying the text alone when either is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecoveredDraft {
+    graph: PathBuf,
+    task: TaskId,
+    text: String,
+    /// The sequence number of the title write that was refused. The draft belongs to one write,
+    /// so a later write for the same task — an inline edit that succeeded, a retry that failed —
+    /// is never mistaken for it.
+    edit: u64,
 }
 
 impl TodoApp {
@@ -201,6 +238,15 @@ impl TodoApp {
                     .ok();
             })
         };
+        {
+            // A native close takes the same save-before-leave path as the menu's Quit: refuse the
+            // close while a draft is unsaved and let the write finish and quit instead.
+            let this = cx.entity().downgrade();
+            window.on_window_should_close(cx, move |_window, cx| {
+                this.update(cx, |app, cx| app.should_close_window(cx))
+                    .unwrap_or(true)
+            });
+        }
         let _mcp = cx.spawn(async move |this, cx| {
             while let Ok(envelope) = mcp_incoming.recv().await {
                 this.update(cx, |app, cx| {
@@ -318,10 +364,13 @@ impl TodoApp {
             mcp_server,
             pending: VecDeque::new(),
             in_flight: false,
-            quit_after_save: false,
+            leave: None,
+            open_graph_after_save: None,
             #[cfg(test)]
             quit_completed: false,
             error: None,
+            watch_failure: None,
+            watch: watch::watch,
             editor: None,
             focus,
             titlebar_pressed: false,
@@ -351,15 +400,25 @@ impl TodoApp {
             entries: Vec::new(),
             watcher: None,
             external_anchor: None,
-            external_draft: None,
+            recovered_drafts: Vec::new(),
+            next_edit: 0,
+            draft_shown: None,
             skipped_pages: Vec::new(),
             sync_title: None,
             open_after_save: None,
             updates,
+            #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+            update_restart: None,
         }
     }
 
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // Switching away must not drop what the Zoom holds: write the current graph's draft
+        // first and switch only once the write has landed (or stay put if it fails).
+        if self.has_unsaved_work(cx) {
+            self.request_leave(Leave::Open(path), cx);
+            return;
+        }
         self.graph_generation += 1;
         self.error = None;
         self.editor = None;
@@ -396,22 +455,11 @@ impl TodoApp {
 
     /// Commit any open editor draft and wait for in-flight graph work before quitting.
     ///
-    /// If saving fails or a conflicting draft is still waiting to be copied, the quit is cancelled
-    /// so the draft remains on screen.
+    /// If saving fails or a conflicting draft is still held, the quit is cancelled so the draft
+    /// remains on screen.
     #[cfg(any(test, target_os = "macos"))]
     pub(super) fn request_quit(&mut self, cx: &mut Context<Self>) {
-        if self.external_draft.is_some() {
-            if self.surface.take().is_some() {
-                cx.notify();
-            }
-            return;
-        }
-        if self.quit_after_save {
-            return;
-        }
-        self.close_block(cx);
-        self.quit_after_save = true;
-        self.pump(cx);
+        self.request_leave(Leave::Quit, cx);
     }
 
     pub(super) fn open_release_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -508,6 +556,12 @@ impl TodoApp {
                 self.show_surface(Surface::Settings, window, cx);
                 cx.stop_propagation();
             }
+            // Escape leaves a review the way the Back button does, and Back is disabled while a
+            // grade is on its way: leaving mid-save would let the callback pop the head of the
+            // next review the reader starts.
+            Some(Surface::Cards) if self.cards.in_review() => {
+                self.leave_cards(window, cx);
+            }
             Some(Surface::Settings | Surface::Cards) => {
                 self.close_surface(window, cx);
                 cx.stop_propagation();
@@ -522,9 +576,6 @@ impl TodoApp {
     }
 
     pub(super) fn choose_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() {
-            return;
-        }
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -707,32 +758,11 @@ impl TodoApp {
             key @ ("j" | "k" | "down" | "up" | "e" | "enter" | "x" | "w" | "o")
                 if key != "enter" || self.focus.is_focused(window) =>
             {
-                let rows = self
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(list_index, entry)| {
-                        entry.task_index().map(|index| (index, list_index + 1))
-                    })
-                    .collect::<Vec<_>>();
-                let Some(last) = rows.len().checked_sub(1) else {
+                let Some(index) = self.step_selection(key, cx) else {
                     return;
                 };
-                let selected = self.selected.as_ref().and_then(|selected| {
-                    rows.iter()
-                        .position(|(index, _)| self.tasks[*index].id() == selected)
-                });
-                let position = match (key, selected) {
-                    ("j" | "down", Some(current)) => (current + 1).min(last),
-                    ("k" | "up", Some(current)) => current.saturating_sub(1),
-                    (_, Some(current)) => current,
-                    _ => 0,
-                };
-                let index = rows[position].0;
                 match key {
                     "j" | "k" | "down" | "up" => {
-                        self.selected = Some(self.tasks[index].id().clone());
-                        self.list.scroll_to_reveal_item(rows[position].1);
                         if pane {
                             self.show_editor(index, window, cx);
                         }

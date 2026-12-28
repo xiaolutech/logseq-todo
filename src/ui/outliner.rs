@@ -12,6 +12,7 @@ use gpui_component::input::{InputEvent, RopeExt, TextareaState};
 use logseq_todo::tasks::{BlockAt, BlockEdit, Change, OutlineEntry, Task, TaskId};
 
 use super::TodoApp;
+use super::command::Command;
 use super::components::task::{BlockTarget, OUTLINE_BLOCK_CONTEXT, OutlineDraft};
 
 actions!(
@@ -276,10 +277,9 @@ impl TodoApp {
         {
             // A task's title is written against whatever it reads now, so a reopened draft would
             // overwrite the outside change on its next commit: offer it for copying instead.
-            self.external_draft = Some(match self.external_draft.take() {
-                Some(held) => format!("{held}\n{title}"),
-                None => title,
-            });
+            self.next_edit += 1;
+            let edit = self.next_edit;
+            self.hold_recovered_draft(id, title, edit);
             cx.notify();
             return;
         }
@@ -619,6 +619,32 @@ impl TodoApp {
         })
     }
 
+    /// Whether the Zoom holds an outline draft that is still being typed or waiting for its write.
+    pub(super) fn has_outline_draft(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.block.is_some() || !editor.parked.is_empty())
+    }
+
+    /// Stop writing a held draft's task: a refused title write that is already queued would land
+    /// behind the click that dismisses the draft, unless the writer stopped it first. A block
+    /// still editing that task forgets the write it queued.
+    pub(super) fn drop_queued_title(&mut self, task: &TaskId, cx: &mut Context<Self>) {
+        self.pending.retain(|command| {
+            !matches!(command, Command::Edit { id, change: Change::Title(_) } if id == task)
+        });
+        let dropped = self
+            .editor
+            .as_mut()
+            .and_then(|editor| editor.block.as_mut())
+            .filter(|draft| draft.task.as_ref() == Some(task))
+            .and_then(|draft| draft.queued.take())
+            .is_some_and(|pending| matches!(pending.write, Queued::Title(_)));
+        if dropped {
+            cx.notify();
+        }
+    }
+
     /// A title write gave an idless subtask a new id: its drafts follow it.
     pub(super) fn retarget_block_drafts(&mut self, from: &TaskId, to: &TaskId) {
         let Some(editor) = &mut self.editor else {
@@ -647,15 +673,20 @@ impl TodoApp {
         else {
             return;
         };
-        let Some(id) = draft.task.as_ref().filter(|id| Some(*id) != written) else {
+        let Some(id) = draft
+            .task
+            .as_ref()
+            .filter(|id| Some(*id) != written)
+            .cloned()
+        else {
             return;
         };
-        let Some(previous) = self.tasks.iter().find(|task| task.id() == id) else {
+        let Some(previous) = self.tasks.iter().find(|task| task.id() == &id) else {
             return;
         };
         if tasks
             .iter()
-            .find(|task| task.id() == id)
+            .find(|task| task.id() == &id)
             .is_some_and(|task| previous.same_text(task))
         {
             return;
@@ -664,10 +695,9 @@ impl TodoApp {
         let unsaved = typed != previous.editable_text();
         self.drop_block();
         if unsaved {
-            self.external_draft = Some(match self.external_draft.take() {
-                Some(held) => format!("{held}\n{typed}"),
-                None => typed,
-            });
+            self.next_edit += 1;
+            let edit = self.next_edit;
+            self.hold_recovered_draft(&id, typed, edit);
         }
     }
 

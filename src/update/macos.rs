@@ -30,6 +30,14 @@ impl Installed {
     }
 }
 
+#[cfg(test)]
+impl Installed {
+    /// A stand-in for a UI test that replaces the launch itself; it is never started.
+    pub(crate) fn for_test() -> Self {
+        Self(PathBuf::new())
+    }
+}
+
 fn installed_bundle() -> Result<PathBuf> {
     ensure!(
         cfg!(target_arch = "aarch64"),

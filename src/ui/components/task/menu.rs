@@ -63,27 +63,16 @@ pub(in crate::ui) fn task_menu_item(
         .on_click(on_change.listener(change))
 }
 
-pub(super) enum StatusMenuAnchor {
-    Row(usize),
-    Detail,
-}
-
 pub(super) fn status_menu(
     status: TaskMarker,
     trigger: Button,
-    (placement, options): (StatusMenuAnchor, StatusOptions),
+    options: StatusOptions,
     palette: Palette,
     on_change: &EventHandler<TaskAction>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let (key, detail) = match placement {
-        StatusMenuAnchor::Row(key) => (key, false),
-        StatusMenuAnchor::Detail => (usize::MAX, true),
-    };
-    let markers = options
-        .workflow
-        .choices(status, options.show_waiting, detail);
+    let markers = options.workflow.choices(status, options.show_waiting);
     let selected = markers
         .iter()
         .position(|marker| *marker == status_group(status));
@@ -110,13 +99,9 @@ pub(super) fn status_menu(
     };
     task_picker(
         Picker {
-            id: ("status-picker", key).into(),
-            anchor: if detail {
-                Anchor::TopLeft
-            } else {
-                Anchor::TopRight
-            },
-            inset: if detail { MENU_ITEM_INSET } else { px(0.) },
+            id: "status-picker".into(),
+            anchor: Anchor::TopLeft,
+            inset: MENU_ITEM_INSET,
             palette,
             selected,
             choices,
@@ -323,14 +308,21 @@ pub(super) fn priority_menu(
             })
             .collect()
     };
+    // The row's flag sits at the far right end of the row, so its menu opens leftwards from the
+    // trigger's right edge; the detail chip sits inline and keeps its left alignment.
+    let detail = key == usize::MAX;
     task_picker(
         Picker {
             id: ("priority-picker", key).into(),
-            anchor: Anchor::TopLeft,
-            inset: if key == usize::MAX {
+            anchor: if detail {
+                Anchor::TopLeft
+            } else {
+                Anchor::TopRight
+            },
+            inset: if detail {
                 MENU_ITEM_INSET - px(5.)
             } else {
-                MENU_ITEM_INSET
+                px(0.)
             },
             palette,
             selected: PRIORITIES.iter().position(|choice| *choice == priority),

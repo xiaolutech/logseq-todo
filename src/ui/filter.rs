@@ -1,4 +1,6 @@
-use gpui::{App, AppContext, Context, Entity, Focusable, KeyDownEvent, Subscription, Window};
+use gpui::{
+    App, AppContext, Context, Entity, Focusable, KeyDownEvent, Keystroke, Subscription, Window,
+};
 use gpui_component::input::{InputEvent, InputState};
 use logseq_todo::tasks::{Task, TaskSearch, View};
 
@@ -90,17 +92,166 @@ impl TodoApp {
         true
     }
 
+    /// Clear the filter from its button. A filter set without typing has no text in the box to
+    /// clear, so reset both the field and the search state before handing the caret back.
+    pub(super) fn clear_search_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clear_filter(window, cx) || self.filters.is_active() {
+            if self.filters.is_active() {
+                self.set_search("", cx);
+            }
+            self.focus_search(window, cx);
+        }
+    }
+
+    /// Every task row the list currently paints, as `(task index, list row index)`.
+    fn task_rows(&self) -> Vec<(usize, usize)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(list_index, entry)| {
+                entry.task_index().map(|index| (index, list_index + 1))
+            })
+            .collect()
+    }
+
+    /// The row a list command acts on. Movement keys move the selection; other commands keep
+    /// the selected row, or fall back to the first one when nothing is selected.
+    pub(super) fn step_selection(&mut self, key: &str, cx: &mut Context<Self>) -> Option<usize> {
+        let rows = self.task_rows();
+        let last = rows.len().checked_sub(1)?;
+        let selected = self.selected.as_ref().and_then(|selected| {
+            rows.iter()
+                .position(|(index, _)| self.tasks[*index].id() == selected)
+        });
+        let position = match (key, selected) {
+            ("j" | "down", Some(current)) => (current + 1).min(last),
+            ("k" | "up", Some(current)) => current.saturating_sub(1),
+            (_, Some(current)) => current,
+            _ => 0,
+        };
+        let (index, list_index) = rows[position];
+        if matches!(key, "j" | "k" | "down" | "up") {
+            self.selected = Some(self.tasks[index].id().clone());
+            self.list.scroll_to_reveal_item(list_index);
+            cx.notify();
+        }
+        Some(index)
+    }
+
+    /// Carry the keyboard from the search box into the filtered rows, keeping the query.
+    ///
+    /// The root takes focus so the list's own commands (arrows, Enter, Escape) work on the
+    /// selected row again instead of being ignored while the field has the keyboard.
+    fn enter_search_results(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.filters.is_active() || self.step_selection(key, cx).is_none() {
+            return false;
+        }
+        self.focus.focus(window, cx);
+        true
+    }
+
+    /// The text a keystroke would type, or `None` for commands and editing keys.
+    fn typed_text(keystroke: &Keystroke) -> Option<&str> {
+        if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
+            return None;
+        }
+        let text = keystroke.key_char.as_deref()?;
+        (!text.is_empty() && !text.chars().any(|ch| ch.is_control())).then_some(text)
+    }
+
+    /// Whether the list has the keyboard with an active filter. The typing redirect below stays
+    /// out of pages, the Zoom and a closed graph; a focused button keeps Space and Enter.
+    fn in_filtered_list(&self, window: &Window) -> bool {
+        self.filters.is_active()
+            && self.graph_open()
+            && self.editor.is_none()
+            && self.surface.is_none()
+            && self.focus.is_focused(window)
+    }
+
+    /// While a query filters the list, typing away from the field returns to it. After Down moves
+    /// into the results, the next character refines the query instead of being lost.
+    ///
+    /// With no result row selected the view shortcuts (digits, `c` and `d`) still win, so
+    /// switching views by number keeps working while a filter is active; `/` always opens the
+    /// field unmodified.
+    fn route_typing_to_search(
+        &mut self,
+        key: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.in_filtered_list(window) {
+            return false;
+        }
+        let Some(text) = Self::typed_text(key) else {
+            return false;
+        };
+        let view_command = matches!(key.key.as_str(), "d" | "c" | "1" | "2" | "3" | "4" | "5");
+        if key.key == "/" || (self.selected.is_none() && view_command) {
+            return false;
+        }
+        self.focus_search(window, cx);
+        let input = self.filters.input.clone();
+        input.update(cx, |input, cx| input.insert(text.to_owned(), window, cx));
+        true
+    }
+
     pub(super) fn search_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key == "escape" && self.search_focused(window, cx) {
+        let key = &event.keystroke;
+        if key.key == "escape" && self.search_focused(window, cx) {
             if !self.clear_filter(window, cx) {
                 self.focus.focus(window, cx);
             }
             cx.stop_propagation();
+            return;
+        }
+        let search_shortcut = key.key == "f"
+            && (key.modifiers.platform || key.modifiers.control)
+            && !key.modifiers.alt
+            && !key.modifiers.shift
+            && !key.modifiers.function;
+        if search_shortcut {
+            // The field handles Ctrl+F as "move right" on some platforms, so take it before the
+            // input does. The Zoom's own field and pages keep their keyboard.
+            if self.surface.is_none() && self.editor.is_none() && self.graph_open() {
+                self.focus_search(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if !self.search_focused(window, cx) {
+            if self.route_typing_to_search(key, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if key.modifiers.modified() || !self.filters.is_active() {
+            return;
+        }
+        match key.key.as_str() {
+            "down" | "up" => {
+                if self.enter_search_results(&key.key, window, cx) {
+                    cx.stop_propagation();
+                }
+            }
+            "enter" => {
+                if let Some(index) = self.step_selection("enter", cx) {
+                    self.show_editor(index, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
         }
     }
 }

@@ -22,10 +22,15 @@ impl TodoApp {
         if let Some(id) = self.open_after_save.take()
             && self.editor.is_none()
             && !self.busy()
-            && self.external_draft.is_none()
             && let Some(index) = self.task_index(&id)
         {
-            self.show_editor(index, window, cx);
+            if self.held_draft_of(&id).is_some() {
+                // A pending open for the task a recovered draft belongs to: the retry path
+                // reopens it with the draft text instead of refusing like a row click does.
+                self.reopen_draft_task(window, cx);
+            } else {
+                self.show_editor(index, window, cx);
+            }
         }
         let index = self
             .editor
@@ -353,7 +358,7 @@ impl TodoApp {
                             .pb_3()
                             .border_b_1()
                             .border_color(rgb(p.line))
-                            .child(self.heading(rows.total, p))
+                            .child(self.heading(rows.total, p, cx))
                             .children(self.whats_new_notice(p, cx))
                             .children(self.update_notice(p, cx)),
                     ),
@@ -376,6 +381,9 @@ impl Render for TodoApp {
         #[cfg(any(test, target_os = "macos"))]
         if let Some(surface) = self.pending_surface.take() {
             self.show_surface(surface, window, cx);
+        }
+        if let Some(path) = self.open_graph_after_save.take() {
+            self.open(path, window, cx);
         }
         self.sync_editor(window, cx);
         let p = Palette::new(self.dark);
@@ -415,18 +423,6 @@ impl Render for TodoApp {
                             .child(self.details(true, p, cx)),
                     )
                     .into_any_element()
-            } else if self.external_draft.is_some() {
-                let error = self
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| self.locale.text("error-stale-task"));
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(div().px_6().child(self.error_banner(error, p, cx)))
-                    .child(div().flex_1().min_h_0().child(self.details(false, p, cx)))
-                    .into_any_element()
             } else {
                 self.details(false, p, cx)
             }
@@ -441,6 +437,9 @@ impl Render for TodoApp {
         } else {
             self.undo_toast(p, cx)
         };
+        // The held draft floats over the window's content, on every page: it belongs to the
+        // window, not to a page, and its buttons can be reached without focusing a Zoom's title.
+        let draft_notice = self.draft_notice(p, cx);
         div()
             .id("logseq-todo")
             .track_focus(&self.focus)
@@ -505,6 +504,9 @@ impl Render for TodoApp {
                             .child(content)
                             .when_some(toast, |el, toast| {
                                 el.child(deferred(toast).with_priority(2))
+                            })
+                            .when_some(draft_notice, |el, notice| {
+                                el.child(deferred(notice).with_priority(2))
                             }),
                     ),
             )

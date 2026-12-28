@@ -660,10 +660,22 @@ fn an_external_title_change_keeps_the_unsaved_draft(cx: &mut gpui::TestAppContex
         });
     });
     refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
-    assert_eq!(
-        window.update(|_, cx| view.read(cx).external_draft.clone()),
-        Some("unsaved draft".to_owned())
-    );
+    let (draft, rewritten) = window.update(|_, cx| {
+        let app = view.read(cx);
+        (
+            app.recovered_drafts
+                .first()
+                .cloned()
+                .expect("the draft is kept"),
+            app.tasks
+                .iter()
+                .find(|task| task.title == "alpha rewritten")
+                .map(|task| task.id().clone()),
+        )
+    });
+    assert_eq!(draft.text, "unsaved draft");
+    assert_eq!(Some(draft.task), rewritten);
+    assert_eq!(draft.graph, graph_root(&graph));
     assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
 }
 
@@ -679,13 +691,16 @@ fn any_failed_title_save_offers_to_copy_the_draft(cx: &mut gpui::TestAppContext)
                 .unwrap()
                 .input
                 .update(cx, |input, cx| input.set_value("   ", window, cx));
-            assert!(app.save_editor(cx));
+            assert!(app.save_editor(true, cx));
         });
     });
     window.run_until_parked();
     window.update(|window, cx| {
         let app = view.read(cx);
-        assert_eq!(app.external_draft.as_deref(), Some("   "));
+        let draft = app.recovered_drafts.first().expect("the draft is kept");
+        assert_eq!(draft.text, "   ");
+        assert_eq!(&draft.task, app.tasks[0].id());
+        assert_eq!(Some(draft.graph.as_path()), app.root.as_deref());
         assert!(app.editor.is_none());
         assert_eq!(
             app.error.as_deref(),
@@ -693,6 +708,8 @@ fn any_failed_title_save_offers_to_copy_the_draft(cx: &mut gpui::TestAppContext)
         );
         window.draw(cx).clear(cx);
         assert!(gpui_base::test_support::find(window, &[], &"copy-draft".into()).is_some());
+        assert!(gpui_base::test_support::find(window, &[], &"open-draft-task".into()).is_some());
+        assert!(gpui_base::test_support::find(window, &[], &"dismiss-draft".into()).is_some());
     });
     assert_eq!(
         std::fs::read_to_string(page_path(&graph)).unwrap(),
@@ -718,16 +735,16 @@ fn a_rejected_title_save_does_not_retry_against_the_external_title(cx: &mut gpui
     std::fs::write(page_path(&graph), &external).unwrap();
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
-            assert!(app.save_editor(cx));
+            assert!(app.save_editor(true, cx));
             // A second save event can arrive while the first is still running.
-            app.save_editor(cx);
+            app.save_editor(true, cx);
         });
     });
     window.run_until_parked();
     window.update(|_, cx| {
         view.update(cx, |app, cx| {
             // The blur callback uses the same save path.
-            app.save_editor(cx);
+            app.save_editor(true, cx);
         });
     });
     window.run_until_parked();
@@ -736,7 +753,11 @@ fn a_rejected_title_save_does_not_retry_against_the_external_title(cx: &mut gpui
         external
     );
     assert_eq!(
-        window.update(|_, cx| view.read(cx).external_draft.clone()),
+        window.update(|_, cx| view
+            .read(cx)
+            .recovered_drafts
+            .first()
+            .map(|draft| draft.text.clone())),
         Some("unsaved draft".to_owned())
     );
 }
@@ -990,7 +1011,12 @@ fn a_refused_subtask_title_is_offered_for_copying(cx: &mut gpui::TestAppContext)
     assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), outside);
     window.update(|_, cx| {
         let app = view.read(cx);
-        assert_eq!(app.external_draft.as_deref(), Some("Mine"));
+        assert_eq!(
+            app.recovered_drafts
+                .first()
+                .map(|draft| draft.text.as_str()),
+            Some("Mine")
+        );
         assert!(
             app.editor.as_ref().unwrap().block.is_none(),
             "no draft left to resubmit"
@@ -1011,6 +1037,1116 @@ fn a_refused_subtask_title_is_offered_for_copying(cx: &mut gpui::TestAppContext)
                 .as_deref(),
             Some("Mine")
         );
-        assert!(view.read(cx).external_draft.is_none());
+        assert_eq!(
+            view.read(cx)
+                .recovered_drafts
+                .first()
+                .map(|draft| draft.text.as_str()),
+            Some("Mine"),
+            "copying leaves the draft in place"
+        );
     });
+    let dismiss = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"dismiss-draft".into())
+            .expect("the draft can be dismissed")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).recovered_drafts.is_empty()));
+}
+
+#[gpui::test]
+fn a_recovered_draft_reopens_its_task_and_a_retry_save_clears_it(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("alpha from the editor", window, cx)
+            });
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+
+    let draft = window
+        .update(|_, cx| view.read(cx).recovered_drafts.first().cloned())
+        .expect("the external rewrite keeps the draft");
+    assert_eq!(draft.text, "alpha from the editor");
+    assert_eq!(draft.graph, graph_root(&graph));
+    assert!(window.update(|_, cx| view.read(cx).editor.is_none()));
+
+    // The banner names what Logseq holds now and offers to reopen the conflicting task.
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(painted(&mut window, "open-draft-task"));
+    assert!(
+        window.debug_bounds("draft-current-title").is_some(),
+        "the banner says what the task reads now"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let index = app
+            .shown_draft_task_index()
+            .expect("the draft's task resolves in the open graph");
+        assert_eq!(app.tasks[index].editable_text(), "alpha rewritten");
+    });
+
+    let open = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"open-draft-task".into())
+            .expect("the banner offers reopening the task")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(open, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app.editor.as_ref().expect("the conflicting task reopens");
+        assert_eq!(editor.task, draft.task);
+        assert_eq!(
+            editor.input.read(cx).value().as_ref(),
+            "alpha from the editor"
+        );
+        assert_eq!(
+            app.recovered_drafts.first().map(|held| held.text.as_str()),
+            Some("alpha from the editor"),
+            "reopening leaves the draft in place"
+        );
+    });
+
+    // Retrying the save against the current task lands the draft and drops it.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha from the editor")
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.recovered_drafts.is_empty(),
+            "a landed retry clears the draft"
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
+#[gpui::test]
+fn dismissing_a_reopened_draft_closes_the_zoom_without_saving(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("alpha from the editor", window, cx)
+            });
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let open = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"open-draft-task".into())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(open, Modifiers::default());
+    window.run_until_parked();
+
+    let dismiss = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"dismiss-draft".into())
+            .expect("the reopened draft can be dismissed")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.recovered_drafts.is_empty());
+        assert!(app.editor.is_none(), "the dismissed draft's Zoom closes");
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+    assert!(!painted(&mut window, "dismiss-draft"));
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha rewritten"),
+        "dismissing the draft never writes it over the outside change"
+    );
+}
+
+#[gpui::test]
+fn a_recovered_draft_is_copy_only_when_the_task_or_graph_is_gone(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor
+                .input
+                .update(cx, |input, cx| input.set_value("unsaved draft", window, cx));
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(painted(&mut window, "open-draft-task"));
+
+    // Logseq deletes the task while the draft is held: only copying and dismissing remain.
+    let without_alpha = concat!(
+        "- DOING beta\n  id:: 62222222-2222-2222-2222-222222222222\n",
+        "- DOING gamma\n  id:: 63333333-3333-3333-3333-333333333333\n",
+    );
+    refresh(&graph, without_alpha, &view, &mut window);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(!painted(&mut window, "open-draft-task"));
+    assert!(painted(&mut window, "copy-draft"));
+    assert!(painted(&mut window, "dismiss-draft"));
+
+    // Another graph holds a task with the same durable id, but the draft belongs to this one.
+    let (other, mut store) = super::graph(&durable_page("alpha"));
+    let tasks = store.list(fixture_clock().date_naive(), false).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.graph_generation += 1;
+            app.store = Some(store);
+            app.tasks = tasks;
+            app.root = Some(other.path().join("graph"));
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(!painted(&mut window, "open-draft-task"));
+    let copy = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"copy-draft".into())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(copy, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("unsaved draft")
+        );
+        assert_eq!(
+            view.read(cx)
+                .recovered_drafts
+                .first()
+                .map(|draft| draft.text.as_str()),
+            Some("unsaved draft"),
+            "the draft survives the graph switch"
+        );
+    });
+}
+
+#[gpui::test]
+fn a_refused_subtask_title_draft_reopens_that_subtask(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        concat!(
+            "- DOING Parent\n",
+            "  id:: 11111111-1111-1111-1111-111111111111\n",
+            "  - TODO Child\n",
+            "    id:: 22222222-2222-2222-2222-222222222222\n",
+        ),
+    );
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let child = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_click(child.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("Mine", window, cx));
+    });
+    let outside = concat!(
+        "- DOING Parent\n",
+        "  id:: 11111111-1111-1111-1111-111111111111\n",
+        "  - TODO Child, from Logseq\n",
+        "    id:: 22222222-2222-2222-2222-222222222222\n",
+    );
+    std::fs::write(page_path(&graph), outside).unwrap();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), outside);
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.recovered_drafts
+                .first()
+                .map(|draft| draft.text.as_str()),
+            Some("Mine")
+        );
+        assert!(app.editor.is_some(), "the Zoom stays on the parent");
+        window.draw(cx).clear(cx);
+    });
+    assert!(painted(&mut window, "open-draft-task"));
+
+    let open = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"open-draft-task".into())
+            .expect("the refused subtask title can be reopened")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(open, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app.editor.as_ref().expect("the subtask opens");
+        assert_eq!(
+            Some(&editor.task),
+            app.recovered_drafts.first().map(|draft| &draft.task)
+        );
+        assert_eq!(editor.input.read(cx).value().as_ref(), "Mine");
+        assert_eq!(app.recovered_drafts.len(), 1);
+    });
+
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
+    });
+    window.run_until_parked();
+    let written = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(written.contains("TODO Mine"), "{written}");
+    assert!(
+        written.contains("22222222-2222-2222-2222-222222222222"),
+        "{written}"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.recovered_drafts.is_empty());
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
+#[gpui::test]
+fn a_refused_subtask_title_draft_reopens_after_the_parent_title_saves(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        concat!(
+            "- DOING Parent\n",
+            "  id:: 11111111-1111-1111-1111-111111111111\n",
+            "  - TODO Child\n",
+            "    id:: 22222222-2222-2222-2222-222222222222\n",
+        ),
+    );
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let child = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_click(child.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("Mine", window, cx));
+    });
+    let outside = concat!(
+        "- DOING Parent\n",
+        "  id:: 11111111-1111-1111-1111-111111111111\n",
+        "  - TODO Child, from Logseq\n",
+        "    id:: 22222222-2222-2222-2222-222222222222\n",
+    );
+    std::fs::write(page_path(&graph), outside).unwrap();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.editor.as_ref().unwrap().input.update(cx, |input, cx| {
+                input.set_value("Parent renamed", window, cx)
+            });
+        });
+    });
+
+    // The parent's unsaved title is saved first; the draft's subtask opens when that lands.
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let open = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"open-draft-task".into())
+            .expect("the refused subtask title can be reopened")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(open, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app
+            .editor
+            .as_ref()
+            .expect("the subtask opens once the parent title lands");
+        assert_eq!(
+            Some(&editor.task),
+            app.recovered_drafts.first().map(|draft| &draft.task)
+        );
+        assert_eq!(editor.input.read(cx).value().as_ref(), "Mine");
+    });
+    let written = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(written.contains("Parent renamed"), "{written}");
+    assert!(written.contains("Child, from Logseq"), "{written}");
+}
+
+#[gpui::test]
+fn dismissing_a_reopened_draft_while_its_retry_is_in_flight_lets_the_retry_land(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("alpha from the editor", window, cx)
+            });
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let open = window.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"open-draft-task".into())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(open, Modifiers::default());
+    window.run_until_parked();
+
+    // The retry is on its way when the reader dismisses the draft. Dismissing closes the Zoom
+    // without saving, so no stale title is left behind for the retry to collide with.
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            assert!(app.save_editor(true, cx));
+            app.dismiss_draft(window, cx);
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha from the editor")
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.recovered_drafts.is_empty());
+        assert!(
+            app.editor.is_none(),
+            "the dismissed Zoom is closed instead of holding the pre-retry title"
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
+/// Find the one control with this element id, whatever the views above it are called.
+fn find_control(
+    window: &mut gpui::VisualTestContext,
+    id: &'static str,
+) -> gpui_base::test_support::ElementSnapshot {
+    window.update(|window, _| {
+        let mut matches = gpui_base::test_support::try_find_all(window, &[], &id.into())
+            .unwrap_or_else(|error| panic!("{error}"));
+        matches.sort_unstable_by_key(|entry| (entry.bounds().origin.y, entry.bounds().origin.x));
+        matches.pop().expect("the control is painted")
+    })
+}
+
+/// Reopen the shown draft's task from its notice, the way a reader clicks the button.
+fn reopen_from_notice(window: &mut gpui::VisualTestContext) {
+    use gpui::Modifiers;
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let open = find_control(window, "open-draft-task").bounds().center();
+    window.simulate_click(open, Modifiers::default());
+    window.run_until_parked();
+}
+
+/// Click the shown draft's Dismiss button.
+fn dismiss_from_notice(window: &mut gpui::VisualTestContext) {
+    use gpui::Modifiers;
+
+    let dismiss = find_control(window, "dismiss-draft").bounds().center();
+    window.simulate_click(dismiss, Modifiers::default());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn tabbing_out_of_a_reopened_draft_saves_nothing(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("alpha from the editor", window, cx)
+            });
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+    reopen_from_notice(&mut window);
+
+    // The seeded title is the field the reader types in; focus then leaves it, the way Tab or
+    // a click toward the notice's buttons would take it.
+    let title = window.update(|_, cx| view.read(cx).editor.as_ref().unwrap().input.clone());
+    window.update(|window, cx| title.update(cx, |input, cx| input.focus(window, cx)));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use gpui::Focusable as _;
+        assert!(title.read(cx).focus_handle(cx).is_focused(window));
+        view.update(cx, |app, cx| app.focus.focus(window, cx));
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use gpui::Focusable as _;
+        assert!(
+            !title.read(cx).focus_handle(cx).is_focused(window),
+            "the seeded title lost focus"
+        );
+        let app = view.read(cx);
+        assert!(app.editor.is_some());
+        assert_eq!(app.recovered_drafts.len(), 1);
+    });
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha rewritten"),
+        "leaving the seeded title must not write it"
+    );
+
+    dismiss_from_notice(&mut window);
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha rewritten"),
+        "dismissing after the blur still leaves the Logseq title"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.recovered_drafts.is_empty());
+        assert!(app.editor.is_none());
+    });
+}
+
+#[gpui::test]
+fn a_failed_retry_replaces_its_draft_instead_of_appending_to_it(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("alpha from the editor", window, cx)
+            });
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+    let alpha = window.update(|_, cx| {
+        view.read(cx)
+            .recovered_drafts
+            .first()
+            .expect("the draft is held")
+            .task
+            .clone()
+    });
+
+    // The retry meets a second external change and is refused again. The page changes under the
+    // list without a refresh in between, the way Logseq's write lands mid-save.
+    reopen_from_notice(&mut window);
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).editor.as_ref().map(|editor| &editor.task),
+            Some(&alpha)
+        );
+    });
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.editor
+                .as_ref()
+                .unwrap()
+                .input
+                .update(cx, |input, cx| input.set_value("alpha retried", window, cx));
+        });
+    });
+    std::fs::write(page_path(&graph), durable_page("alpha rewritten again")).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            held_draft_texts(app),
+            vec!["alpha retried".to_owned()],
+            "the failed retry is the draft, not an addition to it"
+        );
+    });
+
+    // Reopening shows that one version, never both.
+    reopen_from_notice(&mut window);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app.editor.as_ref().expect("the draft reopens");
+        assert_eq!(editor.input.read(cx).value().as_ref(), "alpha retried");
+    });
+}
+#[gpui::test]
+fn an_inline_edit_that_lands_leaves_the_recovered_draft_held(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        concat!(
+            "- DOING Parent\n",
+            "  id:: 11111111-1111-1111-1111-111111111111\n",
+            "  - TODO Child\n",
+            "    id:: 22222222-2222-2222-2222-222222222222\n",
+        ),
+    );
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+
+    // Retitle the subtask while Logseq rewrites it: the title write is refused and its text is
+    // held as a draft of the subtask.
+    let child_row = window.debug_bounds("outline-row-0").unwrap().center();
+    window.simulate_click(child_row, Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("Child draft", window, cx));
+    });
+    let outside = concat!(
+        "- DOING Parent\n",
+        "  id:: 11111111-1111-1111-1111-111111111111\n",
+        "  - TODO Child, from Logseq\n",
+        "    id:: 22222222-2222-2222-2222-222222222222\n",
+    );
+    std::fs::write(page_path(&graph), outside).unwrap();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), outside);
+    let child = window.update(|_, cx| {
+        let app = view.read(cx);
+        let draft = app
+            .recovered_drafts
+            .first()
+            .expect("the refused title is held");
+        assert_eq!(draft.text, "Child draft");
+        draft.task.clone()
+    });
+
+    // The reader retitles the same subtask from its on-disk text and that write lands.
+    let child_row = window.debug_bounds("outline-row-0").unwrap().center();
+    window.simulate_click(child_row, Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let input = app
+                .editor
+                .as_ref()
+                .unwrap()
+                .block
+                .as_ref()
+                .unwrap()
+                .input
+                .clone();
+            input.update(cx, |input, cx| input.set_value("Child inline", window, cx));
+        });
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    let written = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(written.contains("Child inline"), "{written}");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let draft = held_draft(app, &child)
+            .expect("a title write that did not come from the draft leaves it held");
+        assert_eq!(draft.text, "Child draft");
+        assert_eq!(app.recovered_drafts.len(), 1);
+    });
+
+    // What the notice offers to copy is still the held draft, not the title that just landed.
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let copy = find_control(&mut window, "copy-draft").bounds().center();
+    window.simulate_click(copy, Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("Child draft")
+        );
+    });
+}
+
+#[gpui::test]
+fn two_subtask_drafts_stay_with_their_own_tasks(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        concat!(
+            "- DOING Parent\n",
+            "  id:: 11111111-1111-1111-1111-111111111111\n",
+            "  - TODO First\n",
+            "    id:: 22222222-2222-2222-2222-222222222222\n",
+            "  - TODO Second\n",
+            "    id:: 33333333-3333-3333-3333-333333333333\n",
+        ),
+    );
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+
+    // Both subtasks are retitled while Logseq rewrites each of them in turn: each title write is
+    // refused as stale and its text becomes that subtask's draft.
+    for (row, title, changed) in [
+        (0, "First draft", "First, from Logseq"),
+        (1, "Second draft", "Second, from Logseq"),
+    ] {
+        let bounds = window
+            .debug_bounds(if row == 0 {
+                "outline-row-0"
+            } else {
+                "outline-row-1"
+            })
+            .unwrap();
+        window.simulate_click(bounds.center(), Modifiers::default());
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let input = view
+                .read(cx)
+                .editor
+                .as_ref()
+                .unwrap()
+                .block
+                .as_ref()
+                .unwrap()
+                .input
+                .clone();
+            input.update(cx, |input, cx| input.set_value(title, window, cx));
+        });
+        let outside = format!(
+            concat!(
+                "- DOING Parent\n",
+                "  id:: 11111111-1111-1111-1111-111111111111\n",
+                "  - TODO {first}\n",
+                "    id:: 22222222-2222-2222-2222-222222222222\n",
+                "  - TODO {second}\n",
+                "    id:: 33333333-3333-3333-3333-333333333333\n",
+            ),
+            first = if row == 0 {
+                changed
+            } else {
+                "First, from Logseq"
+            },
+            second = if row == 1 { changed } else { "Second" },
+        );
+        std::fs::write(page_path(&graph), &outside).unwrap();
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), outside);
+    }
+
+    let (first, second, texts) = window.update(|_, cx| {
+        let app = view.read(cx);
+        let by_title = |title: &str| {
+            app.tasks
+                .iter()
+                .find(|task| task.title == title)
+                .map(|task| task.id().clone())
+                .unwrap()
+        };
+        (
+            by_title("First, from Logseq"),
+            by_title("Second, from Logseq"),
+            held_draft_texts(app),
+        )
+    });
+    assert_eq!(
+        texts,
+        vec!["First draft".to_owned(), "Second draft".to_owned()],
+        "each subtask keeps its own text"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let owners: Vec<_> = app
+            .recovered_drafts
+            .iter()
+            .map(|draft| draft.task.clone())
+            .collect();
+        assert_eq!(owners, vec![first.clone(), second.clone()]);
+    });
+
+    // The notice shows the last draft (the second subtask); reopening it seeds only that text.
+    reopen_from_notice(&mut window);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app.editor.as_ref().expect("the draft's task reopens");
+        assert_eq!(editor.task, second);
+        assert_eq!(editor.input.read(cx).value().as_ref(), "Second draft");
+    });
+
+    // The next-draft button moves the notice to the other subtask; reopening it switches the
+    // Zoom and seeds only its own text.
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let next = find_control(&mut window, "move-draft-header")
+        .bounds()
+        .center();
+    window.simulate_click(next, Modifiers::default());
+    window.run_until_parked();
+    reopen_from_notice(&mut window);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app.editor.as_ref().expect("the other draft's task reopens");
+        assert_eq!(editor.task, first);
+        assert_eq!(editor.input.read(cx).value().as_ref(), "First draft");
+    });
+
+    // Saving the first draft's retry writes only the first task and leaves the second held.
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| assert!(app.save_editor(true, cx)));
+    });
+    window.run_until_parked();
+    let written = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(written.contains("First draft"), "{written}");
+    assert!(written.contains("Second, from Logseq"), "{written}");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(held_draft_texts(app), vec!["Second draft".to_owned()]);
+        assert_eq!(app.recovered_drafts[0].task, second);
+    });
+}
+
+#[gpui::test]
+fn escaping_a_reopened_draft_writes_nothing(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("alpha from the editor", window, cx)
+            });
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+    reopen_from_notice(&mut window);
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.editor
+                .as_ref()
+                .unwrap()
+                .input
+                .update(cx, |input, cx| input.set_value("alpha retried", window, cx));
+        });
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha rewritten"),
+        "Escape leaves the held draft in place and writes nothing"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none(), "Escape closes the Zoom");
+        assert_eq!(
+            held_draft_texts(app),
+            vec!["alpha from the editor".to_owned()]
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
+#[gpui::test]
+fn dismissing_a_reopened_draft_drops_a_queued_write_for_its_task(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_graph(cx, &durable_page("alpha"));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let editor = app.editor.as_ref().unwrap();
+            editor.input.update(cx, |input, cx| {
+                input.set_value("alpha from the editor", window, cx)
+            });
+        });
+    });
+    refresh(&graph, &durable_page("alpha rewritten"), &view, &mut window);
+    reopen_from_notice(&mut window);
+    let task = window.update(|_, cx| view.read(cx).recovered_drafts.first().unwrap().task.clone());
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            // A title write for the seeded task is still waiting behind other work in the queue
+            // when the reader dismisses its draft.
+            app.pending.push_back(Command::Edit {
+                id: task.clone(),
+                change: Change::Title("alpha dismissed".to_owned()),
+            });
+            app.dismiss_draft(window, cx);
+            assert!(
+                app.pending.is_empty(),
+                "dismissing cancels the queued title write"
+            );
+        });
+    });
+    window.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        durable_page("alpha rewritten"),
+        "the dismissed text never reaches the page"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.recovered_drafts.is_empty());
+        assert!(app.editor.is_none());
+    });
+}
+
+#[gpui::test]
+fn a_note_edited_into_a_task_refreshes_the_list_and_the_zoom_outline(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, point, size};
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - Note\n",
+    );
+    window.simulate_resize(size(px(1040.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    let row = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_click(row.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let input = view
+            .read(cx)
+            .editor
+            .as_ref()
+            .unwrap()
+            .block
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.set_value("TODO Buy milk", window, cx));
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - TODO Buy milk\n"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let parent = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Parent")
+            .unwrap();
+        let promoted = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Buy milk")
+            .expect("the edit reloads the list in place: the new task is already there");
+        assert_eq!(promoted.status, logseq_graph::domain::TaskMarker::Todo);
+        let entry = &parent.outline()[0];
+        assert_eq!(entry.source(), "TODO Buy milk");
+        assert_eq!(
+            entry.task(),
+            Some(promoted.id()),
+            "the Zoom outline row now names the task"
+        );
+        assert_eq!(app.view_count(View::Today), 1);
+        assert_eq!(
+            app.view_count(View::Anytime),
+            1,
+            "the date-less TODO is listed in Anytime"
+        );
+        assert_eq!(
+            app.editor.as_ref().unwrap().task,
+            parent.id().clone(),
+            "the Zoom stays on the task whose outline was edited"
+        );
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Anytime, window, cx));
+    });
+    window.run_until_parked();
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    let promoted_row = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .position(|task| task.title == "Buy milk")
+            .unwrap()
+    });
+    assert!(
+        window.debug_bounds(row_selector(promoted_row)).is_some(),
+        "the promoted task is drawn as a row in Anytime"
+    );
+}
+
+#[gpui::test]
+fn new_blocks_typed_as_tasks_are_promoted_and_listed(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, size};
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - Note\n",
+    );
+    window.simulate_resize(size(px(1040.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.show_editor(0, window, cx));
+    });
+    window.run_until_parked();
+    let add = window.debug_bounds("outline-add-block").unwrap();
+    window.simulate_click(add.center(), Modifiers::default());
+    window.run_until_parked();
+    window.simulate_input("TODO Buy milk");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.simulate_input("DOING Second");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(page_path(&graph)).unwrap(),
+        "- DOING Parent\n  id:: 61111111-1111-1111-1111-111111111111\n  - Note\n  - TODO Buy milk\n  - DOING Second\n"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let parent = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Parent")
+            .unwrap();
+        let outline: Vec<_> = parent
+            .outline()
+            .iter()
+            .map(|entry| (entry.source(), entry.task().is_some()))
+            .collect();
+        assert_eq!(
+            outline,
+            [
+                ("Note", false),
+                ("TODO Buy milk", true),
+                ("DOING Second", true)
+            ]
+        );
+        let bought = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Buy milk")
+            .expect("the appended block is listed as a task");
+        assert_eq!(bought.status, logseq_graph::domain::TaskMarker::Todo);
+        let second = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Second")
+            .expect("the block added by Enter is listed as a task");
+        assert_eq!(second.status, logseq_graph::domain::TaskMarker::Doing);
+        assert_eq!(
+            app.view_count(View::Today),
+            2,
+            "the DOING parent and the DOING new block"
+        );
+        assert_eq!(app.view_count(View::Anytime), 1, "the TODO new block");
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Today, window, cx));
+    });
+    window.run_until_parked();
+    window.draw(point(px(0.), px(0.)), size(px(1120.), px(740.)), |_, _| {
+        view.clone().into_element()
+    });
+    let second_row = window.update(|_, cx| {
+        view.read(cx)
+            .tasks
+            .iter()
+            .position(|task| task.title == "Second")
+            .unwrap()
+    });
+    assert!(
+        window.debug_bounds(row_selector(second_row)).is_some(),
+        "the promoted DOING block is drawn as a row in Today"
+    );
+}
+
+/// A static `task-row-N` selector for the task at `index`, as `debug_bounds` requires.
+fn row_selector(index: usize) -> &'static str {
+    [
+        "task-row-0",
+        "task-row-1",
+        "task-row-2",
+        "task-row-3",
+        "task-row-4",
+        "task-row-5",
+    ]
+    .get(index)
+    .copied()
+    .expect("these tests keep fewer than six task rows")
 }
