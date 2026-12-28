@@ -1,4 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>zhaochunqi/renovate-config"]
+  "extends": ["github>zhaochunqi/renovate-config"],
+  "packageRules": [
+    {
+      "matchPackageNames": ["gpui-component", "gpui-base"],
+      "groupName": "gpui-component"
+    }
+  ]
 }
