@@ -2806,4 +2806,332 @@ mod tests {
         );
         assert_eq!(note["isError"], false, "{note}");
     }
+
+    /// Every Markdown file under `root` must be free of the app's own bookkeeping properties.
+    fn assert_no_app_properties(root: &Path) {
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "md") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for property in ["id::", "source::", "op::"] {
+                        assert!(
+                            !text.contains(property),
+                            "{property} appeared in {}:\n{text}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_idless_graph_supports_the_full_mcp_workflow_without_writing_any_property() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(
+            &tmp,
+            "- TODO Ship no UID\n  SCHEDULED: <2026-12-03 Thu>\n  - Draft\n",
+        );
+        let root = store.root().to_owned();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+
+        let listed = call(&mut store, &tasks, today, "list_current_tasks", json!({}));
+        assert_eq!(listed["isError"], false, "{listed}");
+        let id = listed["structuredContent"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(id.starts_with("ephemeral:"), "{id}");
+
+        let context = call(
+            &mut store,
+            &tasks,
+            today,
+            "get_task_context",
+            json!({ "task_id": id }),
+        );
+        assert_eq!(context["isError"], false, "{context}");
+        assert_eq!(context["structuredContent"]["outline"][0]["text"], "Draft");
+
+        let first = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "First note" }),
+        );
+        assert_eq!(first["isError"], false, "{first}");
+        assert_eq!(first["structuredContent"]["parent_id"], id);
+        assert!(
+            first["structuredContent"]["id"]
+                .as_str()
+                .unwrap()
+                .starts_with("ephemeral:")
+        );
+        assert_no_app_properties(&root);
+
+        // Creating at the page root, on a journal day and under an idless parent all answer with
+        // an ephemeral reference and leave the graph free of every app property.
+        let page_task = call(
+            &mut store,
+            &tasks,
+            today,
+            "create_task",
+            json!({ "title": "Created on page", "page": "Studio" }),
+        );
+        assert_eq!(page_task["isError"], false, "{page_task}");
+        assert_eq!(page_task["structuredContent"]["section"], Value::Null);
+        assert!(
+            page_task["structuredContent"]["id"]
+                .as_str()
+                .unwrap()
+                .starts_with("ephemeral:")
+        );
+        assert_no_app_properties(&root);
+
+        let journal_task = call(
+            &mut store,
+            &tasks,
+            today,
+            "create_task",
+            json!({ "title": "Created on journal", "page": "2026-12-03" }),
+        );
+        assert_eq!(journal_task["isError"], false, "{journal_task}");
+        assert!(
+            journal_task["structuredContent"]["id"]
+                .as_str()
+                .unwrap()
+                .starts_with("ephemeral:")
+        );
+        assert_no_app_properties(&root);
+
+        let child = call(
+            &mut store,
+            &tasks,
+            today,
+            "create_task",
+            json!({ "title": "Follow up", "parent_task_id": id }),
+        );
+        assert_eq!(child["isError"], false, "{child}");
+        assert_eq!(child["structuredContent"]["parent_id"], id);
+        assert_no_app_properties(&root);
+
+        // Starting the idless task rotates its ephemeral reference; the old spelling stays
+        // usable through the recorded remap and answers with the new reference's spelling.
+        let started = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({ "task_id": id, "expected_status": "TODO" }),
+        );
+        assert_eq!(started["isError"], false, "{started}");
+        let current = started["structuredContent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(current.starts_with("ephemeral:"), "{current}");
+        assert_ne!(current, id);
+        assert_eq!(started["structuredContent"]["status"], "DOING");
+
+        for (label, task_id) in [
+            ("old reference", id.as_str()),
+            ("new reference", current.as_str()),
+        ] {
+            let appended = call(
+                &mut store,
+                &tasks,
+                today,
+                "append_progress",
+                json!({ "task_id": task_id, "text": format!("Note via {label}") }),
+            );
+            assert_eq!(appended["isError"], false, "{appended}");
+            assert_eq!(appended["structuredContent"]["parent_id"], current);
+            assert_no_app_properties(&root);
+        }
+
+        let completed = call(
+            &mut store,
+            &tasks,
+            today,
+            "complete_task",
+            json!({ "task_id": current, "expected_status": "DOING" }),
+        );
+        assert_eq!(completed["isError"], false, "{completed}");
+        assert_eq!(completed["structuredContent"]["status"], "DONE");
+        assert!(
+            completed["structuredContent"]["id"]
+                .as_str()
+                .unwrap()
+                .starts_with("ephemeral:")
+        );
+        assert_no_app_properties(&root);
+
+        let content = std::fs::read_to_string(&file).unwrap();
+        assert!(content.contains("- DONE Ship no UID"), "{content}");
+        for task in store.list(today, true).unwrap() {
+            assert!(task.id().as_ref().starts_with("block:"));
+            assert!(task.reference_id().starts_with("ephemeral:"));
+        }
+    }
+
+    #[test]
+    fn idless_references_expire_safely_on_rewrite_and_index_rebuild() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(&tmp, "- TODO Ship no UID\n- TODO Neighbour\n");
+        let root = store.root().to_owned();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = tasks[0].reference_id();
+        let neighbour = tasks[1].reference_id();
+        assert!(id.starts_with("ephemeral:"));
+        assert!(neighbour.starts_with("ephemeral:"));
+
+        // A person rewrites the block in Logseq: its own text changed, so the reference expires.
+        let rewritten = "- TODO Ship no UID, rewritten by Logseq\n- TODO Neighbour\n";
+        std::fs::write(&file, rewritten).unwrap();
+        let before_write = std::fs::read(&file).unwrap();
+        let appended = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "late note" }),
+        );
+        assert_eq!(appended["isError"], true, "{appended}");
+        assert_eq!(appended["structuredContent"]["error"]["code"], "stale");
+        assert_eq!(std::fs::read(&file).unwrap(), before_write);
+
+        let started = call(
+            &mut store,
+            &tasks,
+            today,
+            "start_task",
+            json!({ "task_id": id, "expected_status": "TODO" }),
+        );
+        assert_eq!(started["isError"], true, "{started}");
+        assert_eq!(started["structuredContent"]["error"]["code"], "stale");
+        assert_eq!(std::fs::read(&file).unwrap(), before_write);
+
+        let fresh = store.list(today, true).unwrap();
+        let context = call(
+            &mut store,
+            &fresh,
+            today,
+            "get_task_context",
+            json!({ "task_id": id }),
+        );
+        assert_eq!(context["isError"], true, "{context}");
+        assert_eq!(context["structuredContent"]["error"]["code"], "not_found");
+        assert!(
+            fresh.iter().any(|task| task.reference_id() == neighbour),
+            "an untouched neighbour keeps its reference"
+        );
+
+        // Rebuilding the index mints new projection-scoped ids: every old reference expires and
+        // a write through one is refused without touching the file.
+        drop(store);
+        let mut rebuilt =
+            TaskStore::open_at(&root, &tmp.path().join("fresh-index.sqlite")).unwrap();
+        let fresh = rebuilt.list(today, true).unwrap();
+        for old in tasks.iter().map(Task::reference_id) {
+            assert!(fresh.iter().all(|task| task.reference_id() != old));
+            let refused = call(
+                &mut rebuilt,
+                &fresh,
+                today,
+                "append_progress",
+                json!({ "task_id": old, "text": "after rebuild" }),
+            );
+            assert_eq!(refused["isError"], true, "{refused}");
+            assert_eq!(refused["structuredContent"]["error"]["code"], "stale");
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before_write);
+        assert_no_app_properties(&root);
+    }
+
+    #[test]
+    fn an_idless_task_can_be_leased_and_heartbeated_without_touching_markdown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, file) = studio(&tmp, "- TODO Ship no UID\n");
+        let root = store.root().to_owned();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let tasks = store.list(today, true).unwrap();
+        let id = tasks[0].reference_id();
+        assert!(id.starts_with("ephemeral:"));
+        let before = std::fs::read(&file).unwrap();
+
+        let first = claim(&mut store, &tasks, today, &id, "agent-a");
+        assert_eq!(first["isError"], false, "{first}");
+        assert_eq!(first["structuredContent"]["task_id"], id);
+        assert_eq!(first["structuredContent"]["anchor"], id);
+        let lease_id = first["structuredContent"]["lease_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+
+        let refused = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "unleased note" }),
+        );
+        assert_eq!(refused["structuredContent"]["error"]["code"], "lease_held");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+
+        let beat = call(
+            &mut store,
+            &tasks,
+            today,
+            "heartbeat_task",
+            json!({ "lease_id": &lease_id, "fencing_token": 1, "ttl_sec": 600 }),
+        );
+        assert_eq!(beat["isError"], false, "{beat}");
+        assert_eq!(beat["structuredContent"]["fencing_token"], 1);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+
+        let released = call(
+            &mut store,
+            &tasks,
+            today,
+            "release_task",
+            json!({ "lease_id": &lease_id, "fencing_token": 1, "reason": "done" }),
+        );
+        assert_eq!(released["isError"], false, "{released}");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+
+        let second = claim(&mut store, &tasks, today, &id, "agent-b");
+        assert_eq!(second["isError"], false, "{second}");
+        assert_eq!(second["structuredContent"]["fencing_token"], 2);
+        let note = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "claimed note", "fencing_token": 2 }),
+        );
+        assert_eq!(note["isError"], false, "{note}");
+        assert_no_app_properties(&root);
+
+        // Rewriting the block under the live lease makes the anchor miss before any byte lands.
+        let rewritten = "- TODO Ship no UID, edited\n";
+        std::fs::write(&file, rewritten).unwrap();
+        let late = call(
+            &mut store,
+            &tasks,
+            today,
+            "append_progress",
+            json!({ "task_id": id, "text": "late note", "fencing_token": 2 }),
+        );
+        assert_eq!(late["isError"], true, "{late}");
+        assert_eq!(late["structuredContent"]["error"]["code"], "anchor_missing");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), rewritten);
+    }
 }

@@ -707,3 +707,113 @@ pub(super) fn editable_parts(text: &str, status: TaskMarker) -> EditableParts<'_
         tail: &rest[body_end..],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::tasks::{Change, TaskStore};
+
+    fn day() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, 3).unwrap()
+    }
+
+    fn graph(source: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("graph");
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        let file = root.join("pages/Studio.md");
+        std::fs::write(&file, source).unwrap();
+        (tmp, root, file)
+    }
+
+    #[test]
+    fn an_idless_task_has_a_hash_id_and_an_ephemeral_reference() {
+        let source = "- TODO Write docs\n  - A note\n";
+        let (tmp, root, file) = graph(source);
+        let index = tmp.path().join("index.sqlite");
+        let mut store = TaskStore::open_at(&root, &index).unwrap();
+        let task = store.list(day(), true).unwrap().remove(0);
+
+        assert!(task.id().as_ref().starts_with("block:"), "{}", task.id());
+        assert!(
+            task.reference_id().starts_with("ephemeral:"),
+            "{}",
+            task.reference_id()
+        );
+        assert_eq!(task.activity_key(), task.id().as_ref());
+        assert_eq!(task.title_text(), "Write docs");
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("id::"));
+
+        // The hash id is a function of page, position and text, so a reload of unchanged bytes
+        // reproduces it; the ephemeral reference is projection-scoped and survives that reload.
+        let reloaded = store.list(day(), false).unwrap().remove(0);
+        assert_eq!(reloaded.id(), task.id());
+        assert_eq!(reloaded.reference_id(), task.reference_id());
+
+        // A status edit changes the block's bytes and therefore its hash id, while the position
+        // is still the same block. It also rotates the ephemeral reference; `refresh_reference`
+        // remaps the old spelling so a caller that held it can still address the task.
+        store
+            .edit(&task, Change::Status(TaskMarker::Doing))
+            .unwrap();
+        let after = store.list(day(), false).unwrap().remove(0);
+        assert!(after.id().as_ref().starts_with("block:"));
+        assert_ne!(after.id(), task.id());
+        assert!(task.same_position(&after));
+        assert!(!task.same_text(&after));
+        assert!(after.reference_id().starts_with("ephemeral:"));
+        assert_ne!(after.reference_id(), task.reference_id());
+        assert_eq!(
+            store.refresh_reference(&task, day()).unwrap(),
+            after.reference_id()
+        );
+        assert_eq!(store.resolve_id(&task.reference_id()), after.reference_id());
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("id::"));
+    }
+
+    #[test]
+    fn identical_idless_tasks_still_have_distinct_hash_ids() {
+        let (tmp, root, _) = graph("- TODO Same\n- TODO Same\n- TODO Same\n");
+        let index = tmp.path().join("index.sqlite");
+        let mut store = TaskStore::open_at(&root, &index).unwrap();
+        let tasks = store.list(day(), true).unwrap();
+
+        let ids: HashSet<_> = tasks.iter().map(|task| task.id().clone()).collect();
+        let references: HashSet<_> = tasks.iter().map(Task::reference_id).collect();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(references.len(), 3);
+        for task in &tasks {
+            assert_eq!(task.activity_key(), task.id().as_ref());
+            assert!(task.id().as_ref().starts_with("block:"));
+            assert!(task.reference_id().starts_with("ephemeral:"));
+        }
+    }
+
+    #[test]
+    fn a_hash_id_survives_an_index_rebuild_but_an_ephemeral_reference_does_not() {
+        let (tmp, root, file) = graph("- TODO Keep me\n");
+        let first_index = tmp.path().join("first.sqlite");
+        let mut store = TaskStore::open_at(&root, &first_index).unwrap();
+        let before = store.list(day(), true).unwrap().remove(0);
+        drop(store);
+
+        // A fresh SQLite index mints new random ephemeral ids, while the hash id is derived from
+        // the Markdown alone: activity logs keep matching, MCP references do not.
+        let second_index = tmp.path().join("second.sqlite");
+        let mut rebuilt = TaskStore::open_at(&root, &second_index).unwrap();
+        let after = rebuilt.list(day(), true).unwrap().remove(0);
+        assert_eq!(after.id(), before.id());
+        assert_ne!(after.reference_id(), before.reference_id());
+        assert!(
+            !rebuilt
+                .list(day(), false)
+                .unwrap()
+                .iter()
+                .any(|task| task.reference_id() == before.reference_id())
+        );
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("id::"));
+    }
+}

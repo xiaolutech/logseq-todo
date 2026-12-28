@@ -1437,3 +1437,271 @@ fn outliner_edits_write_notes_under_the_task() {
         "- DOING Parent\n  - First, edited\n    id:: 6571b3d2-0000-4000-8000-000000000001\n  - Second\n  - TODO Last\n"
     );
 }
+
+/// Assert that no app bookkeeping property has entered any Markdown file in the graph.
+fn assert_no_app_properties(root: &Path) {
+    for entry in fs::read_dir(root.join("pages")).unwrap() {
+        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+        for property in ["id::", "source::", "op::"] {
+            assert!(
+                !text.contains(property),
+                "{property} appeared in the no-UID graph:\n{text}"
+            );
+        }
+    }
+    if root.join("journals").is_dir() {
+        for entry in fs::read_dir(root.join("journals")).unwrap() {
+            let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+            for property in ["id::", "source::", "op::"] {
+                assert!(
+                    !text.contains(property),
+                    "{property} appeared in the no-UID journal:\n{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_idless_task_can_be_edited_through_every_store_path_without_a_property_write() {
+    let (_tmp, mut store, file) = fixture();
+    let source = "- TODO Ship release\n  - Draft notes\n";
+    fs::write(&file, source).unwrap();
+    assert_no_app_properties(store.root());
+
+    let find = |store: &mut TaskStore| {
+        store
+            .list(date(1), false)
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title_text().starts_with("Ship"))
+            .unwrap()
+    };
+    let mut last_reference = store.list(date(1), true).unwrap()[0].reference_id();
+    for (change, expected) in [
+        (
+            Change::Status(TaskMarker::Later),
+            "- LATER Ship release\n  - Draft notes\n",
+        ),
+        (
+            Change::Priority(Some(Priority::A)),
+            "- LATER [#A] Ship release\n  - Draft notes\n",
+        ),
+        (
+            Change::Planning(PlanningKind::Scheduled, Some(date(5))),
+            "- LATER [#A] Ship release\n  SCHEDULED: <2026-12-05 Sat>\n  - Draft notes\n",
+        ),
+    ] {
+        let task = find(&mut store);
+        assert!(task.id().as_ref().starts_with("block:"));
+        assert!(task.reference_id().starts_with("ephemeral:"));
+        store.edit(&task, change).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+        assert_no_app_properties(store.root());
+        let refreshed = store.refresh_reference(&task, date(1)).unwrap();
+        assert_eq!(store.resolve_id(&last_reference), refreshed);
+        last_reference = refreshed;
+    }
+
+    // A title edit changes the block's own text, so the old ephemeral reference expires and is
+    // not remapped: callers re-list instead of guessing that a block at the old position is the
+    // same one.
+    let task = find(&mut store);
+    let before_title = task.reference_id();
+    store
+        .edit(&task, Change::Title("Ship the release".into()))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- LATER [#A] Ship the release\n  SCHEDULED: <2026-12-05 Sat>\n  - Draft notes\n"
+    );
+    assert_no_app_properties(store.root());
+    let renamed = find(&mut store);
+    assert!(renamed.reference_id().starts_with("ephemeral:"));
+    assert_ne!(renamed.reference_id(), before_title);
+    assert!(
+        !store
+            .list(date(1), false)
+            .unwrap()
+            .iter()
+            .any(|task| task.reference_id() == before_title)
+    );
+    last_reference = renamed.reference_id();
+
+    // Both MCP write paths address the same idless task and write only the caller's text.
+    let appended = store
+        .append_child(&last_reference, "Halfway there", date(1))
+        .unwrap();
+    assert!(appended.parent_id.starts_with("ephemeral:"));
+    assert!(appended.id.starts_with("ephemeral:"));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- LATER [#A] Ship the release\n  SCHEDULED: <2026-12-05 Sat>\n  - Draft notes\n  - Halfway there\n"
+    );
+    assert_no_app_properties(store.root());
+
+    let created = store
+        .create_task(
+            NewTaskParent::Task(&last_reference),
+            "Follow up",
+            TaskMarker::Todo,
+            date(1),
+        )
+        .unwrap();
+    assert!(created.id.starts_with("ephemeral:"));
+    assert_eq!(created.parent_id.as_deref(), Some(last_reference.as_str()));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        concat!(
+            "- LATER [#A] Ship the release\n",
+            "  SCHEDULED: <2026-12-05 Sat>\n",
+            "  - Draft notes\n",
+            "  - Halfway there\n",
+            "  - TODO Follow up\n",
+        )
+    );
+    assert_no_app_properties(store.root());
+
+    let task = find(&mut store);
+    store.edit(&task, Change::Complete).unwrap();
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("- DONE [#A] Ship the release\n")
+    );
+    assert_no_app_properties(store.root());
+    for task in store.list(date(1), false).unwrap() {
+        assert!(task.id().as_ref().starts_with("block:"));
+        assert!(task.reference_id().starts_with("ephemeral:"));
+    }
+}
+
+#[test]
+fn an_external_rewrite_expires_an_idless_reference_and_never_aliases_a_neighbour() {
+    let (_tmp, mut store, file) = fixture();
+    let source = "- TODO First\n- TODO Second\n- TODO Third\n";
+    fs::write(&file, source).unwrap();
+    let before = store.list(date(1), true).unwrap();
+    let first_ref = before[0].reference_id();
+    assert!(first_ref.starts_with("ephemeral:"));
+
+    // An external rewrite of one block rotates only that block's ephemeral reference.
+    let rewritten = "- TODO First, rewritten\n- TODO Second\n- TODO Third\n";
+    fs::write(&file, rewritten).unwrap();
+    let after = store
+        .reload_paths(date(1), &[PathBuf::from("pages/Studio.md")])
+        .unwrap()
+        .unwrap();
+    assert!(
+        after.iter().all(|task| task.reference_id() != first_ref),
+        "the rewritten block's reference stayed live"
+    );
+    // Every reference that did survive names a block with the text it was read with.
+    let by_reference: HashMap<_, _> = before
+        .iter()
+        .map(|task| (task.reference_id(), task.block_text().to_owned()))
+        .collect();
+    for task in &after {
+        if let Some(text) = by_reference.get(&task.reference_id()) {
+            assert_eq!(task.block_text(), text, "a reference aliased another block");
+        }
+    }
+    assert!(
+        store
+            .append_child(&first_ref, "late note", date(1))
+            .unwrap_err()
+            .downcast_ref::<StaleReference>()
+            .is_some(),
+        "the rewritten block's reference must answer stale"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), rewritten);
+
+    // Inserting a block above leaves the surviving blocks' own text intact; any old reference
+    // still resolves only to content it named, never to the newly inserted neighbour.
+    fs::write(&file, format!("- TODO Inserted above\n{rewritten}")).unwrap();
+    let inserted = store.list(date(1), true).unwrap();
+    let by_reference: HashMap<_, _> = after
+        .iter()
+        .map(|task| (task.reference_id(), task.block_text().to_owned()))
+        .collect();
+    for task in &inserted {
+        if let Some(text) = by_reference.get(&task.reference_id()) {
+            assert_eq!(
+                task.block_text(),
+                text,
+                "an insertion aliased another block"
+            );
+        }
+    }
+
+    // When three identical idless blocks lose one twin, none of their old references survive:
+    // ambiguity abstains instead of handing a survivor to a caller that held a deleted twin.
+    fs::write(&file, "- TODO Same\n- TODO Same\n- TODO Same\n").unwrap();
+    let twins = store.list(date(1), true).unwrap();
+    let twin_refs: Vec<_> = twins.iter().map(Task::reference_id).collect();
+    fs::write(&file, "- TODO Same\n- TODO Same\n").unwrap();
+    let shrunk = store.list(date(1), true).unwrap();
+    for reference in &twin_refs {
+        assert!(
+            shrunk.iter().all(|task| task.reference_id() != *reference),
+            "a twin's expired reference was handed to a survivor: {reference}"
+        );
+        assert!(
+            store
+                .append_child(reference, "stale note", date(1))
+                .unwrap_err()
+                .downcast_ref::<StaleReference>()
+                .is_some(),
+            "{reference} must answer stale"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "- TODO Same\n- TODO Same\n"
+    );
+    assert_no_app_properties(store.root());
+}
+
+#[test]
+fn chained_reference_remaps_for_an_idless_task_point_straight_at_the_current_one() {
+    let (_tmp, mut store, file) = fixture();
+    fs::write(&file, "- TODO Alpha\n- TODO Beta\n").unwrap();
+    let first = store.list(date(1), true).unwrap().remove(0);
+    let first_ref = first.reference_id();
+
+    store
+        .edit(&first, Change::Status(TaskMarker::Doing))
+        .unwrap();
+    let second = store
+        .list(date(1), false)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == "Alpha")
+        .unwrap();
+    let second_ref = store.refresh_reference(&first, date(1)).unwrap();
+    assert_eq!(second_ref, second.reference_id());
+    assert_ne!(second_ref, first_ref);
+
+    store
+        .edit(&second, Change::Status(TaskMarker::Done))
+        .unwrap();
+    let third_ref = store.refresh_reference(&second, date(1)).unwrap();
+    assert_eq!(store.resolve_id(&first_ref), third_ref);
+    assert_eq!(store.resolve_id(&second_ref), third_ref);
+    assert_eq!(store.resolve_id(&third_ref), third_ref);
+    assert_ne!(third_ref, second_ref);
+    assert_no_app_properties(store.root());
+
+    // Deleting Alpha and leaving Beta behind does not turn the old aliases into names for Beta.
+    fs::write(&file, "- TODO Beta\n").unwrap();
+    let remaining = store.list(date(1), true).unwrap();
+    for reference in [&first_ref, &second_ref, &third_ref] {
+        assert!(
+            remaining
+                .iter()
+                .all(|task| task.reference_id() != *reference)
+        );
+        assert!(store.append_child(reference, "late", date(1)).is_err());
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), "- TODO Beta\n");
+}
