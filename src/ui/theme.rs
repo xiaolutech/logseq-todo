@@ -199,6 +199,9 @@ impl Tokens {
     pub const ZOOM_PANE_KEY_STEP: gpui::Pixels = gpui::px(16.);
     /// Narrow viewport breakpoint: below it, tasks indent less.
     pub const NARROW_VIEWPORT_WIDTH: gpui::Pixels = gpui::px(1040.);
+    /// In split mode, the list column is this narrow before deep nesting crowds out the title.
+    /// Kept separate from `NARROW_VIEWPORT_WIDTH`, which describes a whole viewport.
+    pub const ZOOM_LIST_NARROW_WIDTH: gpui::Pixels = gpui::px(600.);
     /// Narrow column used by the calendar filter area and the opening-graph path hint.
     pub const NARROW_COLUMN_WIDTH: gpui::Pixels = gpui::px(320.);
 }

@@ -132,7 +132,6 @@ task-text = 任务内容
 back-to-list = 返回列表
 open-full-page = 全页打开
 open-in-pane = 在侧栏打开
-toggle-side-pane = 切换侧栏
 resize-pane = 调整侧栏宽度
 resize-pane-hint = 用左、右方向键调整宽度，双击恢复默认。
 page = 页面

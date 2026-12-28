@@ -257,48 +257,39 @@ impl TaskDetails {
     fn header(&self) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let back = format!("{} {}", lang.text("back-to-list"), self.view);
-        let full_page = lang.text("open-full-page");
-        let in_pane = lang.text("open-in-pane");
-        div()
+        // One close control, used on the left of a full-page trail or on the right of a pane.
+        let (close_icon, close_label) = if self.pane {
+            ("icons/close.svg", lang.text("back-to-list"))
+        } else {
+            ("icons/arrow-left.svg", back)
+        };
+        let close = Button::new("close-details")
+            .debug_selector(|| "close-details".into())
+            .small()
+            .ghost()
+            .icon(Icon::empty().path(close_icon))
+            .accessibility_label(close_label.clone())
+            .tooltip(close_label)
+            .on_click(self.on_event.listener(TaskDetailsEvent::Close));
+        let source = div().flex_1().min_w_0().child(TaskSource {
+            page: self.page.clone(),
+            trail: self.trail.clone(),
+            locale: lang,
+            palette: p,
+            on_select: self.on_event.map(TaskDetailsEvent::Select),
+        });
+        let mut row = div()
             .flex()
             .items_center()
             .gap_2()
             .h(px(52.))
             .px_5()
-            .flex_shrink_0()
-            .when(!self.pane, |el| {
-                el.child(
-                    Button::new("close-details")
-                        .debug_selector(|| "close-details".into())
-                        .small()
-                        .ghost()
-                        .icon(Icon::empty().path("icons/arrow-left.svg"))
-                        .accessibility_label(back.clone())
-                        .tooltip(back)
-                        .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
-                )
-            })
-            .child(div().flex_1().min_w_0().child(TaskSource {
-                page: self.page.clone(),
-                trail: self.trail.clone(),
-                locale: lang,
-                palette: p,
-                on_select: self.on_event.map(TaskDetailsEvent::Select),
-            }))
-            .when(!self.pane && self.pane_available, |el| {
-                el.child(
-                    Button::new("open-in-pane")
-                        .debug_selector(|| "open-in-pane".into())
-                        .small()
-                        .ghost()
-                        .icon(Icon::empty().path("icons/panel-right.svg"))
-                        .accessibility_label(in_pane.clone())
-                        .tooltip(in_pane)
-                        .on_click(self.on_event.listener(TaskDetailsEvent::OpenInPane)),
-                )
-            })
-            .when(self.pane, |el| {
-                el.child(
+            .flex_shrink_0();
+        if self.pane {
+            let full_page = lang.text("open-full-page");
+            row = row
+                .child(source)
+                .child(
                     Button::new("open-full-page")
                         .debug_selector(|| "open-full-page".into())
                         .small()
@@ -308,17 +299,24 @@ impl TaskDetails {
                         .tooltip(full_page)
                         .on_click(self.on_event.listener(TaskDetailsEvent::OpenFullPage)),
                 )
-                .child(
-                    Button::new("close-details")
-                        .debug_selector(|| "close-details".into())
+                .child(close);
+        } else {
+            row = row.child(close).child(source);
+            if self.pane_available {
+                let in_pane = lang.text("open-in-pane");
+                row = row.child(
+                    Button::new("open-in-pane")
+                        .debug_selector(|| "open-in-pane".into())
                         .small()
                         .ghost()
-                        .icon(Icon::empty().path("icons/close.svg"))
-                        .accessibility_label(lang.text("back-to-list"))
-                        .tooltip(lang.text("back-to-list"))
-                        .on_click(self.on_event.listener(TaskDetailsEvent::Close)),
-                )
-            })
+                        .icon(Icon::empty().path("icons/panel-right.svg"))
+                        .accessibility_label(in_pane.clone())
+                        .tooltip(in_pane)
+                        .on_click(self.on_event.listener(TaskDetailsEvent::OpenInPane)),
+                );
+            }
+        }
+        row
     }
 
     fn status_control(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {

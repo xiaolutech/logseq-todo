@@ -955,6 +955,9 @@ impl TodoApp {
                                 .is_some_and(|editor| editor.input.read(cx).value() == saved_title)
                         {
                             app.editor = None;
+                            app.zoom_full_page = false;
+                            app.pane_resizing = false;
+                            app.pane_resize_dirty = false;
                         }
                     }
                     Err(error) if edit_error.is_none() => {

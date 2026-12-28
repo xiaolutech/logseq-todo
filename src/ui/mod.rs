@@ -739,9 +739,6 @@ impl TodoApp {
         if self.surface.is_some() {
             return;
         }
-        if self.search_focused(window, cx) {
-            return;
-        }
         let primary = (key.modifiers.platform || key.modifiers.control)
             && !key.modifiers.alt
             && !key.modifiers.shift;
@@ -753,6 +750,9 @@ impl TodoApp {
         if key.key == "f6" && !key.modifiers.modified() {
             self.toggle_pane_focus(window, cx);
             cx.stop_propagation();
+            return;
+        }
+        if self.search_focused(window, cx) {
             return;
         }
         if self.zoom_in_pane(window) && self.pane_separator_focus.is_focused(window) {

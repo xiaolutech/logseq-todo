@@ -364,6 +364,17 @@ impl TodoApp {
         self.editor.is_some() && self.pane_available(window) && !self.zoom_full_page
     }
 
+    /// The one source of truth for list-row and preview indentation, from the width the list
+    /// actually has rather than the whole viewport.
+    pub(super) fn list_narrow(&self, window: &Window) -> bool {
+        if self.zoom_in_pane(window) {
+            let room = Self::pane_room(window);
+            (room - self.zoom_pane_width(window)) < Tokens::ZOOM_LIST_NARROW_WIDTH
+        } else {
+            window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH
+        }
+    }
+
     /// The room beside the sidebar, which the list and pane divide.
     fn pane_room(window: &Window) -> Pixels {
         (window.viewport_size().width - Tokens::SIDEBAR_WIDTH).max(px(0.))
@@ -377,14 +388,20 @@ impl TodoApp {
             .min(Tokens::ZOOM_PANE_MAX_WIDTH)
     }
 
-    /// Hold a pane width inside what this window's room can give it.
-    pub(super) fn clamp_zoom_pane_width(window: &Window, width: Pixels) -> Pixels {
+    /// The clamped min and max pane width for this window's room.
+    pub(super) fn zoom_pane_width_limits(window: &Window) -> (Pixels, Pixels) {
         let room = Self::pane_room(window);
         let min = Tokens::ZOOM_PANE_MIN_WIDTH_PANE;
         let max = (room * Tokens::ZOOM_PANE_MAX_FRACTION)
             .min(room - Tokens::ZOOM_LIST_MIN_WIDTH)
             .min(Tokens::ZOOM_PANE_MAX_WIDTH)
             .max(min);
+        (min, max)
+    }
+
+    /// Hold a pane width inside what this window's room can give it.
+    pub(super) fn clamp_zoom_pane_width(window: &Window, width: Pixels) -> Pixels {
+        let (min, max) = Self::zoom_pane_width_limits(window);
         width.clamp(min, max)
     }
 
@@ -422,22 +439,29 @@ impl TodoApp {
         if !self.pane_resizing {
             return;
         }
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.finish_pane_resize(cx);
+        // A window shrunk below the pane threshold mid-drag must not save a width computed
+        // against the new, narrower room.
+        if event.pressed_button != Some(MouseButton::Left) || !self.zoom_in_pane(window) {
+            self.finish_pane_resize(window, cx);
             return;
         }
         let width = window.viewport_size().width - event.position.x;
         self.set_zoom_pane_width(width, window, cx);
     }
 
-    pub(super) fn pane_mouse_up(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pane_mouse_up(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.pane_resizing {
-            self.finish_pane_resize(cx);
+            self.finish_pane_resize(window, cx);
         }
     }
 
-    fn finish_pane_resize(&mut self, cx: &mut Context<Self>) {
+    fn finish_pane_resize(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.pane_resizing = false;
+        if !self.zoom_in_pane(window) {
+            self.pane_resize_dirty = false;
+            cx.notify();
+            return;
+        }
         if std::mem::take(&mut self.pane_resize_dirty) {
             let width = self.config.zoom_pane_width;
             self.save_config(
@@ -455,8 +479,12 @@ impl TodoApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let width = Self::clamp_zoom_pane_width(window, self.zoom_pane_width(window) + delta);
-        let width = width.as_f32().round() as u32;
+        let before = self.zoom_pane_width(window);
+        let clamped = Self::clamp_zoom_pane_width(window, before + delta);
+        if clamped == before {
+            return;
+        }
+        let width = clamped.as_f32().round() as u32;
         if self.config.zoom_pane_width != Some(width) {
             self.save_config(
                 |config| config.zoom_pane_width = Some(width),
@@ -505,10 +533,13 @@ impl TodoApp {
         if !self.zoom_in_pane(window) {
             return;
         }
+        // Anything inside the pane (its container, title/outline inputs, buttons, menus) or on
+        // the divider counts as pane focus; everything else, including list buttons and the held
+        // draft notice, is list-side focus and goes to the pane in one press.
         let in_pane = self.pane_focus.contains_focused(window, cx)
             || self.pane_focus.is_focused(window)
-            || self.zoom_typing(window, cx)
-            || !self.focus.is_focused(window);
+            || self.pane_separator_focus.is_focused(window)
+            || self.zoom_typing(window, cx);
         if in_pane {
             self.focus.focus(window, cx);
         } else {

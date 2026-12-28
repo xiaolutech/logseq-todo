@@ -138,7 +138,6 @@ task-text = Task text
 back-to-list = Back to list
 open-full-page = Open full page
 open-in-pane = Open in side pane
-toggle-side-pane = Toggle side pane
 resize-pane = Resize side pane
 resize-pane-hint = Use Left and Right arrows to resize, or double-click to reset.
 page = Page

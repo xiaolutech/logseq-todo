@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Render, Role, WeakEntity, Window,
-    deferred, div, list, prelude::*, px, rgb,
+    AnyElement, Context, Div, Font, FontFallbacks, MouseButton, Orientation, Render, Role,
+    WeakEntity, Window, deferred, div, list, prelude::*, px, rgb,
 };
-use gpui_component::InteractiveElementExt as _;
+#[cfg(test)]
+use gpui_base::TestSupportExt as _;
+use gpui_component::{InteractiveElementExt as _, tooltip::Tooltip};
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::{
     presentation::{PreviewLine, TaskHierarchy, nest_task_groups, row_previews, task_hierarchy},
@@ -200,7 +202,13 @@ impl TodoApp {
                     div()
                         .child(row)
                         .children(trailers.iter().map(|group| {
-                            self.child_preview(group, hierarchy_by_index[&group.owner].depth, p, cx)
+                            self.child_preview(
+                                group,
+                                hierarchy_by_index[&group.owner].depth,
+                                narrow,
+                                p,
+                                cx,
+                            )
                         }))
                         .into_any_element()
                 }
@@ -302,12 +310,7 @@ impl TodoApp {
     }
     fn task_list(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
         let rows = self.prepare_entries();
-        let narrow = if self.zoom_in_pane(window) {
-            let room = window.viewport_size().width - Tokens::SIDEBAR_WIDTH;
-            (room - self.zoom_pane_width(window)) < Tokens::NARROW_VIEWPORT_WIDTH
-        } else {
-            window.viewport_size().width < Tokens::NARROW_VIEWPORT_WIDTH
-        };
+        let narrow = self.list_narrow(window);
         let this: WeakEntity<Self> = cx.weak_entity();
         let body = list(self.list.clone(), move |i, _, cx| {
             this.update(cx, |app, cx| {
@@ -399,13 +402,15 @@ impl Render for TodoApp {
                 Surface::Cards => self.cards_page(p, window, cx).into_any_element(),
                 #[cfg(any(test, target_os = "macos"))]
                 Surface::About => self.about_page(p, cx).into_any_element(),
-                Surface::Settings => self.settings_page(p, cx).into_any_element(),
+                Surface::Settings => self.settings_page(p, window, cx).into_any_element(),
                 Surface::ReleaseNotes => self.release_notes_page(p, cx).into_any_element(),
             }
         } else if self.editor.is_some() {
             if self.zoom_in_pane(window) {
                 let pane = self.zoom_pane_width(window);
+                let (min, max) = TodoApp::zoom_pane_width_limits(window);
                 let resizing = self.pane_resizing || self.pane_separator_focus.is_focused(window);
+                let hint = self.locale.text("resize-pane-hint");
                 let separator = div()
                     .id("zoom-pane-separator")
                     .debug_selector(|| "zoom-pane-separator".into())
@@ -414,6 +419,13 @@ impl Render for TodoApp {
                     .tab_stop(true)
                     .role(Role::Splitter)
                     .aria_label(self.locale.text("resize-pane"))
+                    .aria_description(hint.clone())
+                    .aria_keyshortcuts("Left Right")
+                    .aria_orientation(Orientation::Vertical)
+                    .aria_numeric_value(pane.as_f32() as f64)
+                    .aria_min_numeric_value(min.as_f32() as f64)
+                    .aria_max_numeric_value(max.as_f32() as f64)
+                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
                     .cursor_col_resize()
                     .absolute()
                     .top_0()
@@ -437,6 +449,16 @@ impl Render for TodoApp {
                     } else {
                         p.line
                     })));
+                #[cfg(test)]
+                let separator = separator.test_support();
+                let focus_ring = self.pane_focus.is_focused(window).then(|| {
+                    div()
+                        .debug_selector(|| "zoom-pane-focus-ring".into())
+                        .absolute()
+                        .inset(px(2.))
+                        .border_2()
+                        .border_color(rgb(p.blue))
+                });
                 div()
                     .size_full()
                     .flex()
@@ -466,6 +488,7 @@ impl Render for TodoApp {
                             .w(pane)
                             .h_full()
                             .flex_shrink_0()
+                            .when_some(focus_ring, |el, ring| el.child(ring))
                             .child(self.details(true, true, p, cx)),
                     )
                     .into_any_element()
@@ -512,11 +535,15 @@ impl Render for TodoApp {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|app, _: &gpui::MouseUpEvent, _, cx| app.pane_mouse_up(cx)),
+                cx.listener(|app, _: &gpui::MouseUpEvent, window, cx| {
+                    app.pane_mouse_up(window, cx)
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|app, _: &gpui::MouseUpEvent, _, cx| app.pane_mouse_up(cx)),
+                cx.listener(|app, _: &gpui::MouseUpEvent, window, cx| {
+                    app.pane_mouse_up(window, cx)
+                }),
             )
             .relative()
             .size_full()

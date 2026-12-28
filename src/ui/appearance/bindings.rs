@@ -41,7 +41,7 @@ impl TodoApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let task = &self.tasks[index];
-        let preview = preview.map(|group| self.child_preview(group, 0, p, cx));
+        let preview = preview.map(|group| self.child_preview(group, 0, narrow, p, cx));
         let motion = self.row_motion(task);
         let view_task = motion.map_or(task, |motion| &motion.before);
         TaskRow {
@@ -90,6 +90,7 @@ impl TodoApp {
         &self,
         group: &PreviewGroup,
         base_depth: usize,
+        narrow: bool,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> ChildPreview {
@@ -120,6 +121,7 @@ impl TodoApp {
             start: group.start,
             hidden: group.hidden,
             base_depth,
+            narrow,
             locale: self.locale,
             palette: p,
             on_open: self
