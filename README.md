@@ -15,7 +15,8 @@ companion to the Markdown workflow.)
 - A repeating task shows how often it repeats, and the detail pane sets, changes or clears that
   rhythm; completing it moves the date on and leaves the next occurrence where Logseq expects it
 - Open a task's source block in Logseq from its detail pane or with `o` in the task list; this may add an `id::` property to the block
-- Keyboard shortcuts for navigation, completion, start/pause, and editing
+- Keyboard shortcuts for navigation, completion, start/pause, editing, and a selected row's status, priority, scheduled date and deadline
+- Right-click a task row for the same actions, with its current status, priority and dates checked
 - Follows your system language (English, 简体中文); pick one in Settings or set `LOGSEQ_TODO_LANGUAGE`
 
 ## Download

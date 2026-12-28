@@ -37,6 +37,7 @@ impl TodoApp {
         self.motions.clear();
         self.open_after_save = None;
         self.selected = None;
+        self.row_picker = None;
         self.list.reset(0);
         self.focus.focus(window, cx);
         cx.notify();

@@ -55,6 +55,11 @@ impl TodoApp {
             editable: self.row_editable(task),
             status_options: self.status_options(),
             selected: self.selected.as_ref() == Some(task.id()),
+            picker: self
+                .row_picker
+                .as_ref()
+                .filter(|(id, _)| id == task.id())
+                .map(|(_, picker)| *picker),
             compact: self.compact,
             narrow,
             depth: hierarchy.depth,
@@ -142,6 +147,15 @@ impl TodoApp {
             TaskRowEvent::ExpandSubtasks(expanded) => {
                 ViewAction::ExpandListSubtasks(id.clone(), expanded)
             }
+            TaskRowEvent::Picker(picker, open) => {
+                if open {
+                    ViewAction::OpenRowPicker(id.clone(), picker)
+                } else {
+                    ViewAction::CloseRowPicker(id.clone(), picker)
+                }
+            }
+            TaskRowEvent::Focus => ViewAction::FocusRow(id.clone()),
+            TaskRowEvent::OpenInLogseq => ViewAction::OpenInLogseq(id.clone()),
         })
     }
 
@@ -416,6 +430,10 @@ fn shortcuts(lang: Locale) -> Vec<Shortcut> {
         ("w", lang.text("shortcut-work")),
         ("e", lang.text("shortcut-edit")),
         ("o", lang.text("open-in-logseq")),
+        ("s", lang.text("shortcut-status")),
+        ("p", lang.text("shortcut-priority")),
+        ("t", lang.text("shortcut-scheduled")),
+        ("u", lang.text("shortcut-deadline")),
         ("1–5", lang.text("shortcut-view")),
         ("c", lang.view(View::Calendar)),
         ("/", lang.text("shortcut-search")),

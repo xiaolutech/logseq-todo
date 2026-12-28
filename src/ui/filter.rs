@@ -56,6 +56,7 @@ impl TodoApp {
     pub(super) fn set_search(&mut self, query: &str, cx: &mut Context<Self>) {
         self.filters.search = TaskSearch::new(query);
         self.selected = None;
+        self.row_picker = None;
         self.list_expansion.clear();
         self.motions.clear();
         self.external_anchor = None;
@@ -132,6 +133,7 @@ impl TodoApp {
         let (index, list_index) = rows[position];
         if matches!(key, "j" | "k" | "down" | "up") {
             self.selected = Some(self.tasks[index].id().clone());
+            self.row_picker = None;
             self.list.scroll_to_reveal_item(list_index);
             cx.notify();
         }
@@ -179,7 +181,8 @@ impl TodoApp {
     ///
     /// With no result row selected the view shortcuts (digits, `c` and `d`) still win, so
     /// switching views by number keeps working while a filter is active; `/` always opens the
-    /// field unmodified.
+    /// field unmodified. A selected row keeps its own action keys (`s`, `p`, `t`, `u`), which
+    /// open its status, priority, scheduled and deadline pickers instead of refining the query.
     fn route_typing_to_search(
         &mut self,
         key: &Keystroke,
@@ -193,7 +196,9 @@ impl TodoApp {
             return false;
         };
         let view_command = matches!(key.key.as_str(), "d" | "c" | "1" | "2" | "3" | "4" | "5");
-        if key.key == "/" || (self.selected.is_none() && view_command) {
+        let row_command =
+            self.selected.is_some() && matches!(key.key.as_str(), "s" | "p" | "t" | "u");
+        if key.key == "/" || row_command || (self.selected.is_none() && view_command) {
             return false;
         }
         self.focus_search(window, cx);

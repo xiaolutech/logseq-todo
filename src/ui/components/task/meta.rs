@@ -132,6 +132,8 @@ impl RenderOnce for TaskMeta {
                                         palette: p,
                                         on_change: on_change
                                             .map(move |day| TaskAction::Planning(planning, day)),
+                                        open: None,
+                                        on_open_change: None,
                                     }
                                     .attach(
                                         trigger,

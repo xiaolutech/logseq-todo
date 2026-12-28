@@ -63,6 +63,11 @@ pub(super) struct PlanningMenu {
     pub locale: Locale,
     pub palette: Palette,
     pub on_change: EventHandler<Option<NaiveDate>>,
+    /// Whether the picker is driven open from outside the pointer; `None` lets it keep its own
+    /// open state.
+    pub open: Option<bool>,
+    /// Hears when the picker opens or closes, so the row can follow it.
+    pub on_open_change: Option<EventHandler<bool>>,
 }
 
 #[derive(Clone, Copy)]
@@ -92,17 +97,26 @@ impl PlanningMenu {
             },
         );
         let state_for_open = state.clone();
-        Popover::new(self.id.clone())
+        let on_open_change = self.on_open_change.clone();
+        let popover = Popover::new(self.id.clone())
             .trigger(trigger)
             .anchor(match anchor {
                 DateAnchor::Icon => Anchor::TopRight,
                 DateAnchor::Tag(_) => Anchor::TopLeft,
             })
             .offset(MENU_GAP)
-            .appearance(false)
-            .on_open_change(move |open, _, cx| {
+            .appearance(false);
+        let popover = match self.open {
+            Some(open) => popover.open(open),
+            None => popover,
+        };
+        popover
+            .on_open_change(move |open, window, cx| {
                 if *open {
                     state_for_open.update(cx, |state, _| state.day = None);
+                }
+                if let Some(handler) = &on_open_change {
+                    handler.emit(*open, window, cx);
                 }
             })
             .content(move |_, window, cx| {

@@ -1,20 +1,22 @@
+use chrono::{Days, NaiveDate};
 use gpui::{
-    Anchor, AnyElement, App, Div, ElementId, Entity, FocusHandle, KeyBinding, Pixels, Role,
-    Stateful, Window, actions, div, prelude::*, px, rgb,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, KeyBinding, Pixels,
+    Role, Stateful, Window, actions, div, prelude::*, px, rgb,
 };
-#[cfg(test)]
-use gpui_component::menu::PopupMenuItem;
 use gpui_component::{
     Theme,
     button::Button,
+    menu::{PopupMenu, PopupMenuItem},
     popover::{Popover, PopoverState},
 };
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit, status_group};
 
+use super::RowPicker;
 use super::TaskAction;
 use super::marker::StatusPill;
 use super::priority::{priority_flag, priority_ghost};
+use super::row::TaskRowEvent;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix};
@@ -63,12 +65,16 @@ pub(in crate::ui) fn task_menu_item(
         .on_click(on_change.listener(change))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn status_menu(
     status: TaskMarker,
     trigger: Button,
+    key: usize,
     options: StatusOptions,
     palette: Palette,
     on_change: &EventHandler<TaskAction>,
+    open: Option<bool>,
+    on_open_change: Option<EventHandler<bool>>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
@@ -99,7 +105,7 @@ pub(super) fn status_menu(
     };
     task_picker(
         Picker {
-            id: "status-picker".into(),
+            id: ("status-picker", key).into(),
             anchor: Anchor::TopLeft,
             inset: MENU_ITEM_INSET,
             palette,
@@ -108,6 +114,8 @@ pub(super) fn status_menu(
         },
         trigger,
         on_change,
+        open,
+        on_open_change,
         window,
         cx,
     )
@@ -179,6 +187,8 @@ fn task_picker(
     picker: Picker<impl Fn() -> Vec<MenuChoice> + 'static>,
     trigger: Button,
     on_change: &EventHandler<TaskAction>,
+    open: Option<bool>,
+    on_open_change: Option<EventHandler<bool>>,
     window: &mut Window,
     cx: &mut App,
 ) -> Popover {
@@ -199,15 +209,24 @@ fn task_picker(
     let focus = state.read(cx).focus.clone();
     let state_for_open = state.clone();
     let on_change = on_change.clone();
-    Popover::new(id)
+    let popover = Popover::new(id)
         .trigger(trigger)
         .anchor(anchor)
         .offset(MENU_GAP)
         .appearance(false)
-        .track_focus(&focus)
-        .on_open_change(move |open, _, cx| {
-            if *open {
+        .track_focus(&focus);
+    // Only a picker the host drives sets `open`: an uncontrolled picker keeps its own state.
+    let popover = match open {
+        Some(open) => popover.open(open),
+        None => popover,
+    };
+    popover
+        .on_open_change(move |is_open, window, cx| {
+            if *is_open {
                 state_for_open.update(cx, |state, _| state.cursor = initial);
+            }
+            if let Some(handler) = &on_open_change {
+                handler.emit(*is_open, window, cx);
             }
         })
         .content(move |_, _, cx| {
@@ -277,12 +296,207 @@ fn choice_label(priority: Option<Priority>, locale: Locale) -> String {
     }
 }
 
+/// Everything the row's right-click menu shows, snapshotted at render time.
+pub(super) struct RowMenu {
+    pub status: TaskMarker,
+    pub status_options: StatusOptions,
+    pub priority: Option<Priority>,
+    pub scheduled: Option<NaiveDate>,
+    pub deadline: Option<NaiveDate>,
+    pub today: NaiveDate,
+    pub locale: Locale,
+    pub editable: bool,
+    pub on_event: EventHandler<TaskRowEvent>,
+}
+
+/// Fill the row's right-click menu: the same status, priority, date, edit and open actions as the
+/// row's controls and keyboard shortcuts, with the current values checked.
+pub(super) fn row_context_menu(
+    row: RowMenu,
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let RowMenu {
+        status,
+        status_options,
+        priority,
+        scheduled,
+        deadline,
+        today,
+        locale,
+        editable,
+        on_event,
+    } = row;
+    let status_events = on_event.clone();
+    let menu = menu.submenu(
+        locale.with_key(locale.text("status"), "s"),
+        window,
+        cx,
+        move |menu, _, _| {
+            let current = status_group(status);
+            status_options
+                .workflow
+                .choices(status, status_options.show_waiting)
+                .into_iter()
+                .fold(menu, |menu, marker| {
+                    let handler = status_events.clone();
+                    menu.item(
+                        PopupMenuItem::new(marker.as_str())
+                            .checked(marker == current)
+                            .disabled(!editable)
+                            .on_click(move |_, window, cx| {
+                                handler.emit(
+                                    TaskRowEvent::Edit(TaskAction::Status(marker)),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                })
+        },
+    );
+    let priority_events = on_event.clone();
+    let menu = menu.submenu(
+        locale.with_key(locale.text("priority"), "p"),
+        window,
+        cx,
+        move |menu, _, _| {
+            PRIORITIES.into_iter().fold(menu, |menu, choice| {
+                let handler = priority_events.clone();
+                menu.item(
+                    PopupMenuItem::new(choice_label(choice, locale))
+                        .checked(choice == priority)
+                        .disabled(!editable)
+                        .on_click(move |_, window, cx| {
+                            handler.emit(
+                                TaskRowEvent::Edit(TaskAction::Priority(choice)),
+                                window,
+                                cx,
+                            )
+                        }),
+                )
+            })
+        },
+    );
+    let menu = date_submenu(
+        menu,
+        locale.with_key(locale.text("scheduled"), "t"),
+        RowPicker::Scheduled,
+        PlanningKind::Scheduled,
+        scheduled,
+        today,
+        locale,
+        editable,
+        "t",
+        on_event.clone(),
+        window,
+        cx,
+    );
+    let menu = date_submenu(
+        menu,
+        locale.with_key(locale.text("deadline"), "u"),
+        RowPicker::Deadline,
+        PlanningKind::Deadline,
+        deadline,
+        today,
+        locale,
+        editable,
+        "u",
+        on_event.clone(),
+        window,
+        cx,
+    );
+    let select = on_event.clone();
+    let open = on_event.clone();
+    let complete = on_event;
+    menu.separator()
+        .item(
+            PopupMenuItem::new(locale.with_key(locale.text("edit-task"), "e"))
+                .on_click(move |_, window, cx| select.emit(TaskRowEvent::Select, window, cx)),
+        )
+        .item(
+            PopupMenuItem::new(locale.with_key(locale.text("open-in-logseq"), "o"))
+                .on_click(move |_, window, cx| open.emit(TaskRowEvent::OpenInLogseq, window, cx)),
+        )
+        .item(
+            PopupMenuItem::new(locale.with_key(locale.text("shortcut-complete"), "x"))
+                .disabled(!editable)
+                .on_click(move |_, window, cx| {
+                    complete.emit(TaskRowEvent::Activate(TaskAction::Complete), window, cx)
+                }),
+        )
+}
+
+/// One planning date's submenu: today, tomorrow, the calendar picker and clear.
+#[allow(clippy::too_many_arguments)]
+fn date_submenu(
+    menu: PopupMenu,
+    label: String,
+    picker: RowPicker,
+    kind: PlanningKind,
+    current: Option<NaiveDate>,
+    today: NaiveDate,
+    locale: Locale,
+    editable: bool,
+    key: &'static str,
+    on_event: EventHandler<TaskRowEvent>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    menu.submenu(label, window, cx, move |menu, _, _| {
+        let planning = |day: Option<NaiveDate>| {
+            let handler = on_event.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                handler.emit(
+                    TaskRowEvent::Edit(TaskAction::Planning(kind, day)),
+                    window,
+                    cx,
+                );
+            }
+        };
+        let mut menu = menu;
+        let tomorrow = today.checked_add_days(Days::new(1));
+        for (day, label) in [
+            (Some(today), locale.text("today")),
+            (tomorrow, locale.text("tomorrow")),
+        ] {
+            let Some(day) = day else { continue };
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .checked(current == Some(day))
+                    .disabled(!editable)
+                    .on_click(planning(Some(day))),
+            );
+        }
+        let pick = on_event.clone();
+        menu = menu.item(
+            PopupMenuItem::new(locale.with_key(locale.text("pick-date"), key))
+                .disabled(!editable)
+                .on_click(move |_, window, cx| {
+                    pick.emit(TaskRowEvent::Picker(picker, true), window, cx)
+                }),
+        );
+        if current.is_some() {
+            menu = menu.item(
+                PopupMenuItem::new(locale.text("clear-date"))
+                    .disabled(!editable)
+                    .on_click(planning(None)),
+            );
+        }
+        menu
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn priority_menu(
     priority: Option<Priority>,
     trigger: Button,
     key: usize,
     locale: Locale,
     on_change: &EventHandler<TaskAction>,
+    open: Option<bool>,
+    on_open_change: Option<EventHandler<bool>>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
@@ -330,6 +544,8 @@ pub(super) fn priority_menu(
         },
         trigger,
         on_change,
+        open,
+        on_open_change,
         window,
         cx,
     )

@@ -1,26 +1,28 @@
 use chrono::NaiveDate;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, ElementId, IntoElement, Pixels, RenderOnce,
-    SharedString, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, ElementId, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, RenderOnce, SharedString, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    menu::ContextMenuExt as _,
 };
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::{DateKind, Task, View};
 
-use super::TaskAction;
 use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront, STEP};
 use super::children::ChildPreview;
 use super::fold::FoldToggle;
 use super::marker::{StatusCircle, StatusPill};
+use super::menu::{RowMenu, row_context_menu, status_menu};
 use super::meta::{TaskMeta, TaskProgress};
 use super::open::OpenTask;
 use super::planning::{DateAnchor, PlanningMenu};
 use super::priority::{PRIORITY_WIDTH, PriorityChip, PriorityGhostChip};
 use super::title::TaskTitle;
+use super::{RowPicker, TaskAction};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
@@ -45,6 +47,12 @@ pub(in crate::ui) enum TaskRowEvent {
     Activate(TaskAction),
     /// A row menu chose an edit.
     Edit(TaskAction),
+    /// A row picker opened or closed, from a shortcut, the context menu or its trigger.
+    Picker(RowPicker, bool),
+    /// The row was right-clicked to select it without opening its details.
+    Focus,
+    /// Open the task's source block in Logseq.
+    OpenInLogseq,
 }
 
 /// One task in a list: a bullet holding the completion circle, the status pill, the priority flag,
@@ -57,6 +65,8 @@ pub(in crate::ui) struct TaskRow {
     pub editable: bool,
     pub status_options: StatusOptions,
     pub selected: bool,
+    /// The picker a shortcut or the context menu asked this row to draw open.
+    pub picker: Option<RowPicker>,
     pub compact: bool,
     /// The list column is narrow enough that deep indentation would squeeze the title.
     pub narrow: bool,
@@ -82,6 +92,15 @@ impl RenderOnce for TaskRow {
         let before = self.motion.map(|motion| motion.before);
         let activate = self.on_event.map(TaskRowEvent::Activate);
         let selected = self.selected;
+        let picker = self.picker;
+        let status_options = self.status_options;
+        let today = self.today;
+        let locale = self.locale;
+        let editable = self.editable;
+        let status = task.status;
+        let status_label = format!("{} {}", self.locale.text("status"), status.as_str());
+        let status_day = task.date(PlanningKind::Scheduled);
+        let deadline_day = task.date(PlanningKind::Deadline);
         let title = if task.title_text().is_empty() {
             self.locale.text("untitled-task")
         } else {
@@ -179,17 +198,35 @@ impl RenderOnce for TaskRow {
                     .items_start()
                     .gap(Tokens::SPACE_8)
                     .child(
-                        div().mt(Tokens::SPACE_4).flex_shrink_0().child(StatusPill {
-                            status: task.status,
-                            before,
-                            next: self
-                                .status_options
-                                .workflow
-                                .toggle(task.status)
-                                .filter(|_| self.editable),
-                            palette: p,
-                            on_change: activate.clone(),
-                        }),
+                        div().mt(Tokens::SPACE_4).flex_shrink_0().child(status_menu(
+                            status,
+                            Button::new("row-status-trigger")
+                                .xsmall()
+                                .custom(ButtonCustomVariant::new(cx))
+                                .w(StatusPill::width(window))
+                                .h(px(17.))
+                                .px_0()
+                                .accessibility_label(status_label)
+                                .child(StatusPill {
+                                    status,
+                                    before,
+                                    next: None,
+                                    palette: p,
+                                    on_change: activate.clone(),
+                                })
+                                .disabled(!self.editable),
+                            self.index,
+                            status_options,
+                            p,
+                            &self.on_event.map(TaskRowEvent::Edit),
+                            Some(picker == Some(RowPicker::Status)),
+                            Some(
+                                self.on_event
+                                    .map(|open| TaskRowEvent::Picker(RowPicker::Status, open)),
+                            ),
+                            window,
+                            cx,
+                        )),
                     )
                     .child(content)
                     .when(self.editable, |el| {
@@ -247,7 +284,32 @@ impl RenderOnce for TaskRow {
                 on_click: Some(self.on_event.map(|()| TaskRowEvent::Select)),
             })
             .children(self.preview.filter(|_| self.expanded != Some(false)));
-        collapse(row.into_any_element(), self.motion, self.compact)
+        let focus_row = self.on_event.map(|()| TaskRowEvent::Focus);
+        let row = row.capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| {
+            if event.button == MouseButton::Right {
+                focus_row.emit((), window, cx);
+            }
+        });
+        let menu_event = self.on_event.clone();
+        let menu = row.context_menu(move |menu, window, cx| {
+            row_context_menu(
+                RowMenu {
+                    status,
+                    status_options,
+                    priority,
+                    scheduled: status_day,
+                    deadline: deadline_day,
+                    today,
+                    locale,
+                    editable,
+                    on_event: menu_event.clone(),
+                },
+                menu,
+                window,
+                cx,
+            )
+        });
+        collapse(menu.into_any_element(), self.motion, self.compact)
     }
 }
 
@@ -278,6 +340,11 @@ impl TaskRow {
                 .tooltip(label)
                 .child(glyph(icon, 14., p.muted))
         };
+        let priority_open = Some(self.picker == Some(RowPicker::Priority));
+        let priority_visibility = Some(
+            self.on_event
+                .map(|open| TaskRowEvent::Picker(RowPicker::Priority, open)),
+        );
         let priority_slot = div()
             .w(PRIORITY_WIDTH)
             .flex_shrink_0()
@@ -291,6 +358,8 @@ impl TaskRow {
                     locale: lang,
                     palette: p,
                     on_change: edit.clone(),
+                    open: priority_open,
+                    on_open_change: priority_visibility.clone(),
                 })
             })
             .when(priority.is_none(), |el| {
@@ -303,6 +372,8 @@ impl TaskRow {
                         locale: lang,
                         palette: p,
                         on_change: edit.clone(),
+                        open: priority_open,
+                        on_open_change: priority_visibility,
                     })
             });
         let edit_label = lang.text("edit-task");
@@ -320,16 +391,23 @@ impl TaskRow {
                     .flex()
                     .items_center()
                     .gap(px(2.))
-                    .when(!focus.contains_focused(window, cx), |el| {
-                        el.opacity(0.)
-                            .group_hover(group.clone(), |style| style.opacity(1.))
-                    })
+                    .when(
+                        !focus.contains_focused(window, cx) && self.picker.is_none(),
+                        |el| {
+                            el.opacity(0.)
+                                .group_hover(group.clone(), |style| style.opacity(1.))
+                        },
+                    )
                     .children(
                         [
                             (PlanningKind::Scheduled, "scheduled", "icons/calendar.svg"),
                             (PlanningKind::Deadline, "deadline", "icons/clock.svg"),
                         ]
                         .map(|(kind, key, icon)| {
+                            let date_picker = match kind {
+                                PlanningKind::Scheduled => RowPicker::Scheduled,
+                                PlanningKind::Deadline => RowPicker::Deadline,
+                            };
                             div()
                                 .debug_selector(move || format!("row-action-{key}"))
                                 .child(
@@ -343,6 +421,10 @@ impl TaskRow {
                                         on_change: edit
                                             .clone()
                                             .map(move |day| TaskAction::Planning(kind, day)),
+                                        open: Some(self.picker == Some(date_picker)),
+                                        on_open_change: Some(self.on_event.map(move |open| {
+                                            TaskRowEvent::Picker(date_picker, open)
+                                        })),
                                     }
                                     .attach(
                                         button(key, icon),

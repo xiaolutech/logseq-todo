@@ -342,9 +342,12 @@ impl TaskDetails {
                     on_change: self.on_event.map(TaskDetailsEvent::Edit),
                 })
                 .disabled(self.busy),
+            usize::MAX,
             self.status_options,
             self.palette,
             &self.on_event.map(TaskDetailsEvent::Edit),
+            None,
+            None,
             window,
             cx,
         )
@@ -527,6 +530,8 @@ impl TaskDetails {
                             usize::MAX,
                             lang,
                             &on_change,
+                            None,
+                            None,
                             window,
                             cx,
                         ))
@@ -931,6 +936,8 @@ impl TaskDetails {
                     on_change: self
                         .on_event
                         .map(move |day| TaskDetailsEvent::SetDate(kind, day)),
+                    open: None,
+                    on_open_change: None,
                 }
                 .attach(trigger, DateAnchor::Tag(px(5.)), window, cx),
             )

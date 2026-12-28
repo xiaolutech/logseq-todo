@@ -911,12 +911,12 @@ fn an_active_filter_kept_across_a_view_switch_stays_visible_and_clears_from_its_
         assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
         assert!(app.focus.is_focused(window));
     });
-    window.simulate_keystrokes("s");
+    window.simulate_keystrokes("b");
     window.run_until_parked();
     window.update(|window, cx| {
         let app = view.read(cx);
         assert!(app.search_focused(window, cx));
-        assert_eq!(app.filters.input.read(cx).value().as_ref(), "reports");
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "reportb");
     });
 
     draw(&mut window);
@@ -2224,4 +2224,206 @@ fn a_started_parent_shows_the_subtasks_only_its_own_row_lists(cx: &mut gpui::Tes
             .contains("- DONE Child"),
         "the preview's circle writes the subtask's status back to the graph"
     );
+}
+
+#[gpui::test]
+fn row_action_shortcuts_open_pickers_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING First\n- DOING Second\n");
+
+    // No row selected: a row-action key does nothing.
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_none());
+        assert!(app.row_picker.is_none());
+    });
+
+    // Select the second row and open its full status menu with `s`.
+    window.simulate_keystrokes("j j s");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none(), "the picker does not open details");
+        let second = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Second")
+            .unwrap();
+        assert_eq!(
+            app.row_picker.as_ref(),
+            Some(&(second.id().clone(), RowPicker::Status))
+        );
+    });
+    assert!(window.debug_bounds("task-picker-surface").is_some());
+
+    // Escape closes it without changing the graph; the row keeps its status.
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.row_picker.is_none());
+        assert!(app.editor.is_none());
+    });
+    assert!(
+        !std::fs::read_to_string(page_path(&graph))
+            .unwrap()
+            .contains("DONE")
+    );
+
+    // The picker opens on the current status (DOING); three steps reach DONE.
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.simulate_keystrokes("down down down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("- DONE Second"), "{page}");
+    assert!(page.contains("- DOING First"), "{page}");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none());
+        assert!(app.row_picker.is_none());
+    });
+}
+
+#[gpui::test]
+fn priority_shortcut_opens_the_picker_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Plain\n");
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| *picker),
+            Some(RowPicker::Priority)
+        );
+    });
+    assert!(window.debug_bounds("task-picker-surface").is_some());
+    // No priority is the current choice; two steps down land on B.
+    window.run_until_parked();
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("DOING [#B] Plain"), "{page}");
+}
+
+#[gpui::test]
+fn date_shortcuts_open_the_date_pickers_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Report\n");
+
+    // `t` opens the scheduled picker anchored to the row's scheduled action.
+    window.simulate_keystrokes("j t");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| *picker),
+            Some(RowPicker::Scheduled)
+        );
+    });
+    assert!(window.debug_bounds("row-planning-menu").is_some());
+    window.simulate_keystrokes("tab enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("SCHEDULED: <2026-12-01 Tue>"), "{page}");
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+
+    // `u` opens the deadline picker; its second choice is Tomorrow.
+    window.simulate_keystrokes("u");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| *picker),
+            Some(RowPicker::Deadline)
+        );
+    });
+    assert!(window.debug_bounds("row-planning-menu").is_some());
+    window.simulate_keystrokes("tab tab enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("DEADLINE: <2026-12-02 Wed>"), "{page}");
+    window.update(|_, cx| assert!(view.read(cx).editor.is_none()));
+}
+
+#[gpui::test]
+fn filtered_rows_keep_their_action_keys_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING Alpha\n- DOING Beta\n");
+    window.simulate_keystrokes("/ a");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "a");
+    });
+
+    // With a row selected, `p` opens its priority picker instead of typing into
+    // the active filter.
+    window.simulate_keystrokes("p");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| *picker),
+            Some(RowPicker::Priority)
+        );
+        assert!(!app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "a");
+    });
+    assert!(window.debug_bounds("task-picker-surface").is_some());
+}
+
+#[gpui::test]
+fn right_click_opens_the_row_context_menu_for_that_row(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING First\n- DOING Second\n");
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    let second = window.debug_bounds("task-row-1").unwrap();
+    window.simulate_mouse_down(second.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none(), "right click does not open details");
+        let task = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Second")
+            .unwrap();
+        assert_eq!(app.selected.as_ref(), Some(task.id()));
+        assert!(app.row_picker.is_none());
+    });
+
+    // Status is the first menu item; the default LATER/NOW workflow lists the
+    // current DOING first and NOW third.
+    window.simulate_keystrokes("down right");
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("- NOW Second"), "{page}");
+    assert!(page.contains("- DOING First"), "{page}");
+
+    // A second right click reaches the scheduled date submenu: Status, Priority,
+    // Scheduled, then Today as its first choice.
+    let second = window
+        .debug_bounds("task-row-1")
+        .expect("the row stays in Today");
+    window.simulate_mouse_down(second.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down down right");
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("SCHEDULED: <2026-12-01 Tue>"), "{page}");
+    window.update(|_, cx| assert!(view.read(cx).editor.is_none()));
 }

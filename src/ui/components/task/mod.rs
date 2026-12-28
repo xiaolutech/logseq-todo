@@ -50,6 +50,15 @@ pub(in crate::ui) use details::{MetaField, RepeatEditorAction, TaskDetails, Task
 pub(in crate::ui) use menu::task_menu_item;
 pub(in crate::ui) use outline::{BlockTarget, OUTLINE_BLOCK_CONTEXT, OutlineDraft, OutlineRow};
 pub(in crate::ui) use row::{RowMotion, TaskRow, TaskRowEvent};
+
+/// The row action pickers a selected row can open from the keyboard or its context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum RowPicker {
+    Status,
+    Priority,
+    Scheduled,
+    Deadline,
+}
 pub(in crate::ui) use source::Crumb;
 
 /// Bind the task-specific keys (the compact priority picker). Called once at startup.

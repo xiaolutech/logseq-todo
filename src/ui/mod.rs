@@ -40,6 +40,7 @@ use logseq_todo::tasks::{Change, Horizon, Task, TaskId, TaskStore, View};
 use crate::locale::Locale;
 use activity::Activity;
 use command::Command;
+use components::task::RowPicker;
 // Bound here rather than in each child, because `ui::appearance::*` reads them as `super::super::*`.
 use editor::Editor;
 use filter::Filters;
@@ -114,6 +115,8 @@ pub struct TodoApp {
     titlebar_pressed: bool,
     list: ListState,
     selected: Option<TaskId>,
+    /// The row action picker opened from a shortcut or the row's context menu.
+    row_picker: Option<(TaskId, RowPicker)>,
     dark: bool,
     compact: bool,
     config: Config,
@@ -393,6 +396,7 @@ impl TodoApp {
             titlebar_pressed: false,
             list: ListState::new(0, ListAlignment::Top, px(240.)),
             selected: None,
+            row_picker: None,
             dark,
             compact: config.density == Density::Compact,
             config,
@@ -442,6 +446,7 @@ impl TodoApp {
         self.zoom_full_page = false;
         self.open_after_save = None;
         self.selected = None;
+        self.row_picker = None;
         self.list_expansion.clear();
         // Show the graph and its page before the read finishes, so choosing a folder never looks
         // like a dead end; the worker fills the rows in when it is done.
@@ -502,6 +507,7 @@ impl TodoApp {
             self.sync_settings_fields(window, cx);
         }
         self.surface = Some(surface);
+        self.row_picker = None;
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -814,6 +820,24 @@ impl TodoApp {
                 );
             }
             "5" => self.switch_view(View::Completed, window, cx),
+            "s" | "p" | "t" | "u" if self.selected.is_some() && !key.modifiers.shift => {
+                let picker = match key.key.as_str() {
+                    "s" => RowPicker::Status,
+                    "p" => RowPicker::Priority,
+                    "t" => RowPicker::Scheduled,
+                    "u" => RowPicker::Deadline,
+                    _ => unreachable!(),
+                };
+                let Some(id) = self.selected.clone() else {
+                    return;
+                };
+                if let Some(index) = self.task_index(&id)
+                    && self.row_editable(&self.tasks[index])
+                {
+                    self.row_picker = Some((id, picker));
+                    cx.notify();
+                }
+            }
             key @ ("j" | "k" | "down" | "up" | "e" | "enter" | "x" | "w" | "o")
                 if key != "enter" || self.focus.is_focused(window) =>
             {
