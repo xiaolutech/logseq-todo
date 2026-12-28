@@ -8,7 +8,7 @@ use gpui_component::{
 };
 use logseq_graph::domain::Priority;
 
-use super::{TaskAction, menu::priority_menu};
+use super::{PickerKey, TaskAction, menu::priority_menu};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::Palette;
@@ -50,7 +50,7 @@ pub(super) fn priority_ghost(palette: Palette) -> impl IntoElement + use<> {
 #[derive(IntoElement)]
 pub(super) struct PriorityChip {
     pub priority: Priority,
-    pub key: usize,
+    pub key: PickerKey,
     pub enabled: bool,
     pub locale: Locale,
     pub palette: Palette,
@@ -61,10 +61,14 @@ pub(super) struct PriorityChip {
 
 impl RenderOnce for PriorityChip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let debug: &'static str = match self.key {
+            PickerKey::Outline(_) => "outline-task-priority",
+            _ => "task-priority",
+        };
         priority_menu(
             Some(self.priority),
-            Button::new("row-priority")
-                .debug_selector(|| "task-priority".into())
+            Button::new(self.key.button_id("row-priority"))
+                .debug_selector(move || debug.into())
                 .ghost()
                 .h(px(20.))
                 .w(PRIORITY_WIDTH)
@@ -97,7 +101,7 @@ impl RenderOnce for PriorityChip {
 #[derive(IntoElement)]
 pub(super) struct PriorityGhostChip {
     pub group: SharedString,
-    pub key: usize,
+    pub key: PickerKey,
     pub selected: bool,
     pub enabled: bool,
     pub locale: Locale,
@@ -114,10 +118,14 @@ impl RenderOnce for PriorityGhostChip {
             self.locale.text("priority"),
             self.locale.text("no-priority")
         );
+        let debug: &'static str = match self.key {
+            PickerKey::Outline(_) => "outline-task-priority-ghost",
+            _ => "task-priority-ghost",
+        };
         priority_menu(
             None,
-            Button::new("row-priority")
-                .debug_selector(|| "task-priority-ghost".into())
+            Button::new(self.key.button_id("row-priority"))
+                .debug_selector(move || debug.into())
                 .ghost()
                 .h(px(20.))
                 .w(PRIORITY_WIDTH)

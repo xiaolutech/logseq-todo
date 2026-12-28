@@ -13,7 +13,6 @@ use logseq_graph::document::{ContentSection, content_sections};
 use logseq_graph::domain::PlanningKind;
 use logseq_todo::tasks::{BlockFold, Cadence, DateKind, RepeatUnit, Task, TaskId};
 
-use super::TaskAction;
 use super::block_text::BlockText;
 use super::fold::FoldToggle;
 use super::marker::StatusPill;
@@ -24,6 +23,7 @@ use super::planning::{DateAnchor, PlanningMenu};
 use super::priority::{priority_flag, priority_ghost};
 use super::source::{Crumb, TaskSource};
 use super::title::rich_text;
+use super::{PickerKey, TaskAction};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
@@ -221,6 +221,7 @@ impl RenderOnce for TaskDetails {
                                     draft: self.draft.take(),
                                     busy: self.busy,
                                     workflow: self.status_options.workflow,
+                                    today: self.today,
                                     palette: p,
                                     on_select: self.on_event.map(TaskDetailsEvent::Select),
                                     on_change: self.on_event.map(|(id, action)| {
@@ -542,7 +543,7 @@ impl TaskDetails {
                         .child(priority_menu(
                             self.task.priority(),
                             trigger,
-                            usize::MAX,
+                            PickerKey::Detail,
                             lang,
                             &on_change,
                             None,

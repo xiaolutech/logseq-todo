@@ -12,12 +12,11 @@ use gpui_component::{
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit, status_group};
 
-use super::RowPicker;
-use super::TaskAction;
 use super::marker::StatusPill;
 use super::planning::{DatePreset, date_options};
 use super::priority::{priority_flag, priority_ghost};
 use super::row::TaskRowEvent;
+use super::{PickerKey, RowPicker, TaskAction};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix};
@@ -531,7 +530,7 @@ fn date_submenu(
 pub(super) fn priority_menu(
     priority: Option<Priority>,
     trigger: Button,
-    key: usize,
+    key: PickerKey,
     locale: Locale,
     on_change: &EventHandler<TaskAction>,
     open: Option<bool>,
@@ -566,10 +565,10 @@ pub(super) fn priority_menu(
     };
     // The row's flag sits at the far right end of the row, so its menu opens leftwards from the
     // trigger's right edge; the detail chip sits inline and keeps its left alignment.
-    let detail = key == usize::MAX;
+    let detail = key.is_detail();
     task_picker(
         Picker {
-            id: ("priority-picker", key).into(),
+            id: key.element_id("priority-picker"),
             anchor: if detail {
                 Anchor::TopLeft
             } else {

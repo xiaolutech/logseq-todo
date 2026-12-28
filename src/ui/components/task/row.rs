@@ -11,6 +11,7 @@ use gpui_component::{
 use logseq_graph::domain::{PlanningKind, TaskMarker};
 use logseq_todo::tasks::{DateKind, Task, View};
 
+use super::actions::{RowActions, RowActionsReveal};
 use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront, STEP};
 use super::children::ChildPreview;
@@ -19,15 +20,13 @@ use super::marker::{StatusCircle, StatusPill};
 use super::menu::{RowMenu, row_context_menu, status_menu};
 use super::meta::{TaskMeta, TaskProgress};
 use super::open::OpenTask;
-use super::planning::{DateAnchor, PlanningMenu};
-use super::priority::{PRIORITY_WIDTH, PriorityChip, PriorityGhostChip};
 use super::title::TaskTitle;
-use super::{RowPicker, RowPickerOpen, TaskAction};
+use super::{PickerKey, RowPicker, RowPickerOpen, TaskAction};
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::motion::LEAVE_ANIMATION;
 use crate::ui::theme::{Palette, Tokens};
-use crate::ui::widgets::{ease_out, glyph};
+use crate::ui::widgets::ease_out;
 use crate::ui::workflow::StatusOptions;
 
 /// A status change the row animates: from `before`, optionally collapsing a row that leaves.
@@ -239,7 +238,27 @@ impl RenderOnce for TaskRow {
                     )
                     .child(content)
                     .when(self.editable, |el| {
-                        el.child(self.hover_actions(group.clone(), window, cx))
+                        el.child(RowActions {
+                            key: PickerKey::Row(self.index),
+                            group: group.clone(),
+                            debug_prefix: "",
+                            reveal: RowActionsReveal::Inline,
+                            task: task.clone(),
+                            selected: self.selected,
+                            editable: self.editable,
+                            today: self.today,
+                            locale: self.locale,
+                            palette: p,
+                            picker: self.picker,
+                            on_picker: Some(
+                                self.on_event
+                                    .map(|(picker, open)| TaskRowEvent::Picker(picker, open)),
+                            ),
+                            on_change: self.on_event.map(TaskRowEvent::Edit),
+                            on_edit: Some(self.on_event.map(|()| TaskRowEvent::Select)),
+                            hovered: false,
+                            on_shield_click: None,
+                        })
                     }),
             )
             .children(meta_line);
@@ -327,158 +346,6 @@ impl RenderOnce for TaskRow {
             .child(menu)
             .children(self.preview.filter(|_| self.expanded != Some(false)));
         collapse(row.into_any_element(), self.motion, self.compact)
-    }
-}
-
-impl TaskRow {
-    fn hover_actions(
-        &self,
-        group: SharedString,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> impl IntoElement + use<> {
-        let p = self.palette;
-        let lang = self.locale;
-        let priority = self.task.priority();
-        let open_picker = self.picker;
-        let is_open = move |kind: RowPicker| open_picker.is_some_and(|p| p.picker == kind);
-        let opens_calendar =
-            move |kind: RowPicker| open_picker.is_some_and(|p| p.picker == kind && p.calendar);
-        let edit = self.on_event.map(TaskRowEvent::Edit);
-        let select = self.on_event.map(|()| TaskRowEvent::Select);
-        let focus = window.use_keyed_state(("row-actions-focus", self.index), cx, |_, cx| {
-            cx.focus_handle()
-        });
-        let focus = focus.read(cx);
-        let button = |key, icon| {
-            let label = lang.text(key);
-            Button::new(key)
-                .xsmall()
-                .ghost()
-                .w(px(24.))
-                .px_0()
-                .accessibility_label(label.clone())
-                .tooltip(label)
-                .child(glyph(icon, 14., p.muted))
-        };
-        let priority_open = Some(is_open(RowPicker::Priority));
-        let priority_visibility = Some(
-            self.on_event
-                .map(|open| TaskRowEvent::Picker(RowPicker::Priority, open)),
-        );
-        let priority_slot = div()
-            .w(PRIORITY_WIDTH)
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .when_some(priority, |el, priority| {
-                el.child(PriorityChip {
-                    priority,
-                    key: self.index,
-                    enabled: self.editable,
-                    locale: lang,
-                    palette: p,
-                    on_change: edit.clone(),
-                    open: priority_open,
-                    on_open_change: priority_visibility.clone(),
-                })
-            })
-            .when(priority.is_none(), |el| {
-                el.debug_selector(|| "task-priority-slot".into())
-                    .child(PriorityGhostChip {
-                        group: group.clone(),
-                        key: self.index,
-                        selected: self.selected,
-                        enabled: self.editable,
-                        locale: lang,
-                        palette: p,
-                        on_change: edit.clone(),
-                        open: priority_open,
-                        on_open_change: priority_visibility,
-                    })
-            });
-        let edit_label = lang.text("edit-task");
-        div()
-            .id("row-actions")
-            .track_focus(focus)
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .gap(px(2.))
-            .mt(Tokens::SPACE_2)
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .when(
-                        !focus.contains_focused(window, cx) && self.picker.is_none(),
-                        |el| {
-                            el.opacity(0.)
-                                .group_hover(group.clone(), |style| style.opacity(1.))
-                        },
-                    )
-                    .children(
-                        [
-                            (PlanningKind::Scheduled, "scheduled", "icons/calendar.svg"),
-                            (PlanningKind::Deadline, "deadline", "icons/clock.svg"),
-                        ]
-                        .map(|(kind, key, icon)| {
-                            let date_picker = match kind {
-                                PlanningKind::Scheduled => RowPicker::Scheduled,
-                                PlanningKind::Deadline => RowPicker::Deadline,
-                            };
-                            div()
-                                .debug_selector(move || format!("row-action-{key}"))
-                                .child(
-                                    PlanningMenu {
-                                        id: (key, self.index).into(),
-                                        kind,
-                                        current: self.task.date(kind),
-                                        today: self.today,
-                                        locale: lang,
-                                        palette: p,
-                                        on_change: edit
-                                            .clone()
-                                            .map(move |day| TaskAction::Planning(kind, day)),
-                                        open: Some(is_open(date_picker)),
-                                        open_calendar: opens_calendar(date_picker),
-                                        on_open_change: Some(self.on_event.map(move |open| {
-                                            TaskRowEvent::Picker(date_picker, open)
-                                        })),
-                                    }
-                                    .attach(
-                                        button(key, icon),
-                                        DateAnchor::Icon,
-                                        window,
-                                        cx,
-                                    ),
-                                )
-                        }),
-                    ),
-            )
-            .child(priority_slot)
-            .child(
-                div().debug_selector(|| "row-action-edit".into()).child(
-                    Button::new("edit")
-                        .xsmall()
-                        .ghost()
-                        .w(px(24.))
-                        .px_0()
-                        .accessibility_label(edit_label.clone())
-                        .tooltip(edit_label)
-                        .child(
-                            gpui::svg()
-                                .path("icons/pencil.svg")
-                                .size(px(14.))
-                                .flex_shrink_0()
-                                .text_color(gpui::rgb(p.faint))
-                                .group_hover(group, |style| style.text_color(gpui::rgb(p.muted))),
-                        )
-                        .on_click(select.stopping_listener(())),
-                ),
-            )
     }
 }
 

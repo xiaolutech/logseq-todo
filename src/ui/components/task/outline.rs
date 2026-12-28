@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use gpui::{
     AnyElement, App, ElementId, Entity, IntoElement, RenderOnce, SharedString, Window, div,
     prelude::*, px, rgb,
@@ -6,7 +7,9 @@ use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{Sizable, Size};
 use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
+use super::PickerKey;
 use super::TaskAction;
+use super::actions::{RowActions, RowActionsReveal};
 use super::block_text::BlockText;
 use super::bullet::{Bullet, BulletFront};
 use super::fold::FoldToggle;
@@ -97,6 +100,7 @@ pub(super) struct TaskOutline {
     pub draft: Option<OutlineDraft>,
     pub busy: bool,
     pub workflow: Workflow,
+    pub today: NaiveDate,
     pub locale: Locale,
     pub palette: Palette,
     pub on_select: EventHandler<TaskId>,
@@ -106,13 +110,14 @@ pub(super) struct TaskOutline {
 }
 
 impl RenderOnce for TaskOutline {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             rows,
             root,
             draft,
             busy,
             workflow,
+            today,
             locale,
             palette: p,
             on_select,
@@ -160,7 +165,7 @@ impl RenderOnce for TaskOutline {
         let mut children = Vec::with_capacity(rows.len() + 2);
         let count = rows.len();
         let on_add = on_edit.clone();
-        let render_row = move |index: usize, row: OutlineRow| {
+        let mut render_row = move |index: usize, row: OutlineRow| {
             let depth = row.level.saturating_sub(1).min(3) as usize;
             let group: SharedString = format!("outline-{index}").into();
             let fold = row.fold.clone();
@@ -198,6 +203,13 @@ impl RenderOnce for TaskOutline {
                 Some(task) => {
                     let id = task.id().clone();
                     let change = on_change.map(move |action| (id.clone(), action));
+                    let hover_state = window.use_keyed_state(
+                        ElementId::named_usize("outline-row-hover", index),
+                        cx,
+                        |_, _| false,
+                    );
+                    let hovered = *hover_state.read(cx);
+                    let hover_for_body = hover_state.clone();
                     let marker = StatusCircle {
                         status: task.status,
                         priority: task.priority(),
@@ -230,6 +242,16 @@ impl RenderOnce for TaskOutline {
                             .into_any_element(),
                     };
                     let body = div()
+                        .id(ElementId::named_usize("outline-row-body", index))
+                        .on_hover(move |is_hovered, _window, cx| {
+                            hover_for_body.update(cx, |state, cx| {
+                                if *state != *is_hovered {
+                                    *state = *is_hovered;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .relative()
                         .flex()
                         .items_start()
                         .gap(Tokens::SPACE_8)
@@ -238,9 +260,35 @@ impl RenderOnce for TaskOutline {
                             before: None,
                             next: workflow.toggle(task.status).filter(|_| !busy),
                             palette: p,
-                            on_change: change,
+                            on_change: change.clone(),
                         }))
-                        .child(div().flex_1().min_w_0().child(title))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("outline-task-title-slot-{index}"))
+                                .flex_1()
+                                .min_w_0()
+                                .child(title),
+                        )
+                        .when(input.is_none() && !busy, |el| {
+                            el.child(RowActions {
+                                key: PickerKey::Outline(index),
+                                group: group.clone(),
+                                debug_prefix: "outline-",
+                                reveal: RowActionsReveal::Overlay,
+                                task: task.clone(),
+                                selected: false,
+                                editable: !busy,
+                                today,
+                                locale,
+                                palette: p,
+                                picker: None,
+                                on_picker: None,
+                                on_change: change,
+                                on_edit: None,
+                                hovered,
+                                on_shield_click: Some(edit.clone()),
+                            })
+                        })
                         .into_any_element();
                     (marker, body)
                 }

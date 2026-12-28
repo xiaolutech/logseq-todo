@@ -235,3 +235,49 @@ fn arrow_keys_move_selection_in_the_task_list(cx: &mut gpui::TestAppContext) {
         assert_eq!(app.selected.as_ref(), Some(app.tasks[0].id()));
     });
 }
+
+fn tab_to_element(window: &mut gpui::VisualTestContext, id: &gpui::ElementId) {
+    for _ in 0..64 {
+        let focused = window.update(|window, _| {
+            gpui_base::test_support::find(window, &[], id)
+                .expect("element is painted")
+                .focused()
+                == Some(true)
+        });
+        if focused {
+            return;
+        }
+        window.simulate_keystrokes("tab");
+    }
+    panic!("element {id:?} was not reachable by keyboard");
+}
+
+#[gpui::test]
+fn outline_subtask_controls_are_reachable_by_keyboard(cx: &mut gpui::TestAppContext) {
+    let (graph, _view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - TODO Child\n    SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    tab_to_element(
+        &mut window,
+        &gpui::ElementId::named_usize("outline-scheduled", 0),
+    );
+    assert!(
+        window.debug_bounds("outline-row-actions-shield").is_none(),
+        "keyboard focus reveals the outline controls"
+    );
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(window.debug_bounds("row-planning-menu").is_some());
+    assert!(
+        window.debug_bounds("outline-row-actions-shield").is_none(),
+        "the outline controls stay visible while their popover holds focus"
+    );
+    tab_to_button(&mut window, "tomorrow");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("    SCHEDULED: <2026-12-02 Wed>"), "{page}");
+}

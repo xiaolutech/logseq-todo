@@ -3274,3 +3274,240 @@ fn settings_reset_changes_the_rendered_pane_width_and_shows_effective_width(
         "Settings Reset restores the default rendered width"
     );
 }
+
+#[gpui::test]
+fn outline_subtask_dates_and_priority_edit_without_zooming_in(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - TODO Child\n    SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let parent = window.update(|_, cx| {
+        view.read(cx)
+            .editor
+            .as_ref()
+            .expect("the parent is open")
+            .task
+            .clone()
+    });
+    let click = |window: &mut gpui::VisualTestContext, selector: &'static str| {
+        let target = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is painted"));
+        window.simulate_click(target.center(), Modifiers::default());
+        window.run_until_parked();
+    };
+    let hover = |window: &mut gpui::VisualTestContext, selector: &'static str| {
+        let target = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is painted"));
+        window.simulate_mouse_move(target.center(), None, Modifiers::default());
+        window.run_until_parked();
+    };
+
+    hover(&mut window, "outline-row-0");
+    click(&mut window, "outline-row-action-scheduled");
+    assert!(
+        window.debug_bounds("row-planning-menu").is_some(),
+        "the nested task's scheduled picker opens in place"
+    );
+    click(&mut window, "row-date-tomorrow");
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("    SCHEDULED: <2026-12-02 Wed>"), "{page}");
+
+    hover(&mut window, "outline-row-0");
+    click(&mut window, "outline-row-action-deadline");
+    assert!(
+        window.debug_bounds("row-planning-menu").is_some(),
+        "the nested task's deadline picker opens in place"
+    );
+    click(&mut window, "row-date-tomorrow");
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(
+        page.contains("    SCHEDULED: <2026-12-02 Wed> DEADLINE: <2026-12-02 Wed>"),
+        "{page}"
+    );
+
+    hover(&mut window, "outline-row-0");
+    click(&mut window, "outline-task-priority-slot");
+    assert!(
+        window.debug_bounds("task-picker-surface").is_some(),
+        "the nested task's priority picker opens in place"
+    );
+    click(&mut window, "priority-choice-A");
+
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert_eq!(
+        page,
+        "- DOING Parent\n  - TODO [#A] Child\n    SCHEDULED: <2026-12-02 Wed> DEADLINE: <2026-12-02 Wed>\n"
+    );
+    assert!(
+        window.debug_bounds("outline-task-priority").is_some(),
+        "the nested task's set priority chip shows in the outline"
+    );
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let editor = app.editor.as_ref().expect("the parent stays open");
+        assert_eq!(editor.task, parent, "the edits stay in the parent outline");
+        assert!(
+            editor.block.is_none(),
+            "clicking the controls does not start editing the title"
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+    });
+}
+
+#[gpui::test]
+fn outline_subtask_actions_do_not_squeeze_the_title_in_the_narrow_pane(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::size;
+
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - TODO Child\n    SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.simulate_resize(size(px(1180.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.config.zoom_pane_width = Some(320);
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+
+    let row = window.debug_bounds("outline-row-0").unwrap();
+    let title = window.debug_bounds("outline-task-title-slot-0").unwrap();
+    let slot = window.debug_bounds("outline-task-priority-slot").unwrap();
+    let scheduled = window.debug_bounds("outline-row-action-scheduled").unwrap();
+    assert!(
+        row.right() - title.right() <= px(13.),
+        "the title keeps the row's full width at rest: {title:?} in {row:?}"
+    );
+    assert!(
+        title.right() >= slot.left(),
+        "the action cluster overlays the row end instead of reserving a column: {title:?} -> {slot:?}"
+    );
+    assert!(
+        slot.right() <= row.right() + px(0.5),
+        "the priority control stays inside the row: {slot:?} in {row:?}"
+    );
+    assert!(
+        scheduled.left() >= row.left(),
+        "the date control stays inside the row: {scheduled:?} in {row:?}"
+    );
+}
+
+#[gpui::test]
+fn outline_subtask_title_end_is_clickable_at_rest(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (_graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - TODO Child\n    SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("outline-row-actions-shield").is_some(),
+        "the cluster is shielded at rest"
+    );
+
+    // A click on the title's right end without a preceding hover reaches the row, not the hidden
+    // date/priority controls.
+    let shield = window.debug_bounds("outline-row-actions-shield").unwrap();
+    window.simulate_click(shield.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.editor
+                .as_ref()
+                .is_some_and(|editor| editor.block.is_some()),
+            "the title editor opens from the right end at rest"
+        );
+    });
+    assert!(window.debug_bounds("row-planning-menu").is_none());
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    // Hovering the row reveals the cluster and removes the shield, so its controls take clicks.
+    let row = window.debug_bounds("outline-row-0").unwrap();
+    window.simulate_mouse_move(row.center(), None, Modifiers::default());
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("outline-row-actions-shield").is_none(),
+        "hovering reveals the controls and drops the shield"
+    );
+    let scheduled = window.debug_bounds("outline-row-action-scheduled").unwrap();
+    window.simulate_click(scheduled.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("row-planning-menu").is_some(),
+        "the revealed scheduled control opens its picker"
+    );
+}
+
+#[gpui::test]
+fn outline_subtask_controls_are_hidden_while_busy(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (graph, view, mut window) = open_rooted_graph(
+        cx,
+        "- DOING Parent\n  - TODO Child\n    SCHEDULED: <2026-12-01 Tue>\n",
+    );
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let scheduled = window
+        .debug_bounds("outline-row-action-scheduled")
+        .expect("the scheduled control is painted while idle");
+    let source = std::fs::read_to_string(page_path(&graph)).unwrap();
+
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.in_flight = true;
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    for selector in [
+        "outline-row-action-scheduled",
+        "outline-row-action-deadline",
+        "outline-task-priority-slot",
+        "outline-row-actions-shield",
+    ] {
+        assert!(
+            window.debug_bounds(selector).is_none(),
+            "{selector} is not painted while busy"
+        );
+    }
+    window.simulate_click(scheduled.center(), Modifiers::default());
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("row-planning-menu").is_none(),
+        "a busy outline row cannot open a control popover"
+    );
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.in_flight = false;
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    assert!(
+        window
+            .debug_bounds("outline-row-action-scheduled")
+            .is_some(),
+        "the controls return when the write settles"
+    );
+}
