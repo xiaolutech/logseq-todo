@@ -5,6 +5,7 @@ use gpui::{
 use logseq_graph::domain::TaskMarker;
 use logseq_todo::tasks::TaskId;
 
+use super::title::rich_text;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
@@ -46,7 +47,11 @@ impl RenderOnce for TaskSource {
             crumb()
                 .debug_selector(|| "task-trail-page".into())
                 .child(glyph("icons/file-text.svg", 12., p.faint))
-                .child(div().min_w_0().truncate().child(self.page))
+                .child(div().min_w_0().truncate().child(rich_text(
+                    ElementId::named_usize("task-trail-page-text", 0),
+                    self.page,
+                    p,
+                )))
                 .into_any_element(),
         ];
         let hidden = self.trail.len().saturating_sub(SHOWN_ANCESTORS);
@@ -90,11 +95,19 @@ impl RenderOnce for TaskSource {
                             .text_color(rgb(p.muted))
                             .child(status.as_str()),
                     )
-                    .child(div().min_w_0().truncate().child(text))
+                    .child(div().min_w_0().truncate().child(rich_text(
+                        ElementId::named_usize("task-trail-text", index),
+                        text,
+                        p,
+                    )))
                     .into_any_element(),
                 None => crumb()
                     .text_color(rgb(p.faint))
-                    .child(div().min_w_0().truncate().child(text))
+                    .child(div().min_w_0().truncate().child(rich_text(
+                        ElementId::named_usize("task-trail-text", index),
+                        text,
+                        p,
+                    )))
                     .into_any_element(),
             });
         }

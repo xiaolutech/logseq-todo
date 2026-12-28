@@ -1,10 +1,10 @@
 use chrono::{Days, NaiveDate};
 use gpui::{
-    App, Div, Entity, EntityInputHandler, FocusHandle, Focusable, FontWeight, IntoElement,
-    MouseButton, RenderOnce, Window, div, prelude::*, px, rgb,
+    App, Div, ElementId, Entity, EntityInputHandler, FocusHandle, Focusable, FontWeight,
+    IntoElement, MouseButton, RenderOnce, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
-    Disableable, Icon, Sizable,
+    Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     input::{RopeExt, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
@@ -23,6 +23,7 @@ use super::outline::{BlockTarget, OutlineDraft, OutlineRow, TaskOutline};
 use super::planning::{DateAnchor, PlanningMenu};
 use super::priority::{priority_flag, priority_ghost};
 use super::source::{Crumb, TaskSource};
+use super::title::rich_text;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens};
@@ -428,18 +429,24 @@ impl TaskDetails {
                                                 input.set_cursor_position(end, window, cx);
                                             });
                                         })
-                                        .child(title.to_owned()),
+                                        .child(rich_text(
+                                            ElementId::named_usize("zoom-title-preview-text", 0),
+                                            title.to_owned(),
+                                            self.palette,
+                                        )),
                                 )
                             })
                             .when(title.is_none(), |el| {
                                 el.child(
                                     div().debug_selector(|| "zoom-title-editor".into()).child(
                                         Textarea::new(&self.input)
+                                            .with_size(Size::XSmall)
                                             .appearance(false)
                                             .bordered(false)
                                             .aria_label(lang.text("task-text"))
                                             .px_0()
                                             .py_0()
+                                            .ml(px(-4.))
                                             .text_size(Tokens::TEXT_ZOOM_TITLE)
                                             .line_height(px(32.))
                                             .font_weight(FontWeight::BOLD),

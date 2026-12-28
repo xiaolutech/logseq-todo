@@ -866,6 +866,34 @@ fn wide_zoom_opens_beside_the_list_and_task_ancestors_zoom_in(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn zoom_outline_draft_editor_centres_the_bullet_on_its_first_line(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+
+    let (_graph, _view, mut window) = open_rooted_graph(cx, "- DOING Parent\n");
+    window.simulate_resize(gpui::size(px(1040.), px(800.)));
+    window.simulate_keystrokes("j e");
+    window.run_until_parked();
+    let add = window.debug_bounds("outline-add-block").unwrap();
+    window.simulate_click(add.center(), Modifiers::default());
+    window.run_until_parked();
+    let editor = window
+        .debug_bounds("outline-editor")
+        .expect("the new block's editor is painted");
+    let dot = window
+        .debug_bounds("outline-note-dot")
+        .expect("the new block's bullet is painted");
+    assert_eq!(
+        editor.size.height,
+        px(22.),
+        "the editor is one 22px line with no hidden vertical inset: {editor:?}"
+    );
+    assert!(
+        (dot.center().y - editor.center().y).abs() <= px(1.),
+        "the bullet sits on the text line's centre: dot={dot:?} editor={editor:?}"
+    );
+}
+
+#[gpui::test]
 fn zoom_outline_edits_blocks_in_place(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
 
