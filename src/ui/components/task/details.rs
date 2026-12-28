@@ -43,6 +43,10 @@ pub(in crate::ui) enum TaskDetailsEvent {
     EditRepeat,
     /// One change inside the hand-written repeat editor.
     RepeatEditor(RepeatEditorAction),
+    /// Show this task as the full-page Zoom instead of the pane beside the list.
+    OpenFullPage,
+    /// Return this task to the side pane on a wide window.
+    OpenInPane,
 }
 
 /// A field of the metadata line, shown once it is set or the reader asks for it.
@@ -104,6 +108,8 @@ pub(in crate::ui) struct TaskDetails {
     pub trail: Vec<Crumb>,
     /// Shown beside the list, which stays the way back, so the header offers only a close.
     pub pane: bool,
+    /// Wide enough that the full-page Zoom can return to the side pane.
+    pub pane_available: bool,
     pub outline: Vec<OutlineRow>,
     pub draft: Option<OutlineDraft>,
     pub revealed: Vec<MetaField>,
@@ -251,6 +257,8 @@ impl TaskDetails {
     fn header(&self) -> Div {
         let (lang, p) = (self.locale, self.palette);
         let back = format!("{} {}", lang.text("back-to-list"), self.view);
+        let full_page = lang.text("open-full-page");
+        let in_pane = lang.text("open-in-pane");
         div()
             .flex()
             .items_center()
@@ -261,6 +269,7 @@ impl TaskDetails {
             .when(!self.pane, |el| {
                 el.child(
                     Button::new("close-details")
+                        .debug_selector(|| "close-details".into())
                         .small()
                         .ghost()
                         .icon(Icon::empty().path("icons/arrow-left.svg"))
@@ -276,9 +285,32 @@ impl TaskDetails {
                 palette: p,
                 on_select: self.on_event.map(TaskDetailsEvent::Select),
             }))
+            .when(!self.pane && self.pane_available, |el| {
+                el.child(
+                    Button::new("open-in-pane")
+                        .debug_selector(|| "open-in-pane".into())
+                        .small()
+                        .ghost()
+                        .icon(Icon::empty().path("icons/panel-right.svg"))
+                        .accessibility_label(in_pane.clone())
+                        .tooltip(in_pane)
+                        .on_click(self.on_event.listener(TaskDetailsEvent::OpenInPane)),
+                )
+            })
             .when(self.pane, |el| {
                 el.child(
+                    Button::new("open-full-page")
+                        .debug_selector(|| "open-full-page".into())
+                        .small()
+                        .ghost()
+                        .icon(Icon::empty().path("icons/maximize-2.svg"))
+                        .accessibility_label(full_page.clone())
+                        .tooltip(full_page)
+                        .on_click(self.on_event.listener(TaskDetailsEvent::OpenFullPage)),
+                )
+                .child(
                     Button::new("close-details")
+                        .debug_selector(|| "close-details".into())
                         .small()
                         .ghost()
                         .icon(Icon::empty().path("icons/close.svg"))

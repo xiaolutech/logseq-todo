@@ -41,6 +41,9 @@ pub(super) enum ViewAction {
     /// One change inside that editor: a count, a unit, a cadence, or save/clear/close.
     RepeatEditor(TaskId, RepeatEditorAction),
     CloseDetails,
+    /// Show the open task as the full-page Zoom, or back beside the list.
+    OpenFullPage,
+    OpenInPane,
     /// Clear the active search filter and put the caret back in the search box.
     ClearSearch,
     CalendarDate(NaiveDate),
@@ -159,6 +162,8 @@ impl TodoApp {
                 }
             }
             ViewAction::CloseDetails => self.close_editor(window, cx),
+            ViewAction::OpenFullPage => self.open_full_page(window, cx),
+            ViewAction::OpenInPane => self.open_in_pane(window, cx),
             ViewAction::ClearSearch => self.clear_search_filter(window, cx),
             ViewAction::CalendarDate(date) => self.show_calendar_date(date, cx),
             ViewAction::CalendarMode(mode) => self.switch_calendar_mode(mode, cx),

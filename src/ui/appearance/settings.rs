@@ -627,6 +627,17 @@ impl TodoApp {
                 }
             }));
 
+        let pane_value = config.zoom_pane_width.map_or_else(
+            || lang.text("settings-pane-width-value"),
+            |width| format!("{width} px"),
+        );
+        let pane_reset = Button::new("settings-pane-width-reset")
+            .debug_selector(|| "settings-pane-width-reset".into())
+            .small()
+            .ghost()
+            .disabled(config.zoom_pane_width.is_none())
+            .label(lang.text("settings-pane-width-reset"))
+            .on_click(cx.listener(|app, _, _, cx| app.reset_zoom_pane_width(cx)));
         let appearance = self.settings_section(
             "settings-appearance",
             vec![
@@ -646,6 +657,24 @@ impl TodoApp {
                     lang.text("settings-language"),
                     None,
                     self.choices("settings-language", languages, p),
+                    p,
+                ),
+                self.settings_row(
+                    lang.text("settings-pane-width"),
+                    Some(lang.text("settings-pane-width-hint")),
+                    div()
+                        .debug_selector(|| "settings-pane-width".into())
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector(|| "settings-pane-width-value".into())
+                                .text_size(Tokens::TEXT_SMALL)
+                                .text_color(rgb(p.muted))
+                                .child(pane_value),
+                        )
+                        .child(pane_reset),
                     p,
                 ),
             ],

@@ -1050,6 +1050,8 @@ impl TodoApp {
             .is_some_and(|editor| self.task_index(&editor.task).is_none())
         {
             self.editor = None;
+            self.zoom_full_page = false;
+            self.pane_resizing = false;
         }
         if self
             .editor
@@ -1073,6 +1075,9 @@ impl TodoApp {
                     .and_then(|mut editor| editor.after_save.take());
                 if let Some(super::editor::AfterSave::Open(id)) = next {
                     self.open_after_save = Some(id);
+                } else {
+                    self.zoom_full_page = false;
+                    self.pane_resizing = false;
                 }
             }
         }
@@ -1086,6 +1091,8 @@ impl TodoApp {
     fn hold_conflicting_draft(&mut self, id: &TaskId, text: String, edit: u64) {
         self.hold_recovered_draft(id, text, edit);
         self.editor = None;
+        self.zoom_full_page = false;
+        self.pane_resizing = false;
         self.open_after_save = None;
         self.leave = None;
         self.sync_title = None;
@@ -1254,6 +1261,8 @@ impl TodoApp {
                 self.hold_conflicting_draft(&id, draft, edit);
             } else if found.is_none() {
                 self.editor = None;
+                self.zoom_full_page = false;
+                self.pane_resizing = false;
                 self.sync_title = None;
             } else if let Some(task) = found {
                 let persisted = task.editable_text();
