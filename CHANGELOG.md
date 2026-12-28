@@ -2,6 +2,28 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.15] - 2026-12-28
+
+### Added
+
+- On windows wider than 1180px, Zoom opens in a pane beside the list instead of replacing it: the list stays in view and follows `j`/`k`, and the pane can be resized by dragging, from the keyboard, or reset to its default width.
+
+### Fixed
+
+- Blocks edited in the Zoom outline keep their bullet and first line on the same centre line, instead of the bullet sitting above the text.
+- The Zoom title and breadcrumb render inline Markdown (wiki links, emphasis, tags and external links) rather than showing raw syntax; clicking the title still opens it for editing.
+
+<!-- lang:zh -->
+
+### 新增
+
+- 窗口宽度超过 1180px 时，Zoom 会在列表右侧分栏显示而不是替换列表：列表保持可见并跟随 `j`/`k`，分栏支持拖拽、键盘调整以及恢复默认宽度。
+
+### 修复
+
+- 在 Zoom 大纲中编辑块时，bullet 与首行文字保持同一中心线对齐，不再出现圆点偏上的情况。
+- Zoom 标题和面包屑会渲染内联 Markdown（双链、强调、标签、外链），点击标题仍可进入编辑，未点击时不再显示原始语法。
+
 ## [0.9.14] - 2026-12-28
 
 ### Changed

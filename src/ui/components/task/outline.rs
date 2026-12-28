@@ -3,6 +3,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::{Sizable, Size};
 use logseq_todo::tasks::{BlockFold, Task, TaskId};
 
 use super::TaskAction;
@@ -54,11 +55,17 @@ pub(in crate::ui) struct OutlineDraft {
 pub(in crate::ui) const OUTLINE_BLOCK_CONTEXT: &str = "OutlineBlock";
 
 fn draft_editor(input: &Entity<TextareaState>) -> AnyElement {
+    // The textarea pads its editor by the size's input_py, independently of the outer
+    // `.px_0().py_0()`. Medium would push the text 8px below the row top, leaving the bullet
+    // hanging above the first line; XSmall has no vertical inset. Its 4px horizontal inset is
+    // pulled back so the caret and text keep the static row's left edge.
     div()
         .debug_selector(|| "outline-editor".into())
         .key_context(OUTLINE_BLOCK_CONTEXT)
+        .ml(px(-4.))
         .child(
             Textarea::new(input)
+                .with_size(Size::XSmall)
                 .appearance(false)
                 .bordered(false)
                 .px_0()
@@ -70,9 +77,11 @@ fn draft_editor(input: &Entity<TextareaState>) -> AnyElement {
 }
 
 fn note_dot(p: Palette) -> AnyElement {
+    // Centre the 5px dot in the 22px line box, matching the body's first line.
     div()
+        .debug_selector(|| "outline-note-dot".into())
         .size(px(5.))
-        .mt(Tokens::SPACE_8)
+        .mt(px(8.5))
         .rounded_full()
         .bg(rgb(p.faint))
         .into_any_element()
