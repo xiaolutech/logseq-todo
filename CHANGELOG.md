@@ -2,6 +2,26 @@
 
 Notable changes to Logseq Todo are listed here, newest version first.
 
+## [0.9.14] - 2026-12-28
+
+### Changed
+
+- Task row actions moved to the row end: the priority flag and an explicit Edit button sit at the right edge, and the scheduled and deadline actions appear there on hover or focus. Titles no longer reserve a priority column on the left.
+
+### Fixed
+
+- The row-end action icons line up with each other, and their pickers open from their own triggers: the priority menu opens leftwards from the flag, and the scheduled and deadline menus align with their icons.
+
+<!-- lang:zh -->
+
+### 变更
+
+- 任务行的操作移到行尾：优先级旗标和明确的「编辑」按钮常驻右端，悬停或聚焦时再显示计划与截止日期操作。标题左侧不再预留优先级列。
+
+### 修复
+
+- 行尾操作图标互相对齐，菜单也从各自的触发位置弹出：优先级菜单从旗标向左展开，计划与截止日期菜单与对应图标对齐。
+
 ## [0.9.13] - 2026-12-17
 
 ### Fixed
