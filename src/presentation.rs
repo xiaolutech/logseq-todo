@@ -1230,4 +1230,91 @@ mod tests {
         assert_eq!(work_status(blocked.status), None);
         assert_eq!(work_status(building.status), None);
     }
+
+    #[test]
+    fn idless_tasks_keep_hierarchy_progress_and_previews_without_durable_ids() {
+        let source = concat!(
+            "- TODO Parent\n",
+            "  - Note one\n",
+            "  - TODO Child\n",
+            "    - Child note\n",
+            "      - TODO Grandchild\n",
+            "  - DONE Finished\n",
+            "- TODO Twin\n",
+            "- TODO Twin\n",
+        );
+        let (_tmp, tasks) = load(source);
+        for task in &tasks {
+            assert!(task.id().as_ref().starts_with("block:"), "{}", task.id());
+            assert!(task.reference_id().starts_with("ephemeral:"));
+        }
+        let index = |title: &str| tasks.iter().position(|task| task.title == title).unwrap();
+        let twins: Vec<_> = tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| task.title == "Twin")
+            .collect();
+        assert_eq!(twins.len(), 2);
+        assert_ne!(twins[0].1.id(), twins[1].1.id());
+
+        let visible: Vec<_> = (0..tasks.len()).collect();
+        let hierarchy = task_hierarchy(&tasks, &visible);
+        assert_eq!(hierarchy[&index("Parent")].progress, Some((1, 2)));
+        assert_eq!(hierarchy[&index("Child")].progress, Some((0, 1)));
+        assert_eq!(hierarchy[&index("Grandchild")].depth, 2);
+        assert_eq!(hierarchy[&index("Grandchild")].parent, Some(index("Child")));
+        for (index, _) in &twins {
+            assert_eq!(hierarchy[index].depth, 0);
+            assert_eq!(hierarchy[index].parent, None);
+        }
+
+        let grouped = nest_task_groups(&tasks, vec![(Group::Page, visible.clone())], &hierarchy);
+        let order: Vec<_> = grouped[0]
+            .1
+            .iter()
+            .map(|&i| tasks[i].title.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            ["Parent", "Child", "Grandchild", "Finished", "Twin", "Twin"]
+        );
+
+        let previews = row_previews(&tasks, &visible);
+        let parent_lines: Vec<_> = previews[&index("Parent")]
+            .iter()
+            .map(|line| (line.text.as_str(), line.level))
+            .collect();
+        assert_eq!(parent_lines, [("Note one", 1)]);
+        let child_lines: Vec<_> = previews[&index("Child")]
+            .iter()
+            .map(|line| (line.text.as_str(), line.level))
+            .collect();
+        assert_eq!(child_lines, [("Child note", 1)]);
+
+        // A title edit changes the hash id of the edited block only; a fresh load rebuilds
+        // hierarchy edges from the ids it computes, so no stale edge survives.
+        let edited = source.replace("TODO Child", "DOING Child, renamed");
+        let (_tmp, reloaded) = load(&edited);
+        assert!(
+            !reloaded
+                .iter()
+                .any(|task| task.id() == tasks[index("Child")].id())
+        );
+        let hierarchy = task_hierarchy(&reloaded, &(0..reloaded.len()).collect::<Vec<_>>());
+        let parent = reloaded
+            .iter()
+            .position(|task| task.title == "Parent")
+            .unwrap();
+        let child = reloaded
+            .iter()
+            .position(|task| task.title == "Child, renamed")
+            .unwrap();
+        let grandchild = reloaded
+            .iter()
+            .position(|task| task.title == "Grandchild")
+            .unwrap();
+        assert_eq!(hierarchy[&parent].progress, Some((1, 2)));
+        assert_eq!(hierarchy[&child].progress, Some((0, 1)));
+        assert_eq!(hierarchy[&grandchild].depth, 2);
+    }
 }
