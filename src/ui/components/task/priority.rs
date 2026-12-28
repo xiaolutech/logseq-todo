@@ -55,6 +55,8 @@ pub(super) struct PriorityChip {
     pub locale: Locale,
     pub palette: Palette,
     pub on_change: EventHandler<TaskAction>,
+    pub open: Option<bool>,
+    pub on_open_change: Option<EventHandler<bool>>,
 }
 
 impl RenderOnce for PriorityChip {
@@ -80,6 +82,8 @@ impl RenderOnce for PriorityChip {
             self.key,
             self.locale,
             &self.on_change,
+            self.open,
+            self.on_open_change,
             window,
             cx,
         )
@@ -99,6 +103,8 @@ pub(super) struct PriorityGhostChip {
     pub locale: Locale,
     pub palette: Palette,
     pub on_change: EventHandler<TaskAction>,
+    pub open: Option<bool>,
+    pub on_open_change: Option<EventHandler<bool>>,
 }
 
 impl RenderOnce for PriorityGhostChip {
@@ -127,6 +133,8 @@ impl RenderOnce for PriorityGhostChip {
             self.key,
             self.locale,
             &self.on_change,
+            self.open,
+            self.on_open_change,
             window,
             cx,
         )

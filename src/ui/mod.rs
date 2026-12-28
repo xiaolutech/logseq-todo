@@ -40,6 +40,7 @@ use logseq_todo::tasks::{Change, Horizon, Task, TaskId, TaskStore, View};
 use crate::locale::Locale;
 use activity::Activity;
 use command::Command;
+use components::task::{RowPicker, RowPickerOpen};
 // Bound here rather than in each child, because `ui::appearance::*` reads them as `super::super::*`.
 use editor::Editor;
 use filter::Filters;
@@ -114,6 +115,8 @@ pub struct TodoApp {
     titlebar_pressed: bool,
     list: ListState,
     selected: Option<TaskId>,
+    /// The row action picker opened from a shortcut or the row's context menu.
+    row_picker: Option<(TaskId, RowPickerOpen)>,
     dark: bool,
     compact: bool,
     config: Config,
@@ -393,6 +396,7 @@ impl TodoApp {
             titlebar_pressed: false,
             list: ListState::new(0, ListAlignment::Top, px(240.)),
             selected: None,
+            row_picker: None,
             dark,
             compact: config.density == Density::Compact,
             config,
@@ -442,6 +446,7 @@ impl TodoApp {
         self.zoom_full_page = false;
         self.open_after_save = None;
         self.selected = None;
+        self.row_picker = None;
         self.list_expansion.clear();
         // Show the graph and its page before the read finishes, so choosing a folder never looks
         // like a dead end; the worker fills the rows in when it is done.
@@ -502,6 +507,7 @@ impl TodoApp {
             self.sync_settings_fields(window, cx);
         }
         self.surface = Some(surface);
+        self.row_picker = None;
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -724,6 +730,30 @@ impl TodoApp {
         }
     }
 
+    /// The selected row when row-action keys may act on it: the selected task is still a
+    /// visible, editable row, the list itself holds the keyboard, and no editor, pane or search
+    /// box is taking input.
+    pub(super) fn row_action_target(&self, window: &Window, cx: &App) -> Option<usize> {
+        if self.surface.is_some()
+            || self.editor.is_some()
+            || self.search_focused(window, cx)
+            || !self.focus.is_focused(window)
+        {
+            return None;
+        }
+        let id = self.selected.as_ref()?;
+        let index = self.task_index(id)?;
+        let task = &self.tasks[index];
+        if !self.row_editable(task) || !self.task_in_view(task) {
+            return None;
+        }
+        // A collapsed parent hides its child rows, so the painted rows decide too.
+        self.entries
+            .iter()
+            .any(|entry| entry.task_index() == Some(index))
+            .then_some(index)
+    }
+
     pub(super) fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -814,6 +844,27 @@ impl TodoApp {
                 );
             }
             "5" => self.switch_view(View::Completed, window, cx),
+            "s" | "p" | "t" | "u" if is_row_action_key(key) => {
+                let picker = match key.key.as_str() {
+                    "s" => RowPicker::Status,
+                    "p" => RowPicker::Priority,
+                    "t" => RowPicker::Scheduled,
+                    "u" => RowPicker::Deadline,
+                    _ => unreachable!(),
+                };
+                let Some(index) = self.row_action_target(window, cx) else {
+                    return;
+                };
+                let id = self.tasks[index].id().clone();
+                self.row_picker = Some((
+                    id,
+                    RowPickerOpen {
+                        picker,
+                        calendar: false,
+                    },
+                ));
+                cx.notify();
+            }
             key @ ("j" | "k" | "down" | "up" | "e" | "enter" | "x" | "w" | "o")
                 if key != "enter" || self.focus.is_focused(window) =>
             {
@@ -842,6 +893,19 @@ impl TodoApp {
         }
         cx.stop_propagation();
     }
+}
+
+/// Whether a keystroke is one of the unmodified row-action keys (`x`, `w`, `e`, `o`, `s`, `p`,
+/// `t`, `u`). Modified keystrokes are never row actions: with a filter open they keep typing.
+pub(super) fn is_row_action_key(key: &gpui::Keystroke) -> bool {
+    !key.modifiers.control
+        && !key.modifiers.platform
+        && !key.modifiers.alt
+        && !key.modifiers.shift
+        && matches!(
+            key.key.as_str(),
+            "x" | "w" | "e" | "o" | "s" | "p" | "t" | "u"
+        )
 }
 
 /// Bind the keys the app's own controls listen for. `gpui_component::init` handles the shared

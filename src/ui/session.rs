@@ -402,6 +402,9 @@ impl TodoApp {
         if let Some(id) = &mut self.selected {
             remap_id(id);
         }
+        if let Some((id, _)) = &mut self.row_picker {
+            remap_id(id);
+        }
         if let Some(editor) = &mut self.editor {
             remap_id(&mut editor.task);
         }
@@ -432,6 +435,7 @@ impl TodoApp {
             }
         }
         self.tasks = tasks;
+        self.reconcile_row_picker();
     }
 
     fn spawn_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -686,6 +690,7 @@ impl TodoApp {
             if self.selected.as_ref() == Some(old_id) {
                 self.selected = Some(id.clone());
             }
+            self.remap_row_picker(old_id, id);
             if let Some(expanded) = self.list_expansion.remove(old_id) {
                 self.list_expansion.insert(id.clone(), expanded);
             }
@@ -1002,6 +1007,9 @@ impl TodoApp {
             if edit_ok && self.selected.as_ref() == Some(target.id()) {
                 self.selected = Some(id.clone());
             }
+            if edit_ok {
+                self.remap_row_picker(target.id(), id);
+            }
             for command in &mut self.pending {
                 if let Command::Jump(queued) = command
                     && queued == target.id()
@@ -1037,6 +1045,7 @@ impl TodoApp {
         }
         self.close_stale_task_block(&tasks, edit_ok.then(|| target.id()), cx);
         self.tasks = tasks;
+        self.reconcile_row_picker();
         // A title edit rewrites an idless task's text, so it gets a new id.
         if edit_ok && let Some(after) = edited_id.as_ref().filter(|id| *id != target.id()) {
             self.retarget_block_drafts(target.id(), after);
@@ -1278,7 +1287,31 @@ impl TodoApp {
             }
         }
         self.tasks = tasks;
+        self.reconcile_row_picker();
         self.external_anchor = Some((offset, anchor));
+    }
+
+    /// Carry an open row picker to the task's new id when an edit or jump remaps it.
+    fn remap_row_picker(&mut self, from: &TaskId, to: &TaskId) {
+        if let Some((id, _)) = &mut self.row_picker
+            && id == from
+        {
+            *id = to.clone();
+        }
+    }
+
+    /// Drop a row picker whose task is gone, no longer has a row in the current view/filter, or
+    /// is animating out of the list.
+    fn reconcile_row_picker(&mut self) {
+        let stale = self.row_picker.as_ref().is_some_and(|(id, _)| {
+            self.task_index(id).is_none_or(|index| {
+                let task = &self.tasks[index];
+                !self.task_in_view(task) || self.row_leaving(task)
+            })
+        });
+        if stale {
+            self.row_picker = None;
+        }
     }
 
     fn editor_has_pending_title_sync(&self, cx: &Context<Self>) -> bool {

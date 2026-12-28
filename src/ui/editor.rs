@@ -156,6 +156,7 @@ impl TodoApp {
             }),
         ];
         self.open_after_save = None;
+        self.row_picker = None;
         self.editor = Some(Editor {
             task: id,
             input,

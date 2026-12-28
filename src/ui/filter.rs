@@ -56,6 +56,7 @@ impl TodoApp {
     pub(super) fn set_search(&mut self, query: &str, cx: &mut Context<Self>) {
         self.filters.search = TaskSearch::new(query);
         self.selected = None;
+        self.row_picker = None;
         self.list_expansion.clear();
         self.motions.clear();
         self.external_anchor = None;
@@ -132,6 +133,7 @@ impl TodoApp {
         let (index, list_index) = rows[position];
         if matches!(key, "j" | "k" | "down" | "up") {
             self.selected = Some(self.tasks[index].id().clone());
+            self.row_picker = None;
             self.list.scroll_to_reveal_item(list_index);
             cx.notify();
         }
@@ -177,9 +179,11 @@ impl TodoApp {
     /// While a query filters the list, typing away from the field returns to it. After Down moves
     /// into the results, the next character refines the query instead of being lost.
     ///
-    /// With no result row selected the view shortcuts (digits, `c` and `d`) still win, so
-    /// switching views by number keeps working while a filter is active; `/` always opens the
-    /// field unmodified.
+    /// One rule while a filter is active: with a visible, editable row selected, the row-action
+    /// keys (`x`, `w`, `e`, `o`, `s`, `p`, `t`, `u`) act on that row and every other typed
+    /// character — modified ones such as Shift+S included — returns to the box to refine the
+    /// query. With no result row selected the view shortcuts (digits, `c` and `d`) still win, so
+    /// switching views by number keeps working; `/` always opens the field unmodified.
     fn route_typing_to_search(
         &mut self,
         key: &Keystroke,
@@ -193,7 +197,9 @@ impl TodoApp {
             return false;
         };
         let view_command = matches!(key.key.as_str(), "d" | "c" | "1" | "2" | "3" | "4" | "5");
-        if key.key == "/" || (self.selected.is_none() && view_command) {
+        let row_action =
+            super::is_row_action_key(key) && self.row_action_target(window, cx).is_some();
+        if key.key == "/" || row_action || (self.selected.is_none() && view_command) {
             return false;
         }
         self.focus_search(window, cx);

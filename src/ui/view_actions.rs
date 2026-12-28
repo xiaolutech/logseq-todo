@@ -9,7 +9,9 @@ use logseq_todo::{
 };
 
 use super::TodoApp;
-use super::components::task::{BlockTarget, MetaField, RepeatEditorAction, TaskAction};
+use super::components::task::{
+    BlockTarget, MetaField, RepeatEditorAction, RowPicker, RowPickerOpen, TaskAction,
+};
 use super::events::EventHandler;
 
 /// What the repeat menu's "custom" entry asks for.
@@ -36,6 +38,14 @@ pub(super) enum ViewAction {
     FoldBlock(TaskId, BlockFold, bool),
     EditTask(TaskId, TaskAction),
     ActivateTask(TaskId, TaskAction),
+    /// Select a row without opening its details, as a right click on it does.
+    FocusRow(TaskId),
+    /// Open one of the row's action pickers (status, priority, scheduled, deadline).
+    OpenRowPicker(TaskId, RowPickerOpen),
+    /// A row picker closed; only the picker that is open may clear it.
+    CloseRowPicker(TaskId, RowPicker),
+    /// Open the task's source block in Logseq.
+    OpenInLogseq(TaskId),
     /// Open or close the hand-written repeat editor for one task.
     EditRepeat(TaskId, EditRepeat),
     /// One change inside that editor: a count, a unit, a cadence, or save/clear/close.
@@ -68,6 +78,12 @@ impl ViewActions {
     ) -> EventHandler<E> {
         let actions = self.clone();
         EventHandler::new(move |event, window, cx| (actions.0)(map(event), window, cx))
+    }
+
+    /// Run one action through the same dispatch path the views use.
+    #[cfg(test)]
+    pub(super) fn emit(&self, action: ViewAction, window: &mut Window, cx: &mut App) {
+        (self.0)(action, window, cx);
     }
 }
 
@@ -155,6 +171,36 @@ impl TodoApp {
                 self.focus.focus(window, cx);
                 self.queue_edit(id, change.into(), cx);
             }
+            ViewAction::FocusRow(id) => {
+                if self.task_index(&id).is_some() {
+                    self.calendar_popup = None;
+                    self.selected = Some(id);
+                    self.row_picker = None;
+                    self.focus.focus(window, cx);
+                    cx.notify();
+                }
+            }
+            ViewAction::OpenRowPicker(id, picker) => {
+                if let Some(index) = self.task_index(&id)
+                    && self.row_editable(&self.tasks[index])
+                    && self.task_in_view(&self.tasks[index])
+                {
+                    self.selected = Some(id.clone());
+                    self.row_picker = Some((id, picker));
+                    cx.notify();
+                }
+            }
+            ViewAction::CloseRowPicker(id, picker) => {
+                if self
+                    .row_picker
+                    .as_ref()
+                    .is_some_and(|(open, open_picker)| *open == id && open_picker.picker == picker)
+                {
+                    self.row_picker = None;
+                    cx.notify();
+                }
+            }
+            ViewAction::OpenInLogseq(id) => self.jump_to_source(id, cx),
             ViewAction::EditRepeat(id, EditRepeat::Open) => self.open_repeat_editor(&id, cx),
             ViewAction::RepeatEditor(id, action) => {
                 if self.editor.as_ref().is_some_and(|editor| editor.task == id) {

@@ -814,8 +814,7 @@ fn typing_after_moving_into_search_results_returns_to_the_search_box(
         assert!(app.editor.is_none());
     });
 
-    // Even a letter that is a list command elsewhere refines the query while a result is
-    // selected, rather than acting on the row.
+    // A letter bound to nothing in the list refines the query while a result is selected.
     let statuses = window.update(|_, cx| {
         view.read(cx)
             .tasks
@@ -823,16 +822,16 @@ fn typing_after_moving_into_search_results_returns_to_the_search_box(
             .map(|task| task.status)
             .collect::<Vec<_>>()
     });
-    window.simulate_keystrokes("down x");
+    window.simulate_keystrokes("down q");
     window.run_until_parked();
     window.update(|window, cx| {
         let app = view.read(cx);
         assert!(app.search_focused(window, cx));
-        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report ax");
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report aq");
         assert_eq!(
             app.tasks.iter().map(|task| task.status).collect::<Vec<_>>(),
             statuses,
-            "typing x refines the query instead of completing the row"
+            "typing q refines the query instead of acting on the row"
         );
     });
 }
@@ -911,12 +910,12 @@ fn an_active_filter_kept_across_a_view_switch_stays_visible_and_clears_from_its_
         assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
         assert!(app.focus.is_focused(window));
     });
-    window.simulate_keystrokes("s");
+    window.simulate_keystrokes("b");
     window.run_until_parked();
     window.update(|window, cx| {
         let app = view.read(cx);
         assert!(app.search_focused(window, cx));
-        assert_eq!(app.filters.input.read(cx).value().as_ref(), "reports");
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "reportb");
     });
 
     draw(&mut window);
@@ -2224,4 +2223,952 @@ fn a_started_parent_shows_the_subtasks_only_its_own_row_lists(cx: &mut gpui::Tes
             .contains("- DONE Child"),
         "the preview's circle writes the subtask's status back to the graph"
     );
+}
+
+#[gpui::test]
+fn row_action_shortcuts_open_pickers_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING First\n- DOING Second\n");
+
+    // No row selected: a row-action key does nothing.
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_none());
+        assert!(app.row_picker.is_none());
+    });
+
+    // Select the second row and open its full status menu with `s`.
+    window.simulate_keystrokes("j j s");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none(), "the picker does not open details");
+        let second = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Second")
+            .unwrap();
+        assert_eq!(
+            app.row_picker.as_ref(),
+            Some(&(
+                second.id().clone(),
+                RowPickerOpen {
+                    picker: RowPicker::Status,
+                    calendar: false,
+                }
+            ))
+        );
+    });
+    assert!(window.debug_bounds("task-picker-surface").is_some());
+
+    // Escape closes it without changing the graph; the row keeps its status.
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.row_picker.is_none());
+        assert!(app.editor.is_none());
+    });
+    assert!(
+        !std::fs::read_to_string(page_path(&graph))
+            .unwrap()
+            .contains("DONE")
+    );
+
+    // The picker opens on the current status (DOING); three steps reach DONE.
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.simulate_keystrokes("down down down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("- DONE Second"), "{page}");
+    assert!(page.contains("- DOING First"), "{page}");
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none());
+        assert!(app.row_picker.is_none());
+    });
+}
+
+#[gpui::test]
+fn priority_shortcut_opens_the_picker_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Plain\n");
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| picker.picker),
+            Some(RowPicker::Priority)
+        );
+    });
+    assert!(window.debug_bounds("task-picker-surface").is_some());
+    // No priority is the current choice; two steps down land on B.
+    window.run_until_parked();
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("DOING [#B] Plain"), "{page}");
+}
+
+#[gpui::test]
+fn date_shortcuts_open_the_date_pickers_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Report\n");
+
+    // `t` opens the scheduled picker anchored to the row's scheduled action.
+    window.simulate_keystrokes("j t");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| picker.picker),
+            Some(RowPicker::Scheduled)
+        );
+    });
+    assert!(window.debug_bounds("row-planning-menu").is_some());
+    // A task with no date starts on Today; Enter picks it.
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("SCHEDULED: <2026-12-01 Tue>"), "{page}");
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+
+    // `u` opens the deadline picker on Today; Down moves to Tomorrow and Enter takes it.
+    window.simulate_keystrokes("u");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| picker.picker),
+            Some(RowPicker::Deadline)
+        );
+    });
+    assert!(window.debug_bounds("row-planning-menu").is_some());
+    window.simulate_keystrokes("down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("DEADLINE: <2026-12-02 Wed>"), "{page}");
+    window.update(|_, cx| assert!(view.read(cx).editor.is_none()));
+}
+
+#[gpui::test]
+fn filtered_rows_keep_their_action_keys_on_the_selected_row(cx: &mut gpui::TestAppContext) {
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING Alpha\n- DOING Beta\n");
+    window.simulate_keystrokes("/ a");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "a");
+    });
+
+    // With a row selected, `p` opens its priority picker instead of typing into
+    // the active filter.
+    window.simulate_keystrokes("p");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| picker.picker),
+            Some(RowPicker::Priority)
+        );
+        assert!(!app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "a");
+    });
+    assert!(window.debug_bounds("task-picker-surface").is_some());
+}
+
+#[gpui::test]
+fn right_click_opens_the_row_context_menu_for_that_row(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING First\n- DOING Second\n");
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    let second = window.debug_bounds("task-row-1").unwrap();
+    window.simulate_mouse_down(second.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.editor.is_none(), "right click does not open details");
+        let task = app
+            .tasks
+            .iter()
+            .find(|task| task.title == "Second")
+            .unwrap();
+        assert_eq!(app.selected.as_ref(), Some(task.id()));
+        assert!(app.row_picker.is_none());
+    });
+
+    // Status is the first menu item; the default LATER/NOW workflow lists the
+    // current DOING first and NOW third.
+    window.simulate_keystrokes("down right");
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("- NOW Second"), "{page}");
+    assert!(page.contains("- DOING First"), "{page}");
+
+    // A second right click reaches the scheduled date submenu: Status, Priority,
+    // Scheduled, then Today as its first choice.
+    let second = window
+        .debug_bounds("task-row-1")
+        .expect("the row stays in Today");
+    window.simulate_mouse_down(second.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down down right");
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("SCHEDULED: <2026-12-01 Tue>"), "{page}");
+
+    // "Pick date…" opens the calendar in one step, at the current date.
+    let second = window.debug_bounds("task-row-1").unwrap();
+    window.simulate_mouse_down(second.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down down right");
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(
+            app.row_picker.as_ref().map(|(_, picker)| picker.picker),
+            Some(RowPicker::Scheduled)
+        );
+        assert!(
+            app.row_picker
+                .as_ref()
+                .is_some_and(|(_, picker)| picker.calendar),
+            "Pick date opens the calendar directly"
+        );
+        assert!(app.editor.is_none());
+    });
+    assert!(window.debug_bounds("task-planning-calendar").is_some());
+    window.simulate_keystrokes("right right enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("SCHEDULED: <2026-12-03 Thu>"), "{page}");
+    window.update(|_, cx| assert!(view.read(cx).editor.is_none()));
+}
+
+#[gpui::test]
+fn row_action_keys_need_a_visible_selection(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING First\n- DOING Second\n");
+    let source = std::fs::read_to_string(page_path(&graph)).unwrap();
+    for key in ["s", "p", "t", "u"] {
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(app.row_picker.is_none(), "{key} with no selection");
+            assert!(app.selected.is_none(), "{key} selected a row");
+            assert!(app.editor.is_none(), "{key} opened the editor");
+        });
+    }
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+}
+
+#[gpui::test]
+fn row_action_keys_stop_when_the_selected_row_leaves_the_view(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let executor = cx.executor();
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- TODO Alpha\n- TODO Beta\n");
+    // Anytime lists active tasks only, so completing a row takes it out of the view.
+    window.simulate_keystrokes("3");
+    window.run_until_parked();
+    window.simulate_keystrokes("j");
+    window.simulate_keystrokes("x");
+    window.run_until_parked();
+    executor.advance_clock(std::time::Duration::from_secs(2));
+    executor.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        let alpha = app.tasks.iter().find(|task| task.title == "Alpha").unwrap();
+        assert_eq!(alpha.status, TaskMarker::Done);
+        assert_eq!(
+            app.selected.as_ref(),
+            Some(alpha.id()),
+            "the old selection id is kept after the row leaves"
+        );
+        assert!(
+            !app.entries
+                .iter()
+                .any(|entry| entry.task_index() == Some(0)),
+            "the completed row is no longer painted in Anytime"
+        );
+    });
+    for key in ["s", "p", "t", "u"] {
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(
+                app.row_picker.is_none(),
+                "{key} acted on a selected row that left the view"
+            );
+            assert!(app.editor.is_none());
+        });
+    }
+}
+
+#[gpui::test]
+fn row_action_keys_wait_for_the_list_to_hold_the_keyboard(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    // Search box has focus: `s` types into the query instead of opening a picker.
+    {
+        let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING One\n");
+        window.simulate_keystrokes("j");
+        window.update(|window, cx| {
+            view.update(cx, |app, cx| app.focus_search(window, cx));
+        });
+        window.run_until_parked();
+        window.simulate_keystrokes("s");
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let app = view.read(cx);
+            assert!(app.search_focused(window, cx));
+            assert!(app.row_picker.is_none());
+            assert_eq!(app.filters.input.read(cx).value().as_ref(), "s");
+            assert!(app.editor.is_none());
+        });
+    }
+
+    // A page replaces the list: row actions do nothing.
+    {
+        let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING One\n");
+        window.simulate_keystrokes("j");
+        window.update(|window, cx| view.update(cx, |app, cx| app.open_settings(window, cx)));
+        window.run_until_parked();
+        window.simulate_keystrokes("p");
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(matches!(app.surface, Some(Surface::Settings)));
+            assert!(app.row_picker.is_none());
+            assert!(app.editor.is_none());
+        });
+    }
+
+    // Wide side pane and full-page Zoom both keep row actions off while the Zoom is open.
+    {
+        let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING One\n");
+        window.simulate_resize(size(px(1280.), px(800.)));
+        window.run_until_parked();
+        window.simulate_keystrokes("j e");
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let app = view.read(cx);
+            assert!(app.editor.is_some());
+            assert!(app.zoom_in_pane(window));
+        });
+        window.simulate_keystrokes("p");
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(app.row_picker.is_none());
+            assert!(app.editor.is_some());
+        });
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        window.simulate_resize(size(px(700.), px(600.)));
+        window.run_until_parked();
+        window.simulate_keystrokes("j e");
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let app = view.read(cx);
+            assert!(app.editor.is_some());
+            assert!(!app.zoom_in_pane(window));
+        });
+        window.simulate_keystrokes("s");
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(app.row_picker.is_none());
+            assert!(app.editor.is_some());
+        });
+    }
+}
+
+#[gpui::test]
+fn busy_rows_refuse_row_actions_and_disable_context_menu_edits(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Busy\n");
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    window.simulate_keystrokes("j");
+    let source = std::fs::read_to_string(page_path(&graph)).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.in_flight = true;
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    draw(&mut window);
+    for key in ["s", "p", "t", "u"] {
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+        window.update(|_, cx| {
+            assert!(
+                view.read(cx).row_picker.is_none(),
+                "{key} acted on a busy row"
+            );
+        });
+    }
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+
+    let row = window.debug_bounds("task-row-0").unwrap();
+    window.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    let items = window.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|element| element.role() == Some(gpui::Role::MenuItem))
+            .filter_map(|element| element.label().map(str::to_owned))
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        !items.is_empty(),
+        "busy row still offers Edit and Open in Logseq"
+    );
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    draw(&mut window);
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.focus.is_focused(window),
+            "Escape returns focus to the list"
+        );
+        assert!(app.row_picker.is_none());
+        assert!(app.editor.is_none());
+    });
+    let items: Vec<String> = window.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|element| element.role() == Some(gpui::Role::MenuItem))
+            .filter_map(|element| element.label().map(str::to_owned))
+            .collect()
+    });
+    assert!(items.is_empty(), "menu items after Escape: {items:?}");
+
+    // Arrow navigation skips every disabled editing item: the only clickable rows are Edit and
+    // Open in Logseq, so three steps from the top wrap back to Edit, whose busy no-op queues no
+    // edit. If Status/Complete were still reachable, Enter would queue a change.
+    let row = window.debug_bounds("task-row-0").unwrap();
+    window.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down down enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.pending.is_empty(),
+            "a disabled menu item queued an edit"
+        );
+        assert_eq!(app.tasks[0].status, logseq_graph::domain::TaskMarker::Doing);
+        assert!(app.editor.is_none());
+        assert!(app.row_picker.is_none());
+    });
+    assert_eq!(std::fs::read_to_string(page_path(&graph)).unwrap(), source);
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.in_flight = false;
+            app.selected = Some(app.tasks[0].id().clone());
+            app.focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("p");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).row_picker.as_ref().map(|(_, p)| p.picker),
+            Some(RowPicker::Priority)
+        );
+    });
+}
+
+#[gpui::test]
+fn right_click_on_a_preview_child_does_not_act_on_its_parent(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING Parent\n  - Parent note\n");
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    let note = window
+        .debug_bounds("task-child-0")
+        .expect("the nested note previews under the parent");
+    window.simulate_mouse_down(note.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.selected.is_none(),
+            "a right click on a preview bullet must not select the parent row"
+        );
+        assert!(app.row_picker.is_none());
+        assert!(app.editor.is_none());
+    });
+    let labels: Vec<String> = window.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|element| element.role() == Some(gpui::Role::MenuItem))
+            .filter_map(|element| element.label().map(str::to_owned))
+            .collect()
+    });
+    assert!(
+        labels.is_empty(),
+        "preview right-click opened menu: {labels:?}"
+    );
+}
+
+#[gpui::test]
+fn row_status_pill_keeps_its_quick_toggle(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    use logseq_graph::domain::TaskMarker;
+
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Toggle\n");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.workflow = crate::ui::workflow::Workflow::Todo;
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    let pill = window.debug_bounds("task-status-pill").unwrap();
+    window.simulate_click(pill.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.tasks[0].status, TaskMarker::Todo);
+        assert!(
+            app.row_picker.is_none(),
+            "quick toggle does not open the menu"
+        );
+        assert!(app.editor.is_none());
+    });
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("- TODO Toggle"), "{page}");
+
+    // The other direction, in a view that shows TODO rows.
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- TODO Toggle\n");
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.workflow = crate::ui::workflow::Workflow::Todo;
+            cx.notify();
+        });
+    });
+    window.simulate_keystrokes("3");
+    window.run_until_parked();
+    let pill = window.debug_bounds("task-status-pill").unwrap();
+    window.simulate_click(pill.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.tasks[0].status, TaskMarker::Doing);
+        assert!(
+            app.row_picker.is_none(),
+            "quick toggle does not open the menu"
+        );
+        assert!(app.editor.is_none());
+    });
+}
+
+#[gpui::test]
+fn priority_and_status_pickers_reset_their_cursor_on_keyboard_reopen(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING Report\n");
+    // Priority: step from None onto A, close without choosing, reopen and Enter on the task's
+    // own priority (None), so no priority is added.
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+    window.simulate_keystrokes("p");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(!page.contains("[#"), "stale priority cursor: {page}");
+
+    // Status: step from DOING onto Later, close without choosing, reopen and Enter keeps DOING.
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+    window.simulate_keystrokes("s");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(
+        page.contains("- DOING Report"),
+        "stale status cursor: {page}"
+    );
+}
+
+#[gpui::test]
+fn date_pickers_reset_after_closing_a_preset_or_the_calendar(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+
+    let (graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING Report\n  SCHEDULED: <2026-12-01 Tue>\n");
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    window.simulate_keystrokes("j t");
+    window.run_until_parked();
+    // Move off the current choice (Today) onto Tomorrow, then close without choosing.
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+    // Reopening starts on Today, so Enter leaves the date alone.
+    window.simulate_keystrokes("t");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(
+        std::fs::read_to_string(page_path(&graph))
+            .unwrap()
+            .contains("SCHEDULED: <2026-12-01 Tue>")
+    );
+
+    // Open the calendar from the picker, move the day, then close the whole popover.
+    window.simulate_keystrokes("t");
+    window.run_until_parked();
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-planning-calendar").is_some());
+    window.simulate_keystrokes("right");
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+    // Reopening `t` shows the preset list again, not the stale calendar.
+    window.simulate_keystrokes("t");
+    window.run_until_parked();
+    assert!(window.debug_bounds("row-planning-menu").is_some());
+    assert!(window.debug_bounds("task-planning-calendar").is_none());
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+
+    // The context menu's one-step calendar also starts at the task's current date, not the day
+    // the closed calendar had moved to.
+    let row = window.debug_bounds("task-row-0").unwrap();
+    window.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down down right");
+    window.run_until_parked();
+    draw(&mut window);
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-planning-calendar").is_some());
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(
+        page.contains("SCHEDULED: <2026-12-01 Tue>"),
+        "the reopened calendar picked the stale day: {page}"
+    );
+}
+
+fn silent_watch(
+    _: &std::path::Path,
+) -> notify::Result<(crate::ui::watch::Watch, crate::ui::watch::Events)> {
+    let (_send, events) = async_channel::unbounded();
+    Ok((crate::ui::watch::Watch::stub(), events))
+}
+
+#[gpui::test]
+fn pickers_clear_on_view_filter_graph_and_selection_changes(cx: &mut gpui::TestAppContext) {
+    use crate::ui::view_actions::ViewAction;
+
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING One\n- DOING Two\n");
+    // View switch.
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).row_picker.is_some()));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Anytime, window, cx));
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.row_picker.is_none());
+        assert!(app.selected.is_none());
+    });
+
+    // Back to Today: filter change.
+    window.simulate_keystrokes("1");
+    window.run_until_parked();
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).row_picker.is_some()));
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| app.set_search("o", cx));
+    });
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.row_picker.is_none());
+        assert!(app.selected.is_none());
+        assert!(app.filters.is_active());
+    });
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| app.set_search("", cx));
+    });
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.switch_view(View::Today, window, cx));
+    });
+    window.run_until_parked();
+
+    // Selection move.
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).row_picker.is_some()));
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.step_selection("j", cx);
+        });
+    });
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+
+    // Stale close from an older picker must not close a newer picker.
+    let (id, actions) = window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            (app.tasks[0].id().clone(), app.view_actions(cx))
+        })
+    });
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.row_picker = Some((
+                id.clone(),
+                RowPickerOpen {
+                    picker: RowPicker::Priority,
+                    calendar: false,
+                },
+            ));
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        actions.emit(
+            ViewAction::CloseRowPicker(id.clone(), RowPicker::Status),
+            window,
+            cx,
+        );
+    });
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .row_picker
+                .as_ref()
+                .map(|(_, picker)| picker.picker),
+            Some(RowPicker::Priority)
+        );
+    });
+    window.update(|window, cx| {
+        actions.emit(
+            ViewAction::CloseRowPicker(id, RowPicker::Priority),
+            window,
+            cx,
+        );
+    });
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+
+    // Graph switch clears the picker as well.
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).row_picker.is_some()));
+    let (other_graph, other_store) = graph("- DOING Other\n");
+    drop(other_store);
+    let other_root = graph_root(&other_graph);
+    window.update(|_, cx| view.update(cx, |app, _| app.watch = silent_watch));
+    window.update(|window, cx| {
+        view.update(cx, |app, cx| app.open(other_root, window, cx));
+    });
+    window.update(|_, cx| assert!(view.read(cx).row_picker.is_none()));
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn filtered_row_actions_are_consistent_and_shifted_keys_still_type(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) =
+        open_rooted_graph(cx, "- DOING Alpha report\n- DOING Beta report\n");
+    // A selected filtered row answers `x`: it completes instead of refining the query.
+    window.simulate_keystrokes("/ r e p o r t");
+    window.run_until_parked();
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(app.selected.is_some());
+        assert!(app.focus.is_focused(window));
+    });
+    window.simulate_keystrokes("x");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let app = view.read(cx);
+        assert!(!app.search_focused(window, cx));
+        assert_eq!(app.filters.input.read(cx).value().as_ref(), "report");
+    });
+    let page = std::fs::read_to_string(page_path(&graph)).unwrap();
+    assert!(page.contains("- DONE Alpha report"), "{page}");
+
+    // Shifted row keys are typing, not row actions, even while a filtered row is selected.
+    for (keys, letter) in [
+        ("shift-s->S", "S"),
+        ("shift-p->P", "P"),
+        ("shift-t->T", "T"),
+        ("shift-u->U", "U"),
+    ] {
+        window.simulate_keystrokes("escape");
+        window.simulate_keystrokes("escape");
+        window.simulate_keystrokes("/ r e p o r t");
+        window.run_until_parked();
+        window.simulate_keystrokes("down");
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+        window.update(|window, cx| {
+            let app = view.read(cx);
+            assert!(
+                app.search_focused(window, cx),
+                "shifted {letter} should return to the search box"
+            );
+            assert_eq!(
+                app.filters.input.read(cx).value().as_ref(),
+                format!("report{letter}")
+            );
+            assert!(app.row_picker.is_none(), "shifted {letter} opened a picker");
+        });
+    }
+}
+
+#[gpui::test]
+fn jump_and_title_edit_remap_an_open_picker_to_the_new_id(cx: &mut gpui::TestAppContext) {
+    // Jump to source assigns an id to an idless block.
+    {
+        let (_graph, view, mut window) = open_rooted_graph(cx, "- DOING alpha\n");
+        window.simulate_keystrokes("j p");
+        window.run_until_parked();
+        let original = window.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                let id = app.tasks[0].id().clone();
+                assert!(app.row_picker.is_some());
+                app.jump_to_source(id.clone(), cx);
+                id
+            })
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            let task = &app.tasks[0];
+            assert_ne!(task.id(), &original);
+            assert_eq!(
+                app.row_picker
+                    .as_ref()
+                    .map(|(id, picker)| (id.clone(), picker.picker)),
+                Some((task.id().clone(), RowPicker::Priority))
+            );
+        });
+    }
+
+    // Editing an idless task's title also gives it a new id.
+    {
+        let (_graph, view, mut window) = open_rooted_graph(cx, "- DOING alpha\n");
+        window.simulate_keystrokes("j p");
+        window.run_until_parked();
+        let original = window.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                let id = app.tasks[0].id().clone();
+                app.queue_edit(id.clone(), Change::Title("beta".into()), cx);
+                id
+            })
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let app = view.read(cx);
+            let task = &app.tasks[0];
+            assert_ne!(task.id(), &original);
+            assert_eq!(task.title, "beta");
+            assert_eq!(
+                app.row_picker
+                    .as_ref()
+                    .map(|(id, picker)| (id.clone(), picker.picker)),
+                Some((task.id().clone(), RowPicker::Priority))
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn external_refresh_clears_a_picker_whose_task_left_the_list(cx: &mut gpui::TestAppContext) {
+    let (graph, view, mut window) = open_rooted_graph(cx, "- DOING First\n- DOING Second\n");
+    window.simulate_keystrokes("j j p");
+    window.run_until_parked();
+    assert!(window.update(|_, cx| view.read(cx).row_picker.is_some()));
+    refresh(&graph, "- DOING First\n", &view, &mut window);
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(
+            app.row_picker.is_none(),
+            "a picker whose task disappeared stayed open"
+        );
+    });
+}
+
+#[gpui::test]
+fn an_edit_that_moves_the_task_out_of_view_clears_its_picker(cx: &mut gpui::TestAppContext) {
+    use logseq_graph::domain::TaskMarker;
+
+    let (_tmp, view, mut window) = open_rooted_graph(cx, "- DOING Leaves\n");
+    window.simulate_keystrokes("j p");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            let id = app.tasks[0].id().clone();
+            app.queue_edit(id, Change::Status(TaskMarker::Later), cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.tasks[0].status, TaskMarker::Later);
+        assert!(
+            app.row_picker.is_none(),
+            "a picker stayed open after its row left Today"
+        );
+    });
 }

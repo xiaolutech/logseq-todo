@@ -50,6 +50,23 @@ pub(in crate::ui) use details::{MetaField, RepeatEditorAction, TaskDetails, Task
 pub(in crate::ui) use menu::task_menu_item;
 pub(in crate::ui) use outline::{BlockTarget, OUTLINE_BLOCK_CONTEXT, OutlineDraft, OutlineRow};
 pub(in crate::ui) use row::{RowMotion, TaskRow, TaskRowEvent};
+
+/// The row action pickers a selected row can open from the keyboard or its context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum RowPicker {
+    Status,
+    Priority,
+    Scheduled,
+    Deadline,
+}
+
+/// Which row picker is drawn open, and whether a date picker opened straight into its calendar
+/// (the context menu's “Pick date…”).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) struct RowPickerOpen {
+    pub picker: RowPicker,
+    pub calendar: bool,
+}
 pub(in crate::ui) use source::Crumb;
 
 /// Bind the task-specific keys (the compact priority picker). Called once at startup.

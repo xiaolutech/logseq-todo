@@ -100,6 +100,14 @@ impl Locale {
         self.format(key, Some(&args))
     }
 
+    /// A menu label with the keyboard shortcut that also runs it, in the locale's punctuation.
+    pub fn with_key(self, label: String, key: &str) -> String {
+        let mut args = FluentArgs::new();
+        args.set("label", label);
+        args.set("key", key.to_owned());
+        self.format("with-key", Some(&args))
+    }
+
     fn date(self, key: &str, date: NaiveDate) -> String {
         let mut args = FluentArgs::new();
         args.set("year", date.year());
@@ -691,6 +699,10 @@ mod tests {
             "repeat-unit-week",
             "repeat-unit-month",
             "repeat-unit-year",
+            "shortcut-status",
+            "shortcut-priority",
+            "shortcut-scheduled",
+            "shortcut-deadline",
         ];
         for locale in [ENGLISH, CHINESE] {
             for key in keys {
@@ -707,6 +719,12 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn menu_labels_name_their_shortcut_in_both_languages() {
+        assert_eq!(ENGLISH.with_key(ENGLISH.text("status"), "s"), "Status (s)");
+        assert_eq!(CHINESE.with_key(CHINESE.text("status"), "s"), "状态（s）");
     }
 
     #[test]

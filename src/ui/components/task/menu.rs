@@ -1,20 +1,23 @@
+use chrono::NaiveDate;
 use gpui::{
-    Anchor, AnyElement, App, Div, ElementId, Entity, FocusHandle, KeyBinding, Pixels, Role,
-    Stateful, Window, actions, div, prelude::*, px, rgb,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, KeyBinding, MouseButton,
+    Pixels, Role, Stateful, Window, actions, div, prelude::*, px, rgb,
 };
-#[cfg(test)]
-use gpui_component::menu::PopupMenuItem;
 use gpui_component::{
     Theme,
     button::Button,
+    menu::{PopupMenu, PopupMenuItem},
     popover::{Popover, PopoverState},
 };
 use logseq_graph::domain::{PlanningKind, Priority, TaskMarker};
 use logseq_todo::tasks::{Cadence, Repeat, RepeatUnit, status_group};
 
+use super::RowPicker;
 use super::TaskAction;
 use super::marker::StatusPill;
+use super::planning::{DatePreset, date_options};
 use super::priority::{priority_flag, priority_ghost};
+use super::row::TaskRowEvent;
 use crate::locale::Locale;
 use crate::ui::events::EventHandler;
 use crate::ui::theme::{Palette, Tokens, mix};
@@ -33,6 +36,45 @@ const PRIORITIES: [Option<Priority>; 4] = [
     Some(Priority::C),
     None,
 ];
+
+/// The status choices one task offers, in menu order, with the current one marked.
+pub(super) struct StatusChoices {
+    pub markers: Vec<TaskMarker>,
+    pub current: TaskMarker,
+}
+
+impl StatusChoices {
+    pub(super) fn for_status(status: TaskMarker, options: StatusOptions) -> Self {
+        Self {
+            markers: options.workflow.choices(status, options.show_waiting),
+            current: status_group(status),
+        }
+    }
+
+    pub(super) fn selected(&self) -> Option<usize> {
+        self.markers
+            .iter()
+            .position(|marker| *marker == self.current)
+    }
+}
+
+/// One priority choice, labelled and checked against the task's current priority.
+pub(super) struct PriorityChoice {
+    pub value: Option<Priority>,
+    pub label: String,
+    pub checked: bool,
+}
+
+pub(super) fn priority_choices(priority: Option<Priority>, locale: Locale) -> Vec<PriorityChoice> {
+    PRIORITIES
+        .into_iter()
+        .map(|value| PriorityChoice {
+            value,
+            label: choice_label(value, locale),
+            checked: value == priority,
+        })
+        .collect()
+}
 
 actions!(priority_picker, [MoveUp, MoveDown, Choose]);
 
@@ -63,19 +105,23 @@ pub(in crate::ui) fn task_menu_item(
         .on_click(on_change.listener(change))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn status_menu(
     status: TaskMarker,
     trigger: Button,
+    key: usize,
     options: StatusOptions,
     palette: Palette,
     on_change: &EventHandler<TaskAction>,
+    open: Option<bool>,
+    on_open_change: Option<EventHandler<bool>>,
+    mouse_button: MouseButton,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let markers = options.workflow.choices(status, options.show_waiting);
-    let selected = markers
-        .iter()
-        .position(|marker| *marker == status_group(status));
+    let status_choices = StatusChoices::for_status(status, options);
+    let selected = status_choices.selected();
+    let markers = status_choices.markers;
     let change = on_change.clone();
     let choices = move || {
         markers
@@ -99,15 +145,18 @@ pub(super) fn status_menu(
     };
     task_picker(
         Picker {
-            id: "status-picker".into(),
+            id: ("status-picker", key).into(),
             anchor: Anchor::TopLeft,
             inset: MENU_ITEM_INSET,
             palette,
             selected,
             choices,
+            mouse_button,
         },
         trigger,
         on_change,
+        open,
+        on_open_change,
         window,
         cx,
     )
@@ -116,6 +165,9 @@ pub(super) fn status_menu(
 struct PickerState {
     cursor: usize,
     focus: FocusHandle,
+    /// Whether a controlled popover was open on the previous render, so a fresh open resets the
+    /// cursor even when the host opens it without an announced `on_open_change`.
+    controlled_open: bool,
 }
 
 struct MenuChoice {
@@ -131,6 +183,7 @@ struct Picker<C> {
     palette: Palette,
     selected: Option<usize>,
     choices: C,
+    mouse_button: MouseButton,
 }
 
 pub(super) fn menu_surface(palette: Palette) -> Div {
@@ -179,6 +232,8 @@ fn task_picker(
     picker: Picker<impl Fn() -> Vec<MenuChoice> + 'static>,
     trigger: Button,
     on_change: &EventHandler<TaskAction>,
+    open: Option<bool>,
+    on_open_change: Option<EventHandler<bool>>,
     window: &mut Window,
     cx: &mut App,
 ) -> Popover {
@@ -189,25 +244,47 @@ fn task_picker(
         palette,
         selected,
         choices,
+        mouse_button,
     } = picker;
     let initial = selected.unwrap_or(0);
     let state_key = ElementId::NamedChild(id.clone().into(), "cursor".into());
     let state = window.use_keyed_state(state_key, cx, move |_, cx| PickerState {
         cursor: initial,
         focus: cx.focus_handle(),
+        controlled_open: false,
     });
     let focus = state.read(cx).focus.clone();
+    // A controlled popover opened by the host does not fire `on_open_change`; reset the cursor
+    // on the false -> true edge here, where the host's open flag is read.
+    if let Some(open) = open {
+        state.update(cx, |state, _| {
+            if open && !state.controlled_open {
+                state.cursor = initial;
+            }
+            state.controlled_open = open;
+        });
+    }
     let state_for_open = state.clone();
     let on_change = on_change.clone();
-    Popover::new(id)
+    let popover = Popover::new(id)
         .trigger(trigger)
         .anchor(anchor)
         .offset(MENU_GAP)
         .appearance(false)
-        .track_focus(&focus)
-        .on_open_change(move |open, _, cx| {
-            if *open {
+        .mouse_button(mouse_button)
+        .track_focus(&focus);
+    // Only a picker the host drives sets `open`: an uncontrolled picker keeps its own state.
+    let popover = match open {
+        Some(open) => popover.open(open),
+        None => popover,
+    };
+    popover
+        .on_open_change(move |is_open, window, cx| {
+            if *is_open {
                 state_for_open.update(cx, |state, _| state.cursor = initial);
+            }
+            if let Some(handler) = &on_open_change {
+                handler.emit(*is_open, window, cx);
             }
         })
         .content(move |_, _, cx| {
@@ -277,30 +354,209 @@ fn choice_label(priority: Option<Priority>, locale: Locale) -> String {
     }
 }
 
+/// Everything the row's right-click menu shows, snapshotted at render time.
+pub(super) struct RowMenu {
+    pub status: TaskMarker,
+    pub status_options: StatusOptions,
+    pub priority: Option<Priority>,
+    pub scheduled: Option<NaiveDate>,
+    pub deadline: Option<NaiveDate>,
+    pub today: NaiveDate,
+    pub locale: Locale,
+    pub editable: bool,
+    pub on_event: EventHandler<TaskRowEvent>,
+}
+
+/// Fill the row's right-click menu: the same status, priority, date, edit and open actions as the
+/// row's controls and keyboard shortcuts, with the current values checked.
+pub(super) fn row_context_menu(
+    row: RowMenu,
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let RowMenu {
+        status,
+        status_options,
+        priority,
+        scheduled,
+        deadline,
+        today,
+        locale,
+        editable,
+        on_event,
+    } = row;
+    let status_events = on_event.clone();
+    let menu = menu.submenu(
+        locale.with_key(locale.text("status"), "s"),
+        window,
+        cx,
+        move |menu, _, _| {
+            let choices = StatusChoices::for_status(status, status_options);
+            choices.markers.into_iter().fold(menu, |menu, marker| {
+                let handler = status_events.clone();
+                menu.item(
+                    PopupMenuItem::new(marker.as_str())
+                        .checked(marker == choices.current)
+                        .disabled(!editable)
+                        .on_click(move |_, window, cx| {
+                            handler.emit(TaskRowEvent::Edit(TaskAction::Status(marker)), window, cx)
+                        }),
+                )
+            })
+        },
+    );
+    let priority_events = on_event.clone();
+    let menu = menu.submenu(
+        locale.with_key(locale.text("priority"), "p"),
+        window,
+        cx,
+        move |menu, _, _| {
+            priority_choices(priority, locale)
+                .into_iter()
+                .fold(menu, |menu, choice| {
+                    let handler = priority_events.clone();
+                    menu.item(
+                        PopupMenuItem::new(choice.label)
+                            .checked(choice.checked)
+                            .disabled(!editable)
+                            .on_click(move |_, window, cx| {
+                                handler.emit(
+                                    TaskRowEvent::Edit(TaskAction::Priority(choice.value)),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                })
+        },
+    );
+    let menu = date_submenu(
+        menu,
+        locale.with_key(locale.text("scheduled"), "t"),
+        RowPicker::Scheduled,
+        PlanningKind::Scheduled,
+        scheduled,
+        today,
+        locale,
+        editable,
+        on_event.clone(),
+        window,
+        cx,
+    );
+    let menu = date_submenu(
+        menu,
+        locale.with_key(locale.text("deadline"), "u"),
+        RowPicker::Deadline,
+        PlanningKind::Deadline,
+        deadline,
+        today,
+        locale,
+        editable,
+        on_event.clone(),
+        window,
+        cx,
+    );
+    let select = on_event.clone();
+    let open = on_event.clone();
+    let complete = on_event;
+    menu.separator()
+        .item(
+            PopupMenuItem::new(locale.with_key(locale.text("edit-task"), "e"))
+                .on_click(move |_, window, cx| select.emit(TaskRowEvent::Select, window, cx)),
+        )
+        .item(
+            PopupMenuItem::new(locale.with_key(locale.text("open-in-logseq"), "o"))
+                .on_click(move |_, window, cx| open.emit(TaskRowEvent::OpenInLogseq, window, cx)),
+        )
+        .item(
+            PopupMenuItem::new(locale.with_key(locale.text("shortcut-complete"), "x"))
+                .disabled(!editable)
+                .on_click(move |_, window, cx| {
+                    complete.emit(TaskRowEvent::Activate(TaskAction::Complete), window, cx)
+                }),
+        )
+}
+
+/// One planning date's submenu: today, tomorrow, the calendar picker and clear.
+#[allow(clippy::too_many_arguments)]
+fn date_submenu(
+    menu: PopupMenu,
+    label: String,
+    picker: RowPicker,
+    kind: PlanningKind,
+    current: Option<NaiveDate>,
+    today: NaiveDate,
+    locale: Locale,
+    editable: bool,
+    on_event: EventHandler<TaskRowEvent>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    menu.submenu(label, window, cx, move |menu, _, _| {
+        let planning = |day: Option<NaiveDate>| {
+            let handler = on_event.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                handler.emit(
+                    TaskRowEvent::Edit(TaskAction::Planning(kind, day)),
+                    window,
+                    cx,
+                );
+            }
+        };
+        date_options(current, today)
+            .into_iter()
+            .fold(menu, |menu, option| match option.preset {
+                DatePreset::PickDate => {
+                    let pick = on_event.clone();
+                    menu.item(
+                        PopupMenuItem::new(locale.text("pick-date"))
+                            .disabled(!editable)
+                            .on_click(move |_, window, cx| {
+                                pick.emit(TaskRowEvent::PickDate(picker), window, cx)
+                            }),
+                    )
+                }
+                DatePreset::Today | DatePreset::Tomorrow | DatePreset::Clear => menu.item(
+                    PopupMenuItem::new(option.preset.label(locale))
+                        .checked(option.checked)
+                        .disabled(!editable)
+                        .on_click(planning(option.day)),
+                ),
+            })
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn priority_menu(
     priority: Option<Priority>,
     trigger: Button,
     key: usize,
     locale: Locale,
     on_change: &EventHandler<TaskAction>,
+    open: Option<bool>,
+    on_open_change: Option<EventHandler<bool>>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let palette = Palette::new(Theme::global(cx).is_dark());
+    let selected = priority_choices(priority, locale)
+        .iter()
+        .position(|choice| choice.checked);
     let choices = move || {
-        PRIORITIES
+        priority_choices(priority, locale)
             .into_iter()
             .map(|choice| MenuChoice {
-                label: choice_label(choice, locale),
-                action: TaskAction::Priority(choice),
+                label: choice.label,
+                action: TaskAction::Priority(choice.value),
                 content: div()
                     .debug_selector(move || {
-                        choice.map_or_else(
+                        choice.value.map_or_else(
                             || "priority-choice-none".into(),
                             |priority| format!("priority-choice-{}", priority.as_str()),
                         )
                     })
-                    .child(match choice {
+                    .child(match choice.value {
                         Some(priority) => priority_flag(priority, palette).into_any_element(),
                         None => priority_ghost(palette).into_any_element(),
                     })
@@ -325,11 +581,14 @@ pub(super) fn priority_menu(
                 px(0.)
             },
             palette,
-            selected: PRIORITIES.iter().position(|choice| *choice == priority),
+            selected,
             choices,
+            mouse_button: MouseButton::Left,
         },
         trigger,
         on_change,
+        open,
+        on_open_change,
         window,
         cx,
     )
