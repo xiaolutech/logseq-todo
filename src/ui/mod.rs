@@ -154,6 +154,8 @@ pub struct TodoApp {
     sync_title: Option<PendingTitleSync>,
     open_after_save: Option<TaskId>,
     updates: updates::Updates,
+    /// The last manual diagnostic upload's state, shown in Settings.
+    telemetry_status: Option<TelemetryUpload>,
     /// Test stand-in for launching an installed update, so a restart test does not start a process.
     #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
     update_restart: Option<UpdateRestartLaunch>,
@@ -162,6 +164,14 @@ pub struct TodoApp {
 /// How a test starts an installed update, in place of the real platform launch.
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 type UpdateRestartLaunch = Box<dyn FnMut(Option<&std::path::Path>) -> anyhow::Result<()>>;
+
+/// The state of the manual diagnostics upload offered in Settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum TelemetryUpload {
+    Sending,
+    Sent,
+    Failed(String),
+}
 
 struct PendingTitleSync {
     task: TaskId,
@@ -241,6 +251,11 @@ impl TodoApp {
             match mcp::start(mcp_queue.clone(), &config.mcp) {
                 Ok(server) => server,
                 Err(error) => {
+                    logseq_todo::telemetry::error(
+                        "mcp-listen-failed",
+                        "could not start the MCP server",
+                        Some(&format!("{error:#}")),
+                    );
                     eprintln!("MCP server could not start: {error}");
                     None
                 }
@@ -428,6 +443,7 @@ impl TodoApp {
             sync_title: None,
             open_after_save: None,
             updates,
+            telemetry_status: None,
             #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
             update_restart: None,
         }
@@ -694,6 +710,11 @@ impl TodoApp {
             return false;
         };
         if let Err(error) = server.republish() {
+            logseq_todo::telemetry::warning(
+                "mcp-endpoint-failed",
+                "MCP endpoint could not be republished",
+                Some(&format!("{error:#}")),
+            );
             eprintln!("MCP endpoint could not be republished: {error:#}");
         }
         true
@@ -712,7 +733,14 @@ impl TodoApp {
         }
         match mcp::start(self.mcp_queue.clone(), &self.config.mcp) {
             Ok(server) => self.mcp_server = server,
-            Err(error) => self.error = Some(self.locale.error("error-mcp-listen", error)),
+            Err(error) => {
+                logseq_todo::telemetry::error(
+                    "mcp-listen-failed",
+                    "could not start the MCP server",
+                    Some(&format!("{error:#}")),
+                );
+                self.error = Some(self.locale.error("error-mcp-listen", error));
+            }
         }
         cx.notify();
     }

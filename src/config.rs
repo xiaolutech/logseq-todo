@@ -125,6 +125,8 @@ pub struct Config {
     /// The language code last chosen; `None` follows the system.
     pub language: Option<String>,
     pub automatic_updates: bool,
+    /// Whether diagnostic events are sent to Sentry automatically. Manual upload stays available.
+    pub telemetry: bool,
     pub cards_enabled: bool,
     pub show_waiting: bool,
     pub last_seen_release_notes: Option<String>,
@@ -147,6 +149,7 @@ impl Default for Config {
             density: Density::default(),
             language: None,
             automatic_updates: true,
+            telemetry: true,
             cards_enabled: false,
             show_waiting: false,
             last_seen_release_notes: None,
@@ -320,6 +323,7 @@ mod tests {
             density: Density::Compact,
             language: Some("zh-CN".to_owned()),
             automatic_updates: false,
+            telemetry: false,
             cards_enabled: true,
             show_waiting: true,
             last_seen_release_notes: Some("0.8.0".to_owned()),
@@ -378,6 +382,13 @@ mod tests {
     #[test]
     fn cards_are_off_in_existing_settings() {
         assert!(!serde_json::from_str::<Config>("{}").unwrap().cards_enabled);
+    }
+
+    #[test]
+    fn diagnostics_default_on_and_can_be_turned_off() {
+        assert!(Config::default().telemetry);
+        let off = serde_json::from_str::<Config>(r#"{"telemetry":false}"#).unwrap();
+        assert!(!off.telemetry);
     }
 
     #[cfg(unix)]

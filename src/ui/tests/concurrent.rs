@@ -32,6 +32,7 @@ fn interleaved_edits_mcp_writes_and_watcher_refreshes_settle_cleanly(
                     watch::FileChanges {
                         full: false,
                         paths: [relative.clone()].into_iter().collect(),
+                        ..Default::default()
                     },
                     cx,
                 );
@@ -71,6 +72,7 @@ fn interleaved_edits_mcp_writes_and_watcher_refreshes_settle_cleanly(
                     watch::FileChanges {
                         full: false,
                         paths: [relative.clone()].into_iter().collect(),
+                        ..Default::default()
                     },
                     cx,
                 );

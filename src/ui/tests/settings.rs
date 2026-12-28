@@ -36,6 +36,8 @@ fn the_settings_page_shows_every_persisted_choice(cx: &mut gpui::TestAppContext)
         "settings-graph-startup",
         "settings-graph-startup-value",
         "settings-rescan-graph",
+        "settings-telemetry-toggle",
+        "settings-telemetry-upload",
         "settings-version",
     ] {
         assert!(
@@ -43,6 +45,36 @@ fn the_settings_page_shows_every_persisted_choice(cx: &mut gpui::TestAppContext)
             "{id} is missing from the settings page"
         );
     }
+}
+
+#[gpui::test]
+fn diagnostics_can_be_turned_off_and_uploaded_manually(cx: &mut gpui::TestAppContext) {
+    let (app, mut window) = settings_page(cx);
+    window.simulate_resize(gpui::size(px(1200.), px(1600.)));
+    window.run_until_parked();
+
+    let toggle = window.debug_bounds("settings-telemetry-toggle").unwrap();
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(!app.read(cx).config.telemetry);
+        assert!(!logseq_todo::telemetry::enabled());
+    });
+
+    let upload = window.debug_bounds("settings-telemetry-upload").unwrap();
+    window.simulate_click(upload.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("settings-telemetry-status").is_some(),
+        "the manual upload reports its result even with automatic sending off"
+    );
+    let toggle = window.debug_bounds("settings-telemetry-toggle").unwrap();
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(app.read(cx).config.telemetry);
+        assert!(logseq_todo::telemetry::enabled());
+    });
 }
 
 #[gpui::test]

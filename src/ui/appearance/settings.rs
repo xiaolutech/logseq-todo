@@ -20,7 +20,7 @@ use logseq_todo::config::{Density, Theme};
 use logseq_todo::mcp;
 use logseq_todo::tasks::Horizon;
 
-use super::super::TodoApp;
+use super::super::{TelemetryUpload, TodoApp};
 use crate::locale::Locale;
 use crate::ui::appearance::home_path;
 use crate::ui::theme::{Palette, Tokens, mix, mixed_color};
@@ -778,6 +778,7 @@ impl TodoApp {
             p,
         );
         let mcp_section = self.mcp_settings(p, cx);
+        let telemetry_section = self.telemetry_settings(p, cx);
         let about = self.settings_section(
             "settings-about",
             vec![
@@ -833,10 +834,81 @@ impl TodoApp {
                                 .child(cards)
                                 .child(graph)
                                 .child(mcp_section)
+                                .child(telemetry_section)
                                 .child(about),
                         ),
                     ),
             )
+    }
+
+    fn telemetry_settings(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let lang = self.locale;
+        let enabled = self.config.telemetry;
+        let toggle = Button::new("settings-telemetry-toggle")
+            .debug_selector(|| "settings-telemetry-toggle".into())
+            .small()
+            .when(enabled, |button| button.primary())
+            .when(!enabled, |button| button.ghost())
+            .label(lang.text(if enabled {
+                "settings-on"
+            } else {
+                "settings-off"
+            }))
+            .on_click(cx.listener(|app, _, _window, cx| app.toggle_telemetry(cx)));
+        let sending = matches!(self.telemetry_status, Some(TelemetryUpload::Sending));
+        let upload = Button::new("settings-telemetry-upload")
+            .debug_selector(|| "settings-telemetry-upload".into())
+            .small()
+            .ghost()
+            .disabled(sending)
+            .label(lang.text(if sending {
+                "settings-telemetry-sending"
+            } else {
+                "settings-telemetry-upload-button"
+            }))
+            .on_click(cx.listener(|app, _, _window, cx| app.upload_diagnostics(cx)));
+        let status = match &self.telemetry_status {
+            Some(TelemetryUpload::Sending) => None,
+            Some(TelemetryUpload::Sent) => Some((lang.text("settings-telemetry-sent"), p.green)),
+            Some(TelemetryUpload::Failed(error)) => Some((
+                lang.variable("settings-telemetry-failed", "detail", error.clone()),
+                p.red,
+            )),
+            None => None,
+        };
+        let upload_control = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(upload)
+            .when_some(status, |el, (text, color)| {
+                el.child(
+                    div()
+                        .debug_selector(|| "settings-telemetry-status".into())
+                        .text_size(Tokens::TEXT_SMALL)
+                        .text_color(rgb(color))
+                        .child(text),
+                )
+            });
+        self.settings_section(
+            "settings-telemetry",
+            vec![
+                self.settings_row(
+                    lang.text("settings-telemetry-enabled"),
+                    Some(lang.text("settings-telemetry-hint")),
+                    toggle,
+                    p,
+                ),
+                self.settings_row(
+                    lang.text("settings-telemetry-upload"),
+                    Some(lang.text("settings-telemetry-upload-hint")),
+                    upload_control,
+                    p,
+                ),
+            ],
+            p,
+        )
     }
 
     fn mcp_settings(&self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -1168,6 +1240,34 @@ impl TodoApp {
         let enabled = !self.config.mcp.enabled;
         self.save_config(|config| config.mcp.enabled = enabled, "error-save-settings");
         self.restart_mcp(cx);
+    }
+
+    pub(super) fn toggle_telemetry(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.config.telemetry;
+        self.save_config(|config| config.telemetry = enabled, "error-save-settings");
+        logseq_todo::telemetry::set_enabled(enabled);
+        cx.notify();
+    }
+
+    /// Send the local diagnostic trail once, whether or not automatic reporting is on.
+    pub(super) fn upload_diagnostics(&mut self, cx: &mut Context<Self>) {
+        self.telemetry_status = Some(TelemetryUpload::Sending);
+        cx.notify();
+        let operation = cx
+            .background_executor()
+            .spawn(async { logseq_todo::telemetry::upload_now() });
+        cx.spawn(async move |this, cx| {
+            let result = operation.await;
+            this.update(cx, |app, cx| {
+                app.telemetry_status = Some(match result {
+                    Ok(()) => TelemetryUpload::Sent,
+                    Err(error) => TelemetryUpload::Failed(error),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 

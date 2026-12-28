@@ -7,3 +7,4 @@ pub mod paths;
 pub mod presentation;
 pub mod sidecar;
 pub mod tasks;
+pub mod telemetry;

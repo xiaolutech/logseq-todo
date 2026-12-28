@@ -126,6 +126,7 @@ mod tests {
         FileChanges {
             full,
             paths: paths.iter().map(PathBuf::from).collect(),
+            ..Default::default()
         }
     }
 

@@ -319,7 +319,14 @@ impl TodoApp {
                 }
                 match refreshed {
                     Ok(tasks) => app.apply_mcp_tasks(tasks, cx),
-                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
+                    Err(error) => {
+                        logseq_todo::telemetry::error(
+                            "refresh-failed",
+                            "could not refresh tasks after MCP call",
+                            Some(&format!("{error:#}")),
+                        );
+                        app.error = Some(app.locale.error("error-refresh", error));
+                    }
                 }
                 app.pump(cx);
                 app.refresh_day(cx);
@@ -458,6 +465,8 @@ impl TodoApp {
                 match result {
                     Ok((store, tasks, activity, watcher, workflow)) => {
                         let root = store.root().to_owned();
+                        logseq_todo::telemetry::set_graph_root(Some(&root));
+                        logseq_todo::telemetry::note("graph-opened", "graph opened");
                         app.install_watcher(root, watcher, cx);
                         // Tests open throwaway graphs; remembering one would point the next
                         // launch at a directory the test deletes.
@@ -486,6 +495,11 @@ impl TodoApp {
                         });
                     }
                     Err(error) => {
+                        logseq_todo::telemetry::error(
+                            "graph-open-failed",
+                            "could not open graph",
+                            Some(&format!("{error:#}")),
+                        );
                         app.error = Some(app.locale.error("error-open-graph", error));
                     }
                 }
@@ -512,8 +526,14 @@ impl TodoApp {
             Ok((watcher, events)) => {
                 self.watcher = Some((watcher, watch::listen(root, events, cx)));
                 self.watch_failure = None;
+                logseq_todo::telemetry::note("watcher-started", "file watcher started");
             }
             Err(error) => {
+                logseq_todo::telemetry::error(
+                    "watcher-start-failed",
+                    "could not watch graph files",
+                    Some(&format!("{error:#}")),
+                );
                 self.watcher = None;
                 self.watch_failure = Some(self.locale.error("error-watch-graph", error));
             }
@@ -535,6 +555,7 @@ impl TodoApp {
         let Some(root) = self.root.clone().filter(|_| self.opening.is_none()) else {
             return;
         };
+        logseq_todo::telemetry::note("watcher-reconnect-requested", "watcher reconnect requested");
         let generation = self.graph_generation;
         let start_watch = self.watch;
         let operation = cx.background_executor().spawn(async move {
@@ -551,7 +572,7 @@ impl TodoApp {
             .ok();
         })
         .detach();
-        self.update_graph(None, cx);
+        self.refresh_all("watcher-reconnect", cx);
     }
 
     /// Installs a watcher that was started for `root` at `generation`, if that is still the open
@@ -571,7 +592,7 @@ impl TodoApp {
             return false;
         }
         self.install_watcher(root, watcher, cx);
-        self.update_graph(None, cx);
+        self.refresh_all("watcher-reconnected", cx);
         true
     }
 
@@ -583,11 +604,56 @@ impl TodoApp {
                     self.queue_edit(task.id().clone(), change, cx);
                 }
             }
-            None => {
-                if self.enqueue(Command::Refresh(watch::FileChanges::everything()), cx) {
-                    self.error = None;
-                }
+            None => self.refresh_all("manual-refresh", cx),
+        }
+    }
+
+    /// Queue a whole-graph refresh with a diagnostic reason.
+    pub(super) fn refresh_all(&mut self, reason: &'static str, cx: &mut Context<Self>) {
+        let changes = watch::FileChanges::full(reason);
+        self.log_refresh(&changes);
+        if self.enqueue(Command::Refresh(changes), cx) {
+            self.error = None;
+        }
+    }
+
+    fn log_refresh(&self, changes: &watch::FileChanges) {
+        let reasons = if changes.reasons.is_empty() {
+            "unspecified".to_owned()
+        } else {
+            changes
+                .reasons
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let detail = format!(
+            "full={} pages={} reasons={}{}",
+            changes.full,
+            changes.paths.len(),
+            reasons,
+            if changes.errors.is_empty() {
+                String::new()
+            } else {
+                format!(" errors={}", changes.errors.join(" | "))
             }
+        );
+        if changes.errors.is_empty() && !changes.full {
+            logseq_todo::telemetry::note("refresh-partial", &detail);
+        } else if changes.errors.is_empty() {
+            logseq_todo::telemetry::event(
+                "refresh",
+                sentry::Level::Info,
+                "refresh scheduled",
+                Some(&detail),
+            );
+        } else {
+            logseq_todo::telemetry::warning(
+                "refresh",
+                "refresh scheduled after watcher error",
+                Some(&detail),
+            );
         }
     }
 
@@ -638,6 +704,11 @@ impl TodoApp {
                                 app.apply_jump(&target, &assignment, tasks, cx);
                             }
                             Some(Err(error)) => {
+                                logseq_todo::telemetry::error(
+                                    "refresh-failed",
+                                    "could not refresh tasks after jump",
+                                    Some(&format!("{error:#}")),
+                                );
                                 app.error = Some(app.locale.error("error-refresh", error));
                             }
                             None => {}
@@ -727,6 +798,7 @@ impl TodoApp {
 
     /// Queues a reload after the file watcher reported external changes.
     pub(super) fn refresh(&mut self, changes: watch::FileChanges, cx: &mut Context<Self>) {
+        self.log_refresh(&changes);
         self.enqueue(Command::Refresh(changes), cx);
     }
 
@@ -768,9 +840,22 @@ impl TodoApp {
             true,
             |app, (tasks, workflow), cx| {
                 match tasks {
-                    Ok(Some(tasks)) => app.apply_external(tasks, cx),
+                    Ok(Some(tasks)) => {
+                        logseq_todo::telemetry::note(
+                            "refresh-applied",
+                            &format!("tasks={}", tasks.len()),
+                        );
+                        app.apply_external(tasks, cx);
+                    }
                     Ok(None) => {}
-                    Err(error) => app.error = Some(app.locale.error("error-refresh", error)),
+                    Err(error) => {
+                        logseq_todo::telemetry::error(
+                            "refresh-failed",
+                            "could not refresh tasks",
+                            Some(&format!("{error:#}")),
+                        );
+                        app.error = Some(app.locale.error("error-refresh", error));
+                    }
                 }
                 if let Some(workflow) = workflow {
                     app.apply_workflow(workflow);
@@ -871,6 +956,13 @@ impl TodoApp {
                     edit_error.as_ref().and_then(write_error),
                     Some(WriteError::ReReadAfterWrite { .. } | WriteError::IndexAfterWrite { .. })
                 );
+                if let Some(error) = &edit_error {
+                    logseq_todo::telemetry::warning(
+                        "edit-failed",
+                        "task edit was refused or failed",
+                        Some(edit_failure_kind(error)),
+                    );
+                }
                 app.error = edit_error
                     .as_ref()
                     .map(|error| app.locale.edit_error(error));
@@ -966,6 +1058,11 @@ impl TodoApp {
                         }
                     }
                     Err(error) if edit_error.is_none() => {
+                        logseq_todo::telemetry::error(
+                            "refresh-failed",
+                            "could not refresh tasks after edit",
+                            Some(&format!("{error:#}")),
+                        );
                         app.error = Some(app.locale.error("error-refresh", error));
                     }
                     Err(_) => {}
@@ -1121,6 +1218,11 @@ impl TodoApp {
     /// Text for another task gets a draft of its own, so no rewrite can carry one task's text
     /// into another.
     pub(super) fn hold_recovered_draft(&mut self, task: &TaskId, text: String, edit: u64) {
+        logseq_todo::telemetry::warning(
+            "draft-held",
+            "unsaved draft held after an external change",
+            None,
+        );
         // A draft held before any graph is known gets an empty path, which no open graph root
         // matches, so it can only be copied or dismissed.
         let graph = self.root.clone().unwrap_or_default();
@@ -1328,4 +1430,36 @@ impl TodoApp {
             && editor.input.read(cx).value().as_ref() == sync.field
             && self.tasks[index].editable_text() == sync.persisted
     }
+}
+
+/// A short error class for diagnostics, never the error text: a write error can carry page names
+/// and snapshots of user content.
+fn edit_failure_kind(error: &anyhow::Error) -> &'static str {
+    if let Some(error) = error.downcast_ref::<TaskEditError>() {
+        return match error {
+            TaskEditError::InvalidTitle => "invalid-title",
+            TaskEditError::Stale => "stale",
+            TaskEditError::Metadata => "metadata",
+            TaskEditError::RepeatNeedsDate => "repeat-needs-date",
+        };
+    }
+    if let Some(error) = write_error(error) {
+        return match error {
+            WriteError::StaleVersion { .. } => "stale-version",
+            WriteError::Lock(_) => "lock",
+            WriteError::Source(_) => "source",
+            WriteError::Index(_) => "index",
+            WriteError::Edit(_) => "edit-refused",
+            WriteError::Engine(_) => "engine",
+            WriteError::BlockNotFound { .. } => "block-not-found",
+            WriteError::EphemeralNotFound { .. } => "ephemeral-not-found",
+            WriteError::PageNotFound { .. } => "page-not-found",
+            WriteError::RenameRefused { .. } => "rename-refused",
+            WriteError::RenamePending { .. } => "rename-pending",
+            WriteError::IndexAfterWrite { .. } => "index-after-write",
+            WriteError::ReReadAfterWrite { .. } => "reread-after-write",
+            _ => "write-error",
+        };
+    }
+    "other"
 }

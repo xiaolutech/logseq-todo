@@ -463,6 +463,7 @@ fn edit_page_outside(
                 watch::FileChanges {
                     full: false,
                     paths: [std::path::PathBuf::from("pages/Tasks.md")].into(),
+                    ..Default::default()
                 },
                 cx,
             )
@@ -756,6 +757,7 @@ fn a_card_graded_elsewhere_leaves_the_queue_instead_of_being_graded_twice(
                 watch::FileChanges {
                     full: false,
                     paths: [std::path::PathBuf::from(graded_relative)].into(),
+                    ..Default::default()
                 },
                 cx,
             )

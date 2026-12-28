@@ -102,6 +102,7 @@ fn large_graph_pipeline(cx: &mut gpui::TestAppContext) {
                     watch::FileChanges {
                         full: false,
                         paths: [relative_page.clone()].into(),
+                        ..Default::default()
                     },
                     cx,
                 );

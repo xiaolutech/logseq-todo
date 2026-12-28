@@ -240,6 +240,8 @@ fn main() {
         }
     };
     let config = logseq_todo::config::Config::load();
+    // Held until the process exits so Sentry can drain queued diagnostic events.
+    let _telemetry = logseq_todo::telemetry::init(config.telemetry);
     let initial = std::env::args_os()
         .nth(1)
         .or_else(|| std::env::var_os("LOGSEQ_GRAPH"))

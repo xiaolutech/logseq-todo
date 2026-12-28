@@ -48,13 +48,24 @@ fn is_graph_directory(path: &Path) -> bool {
 pub(super) struct FileChanges {
     pub full: bool,
     pub paths: BTreeSet<PathBuf>,
+    /// Why this refresh was scheduled, for diagnostics; never user content.
+    pub reasons: BTreeSet<String>,
+    /// Watcher errors folded into this batch.
+    pub errors: Vec<String>,
 }
 
 impl FileChanges {
     /// Changes that cover the whole graph, e.g. a manual refresh.
+    #[cfg(test)]
     pub(super) fn everything() -> Self {
+        Self::full("manual-refresh")
+    }
+
+    /// A whole-graph refresh with a diagnostic reason.
+    pub(super) fn full(reason: &'static str) -> Self {
         Self {
             full: true,
+            reasons: [reason.to_owned()].into(),
             ..Self::default()
         }
     }
@@ -63,14 +74,24 @@ impl FileChanges {
     pub(super) fn merge(&mut self, other: Self) {
         self.full |= other.full;
         self.paths.extend(other.paths);
+        self.reasons.extend(other.reasons);
+        self.errors.extend(other.errors);
     }
 
     fn add(&mut self, root: &Path, event: notify::Result<Event>) -> bool {
-        let Ok(event) = event else {
-            self.full = true;
-            return true;
+        let event = match event {
+            Ok(event) => event,
+            Err(error) => {
+                self.full = true;
+                self.reasons.insert("watcher-error".to_owned());
+                self.errors.push(error.to_string());
+                return true;
+            }
         };
         let mut relevant = event.need_rescan();
+        if relevant {
+            self.reasons.insert("rescan-required".to_owned());
+        }
         self.full |= relevant;
         if matches!(event.kind, EventKind::Access(_)) {
             return relevant;
@@ -79,20 +100,25 @@ impl FileChanges {
             let Ok(path) = path.strip_prefix(root) else {
                 continue;
             };
-            if is_graph_metadata(path)
-                || (is_graph_directory(path)
-                    && matches!(
-                        event.kind,
-                        EventKind::Create(_)
-                            | EventKind::Remove(_)
-                            | EventKind::Modify(notify::event::ModifyKind::Name(_))
-                    ))
+            if is_graph_metadata(path) {
+                relevant = true;
+                self.full = true;
+                self.reasons.insert("graph-metadata-changed".to_owned());
+            } else if is_graph_directory(path)
+                && matches!(
+                    event.kind,
+                    EventKind::Create(_)
+                        | EventKind::Remove(_)
+                        | EventKind::Modify(notify::event::ModifyKind::Name(_))
+                )
             {
                 relevant = true;
                 self.full = true;
+                self.reasons.insert("graph-directory-changed".to_owned());
             } else if GraphSource::is_page_path(path) {
                 relevant = true;
                 self.paths.insert(path.to_owned());
+                self.reasons.insert("page-changed".to_owned());
             }
         }
         relevant
@@ -164,6 +190,7 @@ pub(super) fn listen(root: PathBuf, events: Events, cx: &mut Context<TodoApp>) -
                 return;
             }
         }
+        logseq_todo::telemetry::note("watcher-stream-ended", "file watcher event stream closed");
     })
 }
 

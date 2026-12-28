@@ -317,6 +317,7 @@ fn unreadable_file_refresh_shows_a_notice_without_losing_healthy_tasks(
                 watch::FileChanges {
                     full: false,
                     paths: [relative.clone()].into_iter().collect(),
+                    ..Default::default()
                 },
                 cx,
             )
@@ -338,6 +339,7 @@ fn unreadable_file_refresh_shows_a_notice_without_losing_healthy_tasks(
                 watch::FileChanges {
                     full: false,
                     paths: [relative].into_iter().collect(),
+                    ..Default::default()
                 },
                 cx,
             )

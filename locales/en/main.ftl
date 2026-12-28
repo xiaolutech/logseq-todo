@@ -370,6 +370,15 @@ settings-mcp-arguments = Client arguments
 mcp-port-placeholder = Default port
 mcp-token-placeholder = Generated each launch
 mcp-not-listening = Not listening
+settings-telemetry = Diagnostics
+settings-telemetry-enabled = Send diagnostics automatically
+settings-telemetry-hint = Sends diagnostic events to Sentry when a refresh, reconnect or failure needs explaining. Task text, titles and properties are never sent, and paths are redacted.
+settings-telemetry-upload = Send diagnostics now
+settings-telemetry-upload-hint = Uploads the current local diagnostic trail even when automatic sending is off.
+settings-telemetry-upload-button = Upload
+settings-telemetry-sending = Sending…
+settings-telemetry-sent = Diagnostics sent.
+settings-telemetry-failed = Could not send diagnostics: { $detail }
 settings-about = About
 
 about-title = About Logseq Todo

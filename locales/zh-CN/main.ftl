@@ -332,6 +332,15 @@ settings-mcp-arguments = 客户端参数
 mcp-port-placeholder = 默认端口
 mcp-token-placeholder = 每次启动生成
 mcp-not-listening = 未监听
+settings-telemetry = 诊断
+settings-telemetry-enabled = 自动发送诊断信息
+settings-telemetry-hint = 在需要刷新、重连或出错时把诊断事件发送到 Sentry。不会发送任务正文、标题和属性，路径会脱敏。
+settings-telemetry-upload = 立即上传诊断信息
+settings-telemetry-upload-hint = 即使自动发送已关闭，也会上传当前的本地诊断记录。
+settings-telemetry-upload-button = 上传
+settings-telemetry-sending = 正在发送…
+settings-telemetry-sent = 诊断信息已上传。
+settings-telemetry-failed = 上传诊断信息失败：{ $detail }
 settings-about = 关于
 
 about-title = 关于 Logseq Todo
